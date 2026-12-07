@@ -10,7 +10,7 @@ use base64::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use ssh2::{ExtendedData, Session};
+use ssh2::{ExtendedData, MethodType, Session};
 use std::{
     collections::VecDeque,
     io::{Read, Write},
@@ -19,6 +19,86 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::Emitter;
+
+const HOST_KEY_ALGORITHMS: &str =
+    "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256";
+const KEY_EXCHANGE: &str = concat!(
+    "mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,",
+    "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,",
+    "diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,",
+    "diffie-hellman-group14-sha256,diffie-hellman-group-exchange-sha256",
+);
+const CIPHERS: &str = concat!(
+    "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,",
+    "aes256-ctr,aes192-ctr,aes128-ctr",
+);
+const MACS: &str =
+    "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256";
+
+fn host_key_preferences(profile: &Value) -> Result<&str, String> {
+    match profile.get("hostKeyAlgorithm") {
+        None | Some(Value::Null) => Ok(HOST_KEY_ALGORITHMS),
+        Some(Value::String(value))
+            if value.len() <= HOST_KEY_ALGORITHMS.len()
+                && value.split(',').all(|item| HOST_KEY_ALGORITHMS.split(',').any(|allowed| item == allowed)) =>
+        {
+            Ok(value)
+        }
+        _ => Err("This profile selects an unsupported SSH host key algorithm. Use a host key with Ed25519, ECDSA, or RSA SHA-2.".into()),
+    }
+}
+
+fn configure_algorithms(session: &Session, host_keys: &str) -> Result<(), String> {
+    for (kind, names) in [
+        (MethodType::Kex, KEY_EXCHANGE),
+        (MethodType::HostKey, host_keys),
+        (MethodType::CryptCs, CIPHERS),
+        (MethodType::CryptSc, CIPHERS),
+        (MethodType::MacCs, MACS),
+        (MethodType::MacSc, MACS),
+        // libssh2 uses these for RSA authentication when the server advertises
+        // server-sig-algs. It may still fall back with an older server or agent.
+        (MethodType::SignAlgo, "rsa-sha2-512,rsa-sha2-256"),
+    ] {
+        session
+            .method_pref(kind, names)
+            .map_err(|error| format!("Unable to configure SSH security algorithms: {error}"))?;
+    }
+    Ok(())
+}
+
+struct HostApproval<'a> {
+    id: &'a str,
+    fingerprint: &'a str,
+    hostname: &'a str,
+    port: u16,
+}
+
+impl<'a> HostApproval<'a> {
+    fn from_payload(payload: &'a Value) -> Result<Option<Self>, String> {
+        if payload.get("trustFingerprint").is_none() {
+            return Ok(None);
+        }
+        let id = required(payload, "trustHostId")?;
+        let fingerprint = required(payload, "trustFingerprint")?;
+        let hostname = required(payload, "trustHostname")?;
+        let port = payload["trustPort"]
+            .as_u64()
+            .and_then(|value| u16::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .ok_or("Missing or invalid approved server port")?;
+        Ok(Some(Self {
+            id,
+            fingerprint,
+            hostname,
+            port,
+        }))
+    }
+
+    fn matches(&self, fingerprint: &str, hostname: &str, port: u16) -> bool {
+        (self.fingerprint, self.hostname, self.port) == (fingerprint, hostname, port)
+    }
+}
 
 #[derive(Debug)]
 pub enum ConnectError {
@@ -53,11 +133,23 @@ impl From<&str> for ConnectError {
 }
 
 pub fn open_session(state: &AppState, id: &str) -> Result<Session, ConnectError> {
-    open(state, id, None, None, &mut Vec::new())
+    open_attempt(state, id, None, &mut Vec::new(), false, None, &Value::Null)
 }
 
-pub fn open_cancellable_session(state: &AppState, id: &str, attempt: &Attempt) -> Result<Session, ConnectError> {
-    open_attempt(state, id, None, None, &mut Vec::new(), false, Some(attempt), &Value::Null)
+pub fn open_cancellable_session(
+    state: &AppState,
+    id: &str,
+    attempt: &Attempt,
+) -> Result<Session, ConnectError> {
+    open_attempt(
+        state,
+        id,
+        None,
+        &mut Vec::new(),
+        false,
+        Some(attempt),
+        &Value::Null,
+    )
 }
 
 // Older releases keyed encrypted passwords by profile ID only. Snapshot the
@@ -114,6 +206,7 @@ fn cached_credentials(state: &AppState, id: &str, route: &str) -> Result<Value, 
     Ok(if matches { value } else { Value::Null })
 }
 
+#[cfg(test)]
 fn open(
     state: &AppState,
     id: &str,
@@ -124,6 +217,7 @@ fn open(
     open_configured(state, id, trust, trust_id, visited, false)
 }
 
+#[cfg(test)]
 fn open_configured(
     state: &AppState,
     id: &str,
@@ -132,11 +226,20 @@ fn open_configured(
     visited: &mut Vec<String>,
     verify_only: bool,
 ) -> Result<Session, ConnectError> {
+    let approved_host = trust_id.map(|id| state.host(id)).transpose()?;
+    let approval = match (trust, trust_id, &approved_host) {
+        (Some(fingerprint), Some(id), Some(host)) => Some(HostApproval {
+            id,
+            fingerprint,
+            hostname: required(host, "hostname")?,
+            port: host["port"].as_u64().unwrap_or(22) as u16,
+        }),
+        _ => None,
+    };
     open_attempt(
         state,
         id,
-        trust,
-        trust_id,
+        approval.as_ref(),
         visited,
         verify_only,
         None,
@@ -144,12 +247,10 @@ fn open_configured(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn open_attempt(
     state: &AppState,
     id: &str,
-    trust: Option<&str>,
-    trust_id: Option<&str>,
+    trust: Option<&HostApproval<'_>>,
     visited: &mut Vec<String>,
     verify_only: bool,
     attempt: Option<&Attempt>,
@@ -168,6 +269,7 @@ fn open_attempt(
     let host = state.host(id)?;
     let hostname = required(&host, "hostname")?;
     let username = required(&host, "username")?;
+    let host_keys = host_key_preferences(&host)?;
     let port = host["port"].as_u64().unwrap_or(22);
     if port == 0 || port > 65535 {
         return Err("Port must be between 1 and 65535".into());
@@ -183,15 +285,13 @@ fn open_attempt(
         .filter(|s| !s.is_empty())
         .or_else(|| host["proxyJump"].as_str().filter(|s| !s.is_empty()));
     let socket = if let Some(jump) = jump {
-        let jump_session = open_attempt(
-            state, jump, trust, trust_id, visited, false, attempt, payload,
-        )
-        .map_err(|error| match error {
-            ConnectError::Message(message) => {
-                ConnectError::Message(format!("Jump host {jump}: {message}"))
-            }
-            verification => verification,
-        })?;
+        let jump_session = open_attempt(state, jump, trust, visited, false, attempt, payload)
+            .map_err(|error| match error {
+                ConnectError::Message(message) => {
+                    ConnectError::Message(format!("Jump host {jump}: {message}"))
+                }
+                verification => verification,
+            })?;
         let channel = jump_session
             .channel_direct_tcpip(hostname, port as u16, None)
             .map_err(|e| format!("Jump host could not reach {hostname}:{port}: {e}"))?;
@@ -234,7 +334,7 @@ fn open_attempt(
     }
     socket.set_nodelay(true).map_err(|e| e.to_string())?;
     let mut session = Session::new().map_err(|e| e.to_string())?;
-    session.method_pref(ssh2::MethodType::HostKey, host["hostKeyAlgorithm"].as_str().unwrap_or("ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256")).map_err(|error| format!("Unable to select SSH host key algorithms: {error}"))?;
+    configure_algorithms(&session, host_keys)?;
     session.set_timeout((timeout * 1000) as u32);
     session.set_compress(host["compression"].as_bool().unwrap_or(false));
     session.set_tcp_stream(socket);
@@ -250,18 +350,15 @@ fn open_attempt(
     if let Some(attempt) = attempt {
         attempt.check()?;
     }
+    let approved = trust.filter(|trust| trust.id == id);
+    if approved.is_some_and(|approval| !approval.matches(&fingerprint, hostname, port as u16)) {
+        return Err(
+            "Server identity changed during approval. Connect again and verify the fingerprint."
+                .into(),
+        );
+    }
     if previous.as_deref() != Some(&fingerprint) {
-        if let Some(trust) = trust.filter(|_| trust_id == Some(id)) {
-            if trust != fingerprint
-                || payload["trustHostname"]
-                    .as_str()
-                    .is_some_and(|value| value != hostname)
-                || payload["trustPort"]
-                    .as_u64()
-                    .is_some_and(|value| value != port)
-            {
-                return Err("Server fingerprint changed during approval. Connect again and verify the new fingerprint.".into());
-            }
+        if approved.is_some() {
             security::trust_host(state, id, hostname, port as u16, &fingerprint)?;
         } else {
             return Err(ConnectError::Verification(
@@ -273,16 +370,22 @@ fn open_attempt(
         return Ok(session);
     }
     let route = state.capture_binding(id)?.route_token()?;
-    let submitted = payload["credentialHostId"]
-        .as_str()
-        .or(payload["hostId"].as_str())
-        == Some(id)
-        && (payload["password"].is_string() || payload["passphrase"].is_string())
-        && payload["credentialRouteToken"].as_str() == Some(route.as_str());
-    let credentials = if submitted {
-        json!({"password":payload["password"],"passphrase":payload["passphrase"],"routeToken":route})
-    } else {
-        cached_credentials(state, id, &route)?
+    let auth_method = host["authMethod"].as_str().unwrap_or("password");
+    let credential_field = match auth_method {
+        "password" => Some("password"),
+        "key" => Some("passphrase"),
+        "agent" => None,
+        _ => return Err("Unsupported authentication method".into()),
+    };
+    let submitted = credential_field.filter(|field| {
+        payload[*field].is_string()
+            && payload["credentialHostId"].as_str() == Some(id)
+            && payload["credentialRouteToken"].as_str() == Some(route.as_str())
+    });
+    let credentials = match (credential_field, submitted) {
+        (Some(field), Some(_)) => json!({(field):payload[field],"routeToken":route}),
+        (Some(_), None) => cached_credentials(state, id, &route)?,
+        (None, _) => Value::Null,
     };
     let prompt = |kind: &str, message: &str| {
         ConnectError::Credential(json!({
@@ -293,7 +396,7 @@ fn open_attempt(
         attempt.check()?;
     }
     let passphrase = credentials["passphrase"].as_str().filter(|s| !s.is_empty());
-    match host["authMethod"].as_str().unwrap_or("password") {
+    match auth_method {
         "password" => session
             .userauth_password(
                 username,
@@ -359,8 +462,8 @@ fn open_attempt(
     if let Some(attempt) = attempt {
         attempt.check()?;
     }
-    if submitted {
-        if payload["saveCredential"] == true && host["authMethod"] == "password" {
+    if let Some(field) = submitted {
+        if payload["saveCredential"] == true && field == "password" {
             security::save_secret(state, &format!("host:{id}"), &credentials)?;
         }
         state
@@ -417,13 +520,13 @@ fn connect_registered(
     attempt: Option<&Attempt>,
 ) -> Result<Value, String> {
     let id = required(payload, "hostId")?;
+    let approval = HostApproval::from_payload(payload)?;
     let _profile_guard = state.inner.config_lock.lock().map_err(|e| e.to_string())?;
     let started = Instant::now();
     let session = match open_attempt(
         state,
         id,
-        payload["trustFingerprint"].as_str(),
-        payload["trustHostId"].as_str().or(Some(id)),
+        approval.as_ref(),
         &mut Vec::new(),
         payload["verifyOnly"].as_bool().unwrap_or(false),
         attempt,
@@ -731,6 +834,68 @@ pub(crate) fn seed_test_credential(state: &AppState, id: &str, mut credential: V
         .lock()
         .unwrap()
         .insert(id.into(), credential);
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_host_key_preferences_do_not_override_transport_policy() {
+        for value in [
+            json!("ssh-rsa"),
+            json!("ssh-dss"),
+            json!("ssh-ed25519,ssh-rsa"),
+            json!(""),
+            json!(22),
+        ] {
+            assert!(host_key_preferences(&json!({"hostKeyAlgorithm":value})).is_err());
+        }
+        assert_eq!(
+            host_key_preferences(&json!({})).unwrap(),
+            HOST_KEY_ALGORITHMS
+        );
+        assert_eq!(
+            host_key_preferences(&json!({"hostKeyAlgorithm":"rsa-sha2-512,ssh-ed25519"})).unwrap(),
+            "rsa-sha2-512,ssh-ed25519"
+        );
+        configure_algorithms(&Session::new().unwrap(), HOST_KEY_ALGORITHMS).unwrap();
+    }
+
+    #[test]
+    fn host_approval_requires_the_reported_endpoint() {
+        assert!(HostApproval::from_payload(&json!({})).unwrap().is_none());
+        let mut payload = json!({
+            "trustFingerprint":"SHA256:fixture",
+            "trustHostId":"fixture",
+            "trustHostname":"server.invalid",
+            "trustPort":22
+        });
+        assert!(HostApproval::from_payload(&payload)
+            .unwrap()
+            .unwrap()
+            .matches("SHA256:fixture", "server.invalid", 22));
+        assert!(!HostApproval::from_payload(&payload)
+            .unwrap()
+            .unwrap()
+            .matches("SHA256:fixture", "other.invalid", 22));
+        assert!(!HostApproval::from_payload(&payload)
+            .unwrap()
+            .unwrap()
+            .matches("SHA256:fixture", "server.invalid", 2222));
+        assert!(!HostApproval::from_payload(&payload)
+            .unwrap()
+            .unwrap()
+            .matches("SHA256:changed", "server.invalid", 22));
+        for value in [json!(null), json!(0), json!("22"), json!(65536)] {
+            payload["trustPort"] = value;
+            assert!(HostApproval::from_payload(&payload).is_err());
+        }
+        assert!(HostApproval::from_payload(
+            &json!({"trustFingerprint":"SHA256:fixture", "trustPort":22})
+        )
+        .is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1077,6 +1242,35 @@ mod live_tests {
         let unknown = challenge(open_session(&state, "password-host"));
         assert_eq!(unknown["changed"], false);
         assert_eq!(unknown["fingerprint"], fixture["fingerprint"]);
+        let wrong_endpoint = json!({
+            "trustFingerprint": fixture["fingerprint"],
+            "trustHostId": "password-host",
+            "trustHostname": "localhost",
+            "trustPort": fixture["port"],
+        });
+        let approval = HostApproval::from_payload(&wrong_endpoint)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            open_attempt(
+                &state,
+                "password-host",
+                Some(&approval),
+                &mut Vec::new(),
+                true,
+                None,
+                &wrong_endpoint,
+            ),
+            Err(ConnectError::Message(_)),
+        ));
+        assert!(security::known_fingerprint(
+            &state,
+            "password-host",
+            "127.0.0.1",
+            fixture["port"].as_u64().unwrap() as u16,
+        )
+        .unwrap()
+        .is_none());
         assert!(matches!(
             open(
                 &state,
@@ -1111,6 +1305,16 @@ mod live_tests {
         )
         .unwrap();
         assert!(session.authenticated());
+        for (method, allowed) in [
+            (MethodType::HostKey, HOST_KEY_ALGORITHMS),
+            (MethodType::Kex, KEY_EXCHANGE),
+            (MethodType::CryptCs, CIPHERS),
+            (MethodType::CryptSc, CIPHERS),
+        ] {
+            assert!(allowed
+                .split(',')
+                .any(|name| Some(name) == session.methods(method)));
+        }
         let mut terminal = session.channel_session().unwrap();
         terminal
             .request_pty("xterm-256color", None, Some((80, 24, 0, 0)))
