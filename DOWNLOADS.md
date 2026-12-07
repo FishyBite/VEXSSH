@@ -4,7 +4,20 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.1.0 · Latest download
+## 1.3.0 · Latest download
+
+07 December 2026
+
+- Open Windows Remote Desktop sessions in a VEXSSH tab. Use the session toolbar for fullscreen, display scaling, clipboard redirection and Ctrl+Alt+Del.
+- Save SSH, RDP, serial and database connections in Hosts. Import OpenSSH profiles with jump hosts, filter by environment or tag, collapse groups and pin terminal tabs.
+- Broadcast keyboard input to selected SSH sessions with an extra confirmation for production hosts. Record timestamped terminal logs, export scrollback, forward an SSH agent, and start saved port forwards with a host.
+- Create or extract ZIP and tar.gz archives on a remote server from Files. Monitoring now shows network throughput and a sortable process list.
+- Use schema autocomplete, formatting, query history and EXPLAIN in the database editor. Sort, copy and export query results as CSV or JSON.
+- Saved terminal layouts, folder pairs and queries are included in encrypted configuration backups. Older workspace data is migrated at startup. Settings includes interface density, accent color and an optional GitHub update check.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.0/VEXSSH-1.3.0-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.0/VEXSSH-1.3.0-Windows-x64-Portable.exe) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.0/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.0)
+
+## 1.1.0
 
 26 November 2026
 
