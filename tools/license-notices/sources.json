@@ -1,0 +1,62 @@
+{
+  "cargo:alloc-stdlib@0.3.0": [
+    [
+      "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+      "tools/license-notices/alloc-stdlib.txt"
+    ]
+  ],
+  "cargo:clipboard-win@5.4.3": [
+    [
+      "https://raw.githubusercontent.com/DoumanAsh/clipboard-win/ed27008ae5d1f10cfbb266de039f0fb35fd05a56/LICENSE",
+      "tools/license-notices/clipboard-win.txt"
+    ]
+  ],
+  "cargo:selectors@0.38.0": [
+    [
+      "https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt",
+      "tools/license-notices/MPL-2.0.txt"
+    ]
+  ],
+  "cargo:webview2-com@0.39.1": [
+    [
+      "https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+      "tools/license-notices/webview2-com.txt"
+    ]
+  ],
+  "cargo:webview2-com-sys@0.39.1": [
+    [
+      "https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+      "tools/license-notices/webview2-com.txt"
+    ]
+  ],
+  "cargo:webview2-com-macros@0.8.1": [
+    [
+      "https://raw.githubusercontent.com/wravery/webview2-rs/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE",
+      "tools/license-notices/webview2-com-macros.txt"
+    ]
+  ],
+  "npm:@uiw/react-codemirror@4.25.12": [
+    [
+      "https://raw.githubusercontent.com/uiwjs/react-codemirror/1e2e11f865860c6bd5029d71a2a09bd894ed5bad/LICENSE",
+      "tools/license-notices/react-codemirror.txt"
+    ]
+  ],
+  "npm:@uiw/codemirror-extensions-basic-setup@4.25.12": [
+    [
+      "https://raw.githubusercontent.com/uiwjs/react-codemirror/1e2e11f865860c6bd5029d71a2a09bd894ed5bad/LICENSE",
+      "tools/license-notices/react-codemirror.txt"
+    ]
+  ],
+  "npm:railroad-diagrams@1.0.0": [
+    [
+      "https://raw.githubusercontent.com/spdx/license-list-data/bea3336f41f566f06872536a08004a7b661572c7/text/CC0-1.0.txt",
+      "tools/license-notices/CC0-1.0.txt"
+    ]
+  ],
+  "npm:react-remove-scroll-bar@2.3.8": [
+    [
+      "https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE",
+      "tools/license-notices/react-remove-scroll-bar.txt"
+    ]
+  ]
+}
