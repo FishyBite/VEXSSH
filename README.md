@@ -24,7 +24,7 @@ Screenshots from the VEXSSH 1.3.1 development workspace using demo data.
 ![VEXSSH Hosts with saved SSH and SQLite profiles, environment tags, and recent transfers](docs/vexssh-workspace.png)
 
 <details>
-<summary>Terminal, SFTP, Databases and Serial screenshots</summary>
+<summary>More screenshots of Terminal, SFTP, Databases, Serial, Transfers and Appearance</summary>
 
 ### SSH terminal
 
@@ -41,6 +41,14 @@ Screenshots from the VEXSSH 1.3.1 development workspace using demo data.
 ### Serial console
 
 ![VEXSSH serial console displaying demo router output on COM7 at 115200 bps](docs/vexssh-serial.png)
+
+### Transfers
+
+![VEXSSH transfer queue with an active download, completed transfers, and host-to-host history](docs/vexssh-transfers.png)
+
+### Appearance
+
+![VEXSSH in light mode with theme swatches, density, and accent controls](docs/vexssh-appearance.png)
 
 </details>
 
