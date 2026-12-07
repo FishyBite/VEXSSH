@@ -8,39 +8,53 @@
 
 <p align="center"><strong><a href="https://github.com/FishyBite/VEXSSH/releases">Download for Windows</a></strong> · <a href="#preview">Screenshots</a></p>
 
+[![Latest release](https://img.shields.io/github/v/release/FishyBite/VEXSSH)](https://github.com/FishyBite/VEXSSH/releases/latest)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 VEXSSH is a Windows app for working with servers and serial devices. Hosts brings your saved SSH, Remote Desktop, serial and database connections together. Click a card to open it. SSH sessions include an SFTP file browser next to the shell.
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
 
 ## Preview
 
-Screenshots from RC8 with sample connections.
+Screenshots from the VEXSSH 1.3.1 development workspace using demo data.
 
 ### Saved hosts
 
-![VEXSSH Hosts view in dark mode, showing five sample connections and the workspace sidebar](docs/vexssh-workspace.png)
+![VEXSSH Hosts with saved SSH and SQLite profiles, environment tags, and recent transfers](docs/vexssh-workspace.png)
 
-*Hosts view with sample connections for Ubuntu Server, Debian Server, Raspberry Pi, Proxmox, and Home Assistant.*
+<details>
+<summary>Terminal, SFTP, Databases and Serial screenshots</summary>
 
 ### SSH terminal
 
-![VEXSSH terminal connected to a sample Ubuntu server](docs/vexssh-terminal.png)
+![VEXSSH SSH terminal with the Remote files panel open alongside a sample shell](docs/vexssh-terminal.png)
 
 ### SFTP file manager
 
-![VEXSSH file manager with local files on the left and files on the Ubuntu server on the right](docs/vexssh-sftp.png)
+![VEXSSH file manager showing local and remote directories side by side](docs/vexssh-sftp.png)
 
 ### Databases
 
-![VEXSSH Databases view showing a SQLite connection, three tables, a SQL query, and four result rows](docs/vexssh-databases.png)
-
-*Database workspace with a sample SQLite inventory.*
+![VEXSSH Database editor with a SQLite inventory, schema browser, SQL query, and five results](docs/vexssh-databases.png)
 
 ### Serial console
 
 ![VEXSSH serial console displaying demo router output on COM7 at 115200 bps](docs/vexssh-serial.png)
 
+</details>
+
 ## What it does
+
+| Tool | Verified functionality |
+| --- | --- |
+| SSH | Password, Ed25519 and RSA keys, and SSH agent authentication. SHA-256 host fingerprints are checked before sign-in. |
+| SFTP and SCP | Local and remote transfers, resumable eligible SFTP transfers, and host-to-host SFTP. |
+| Database | SQLite and tested connections to MariaDB, PostgreSQL, MongoDB and a Redis-compatible server. Network profiles can use TLS and a verified SSH tunnel. |
+| Serial | Windows COM-port selection, console settings, and timestamped local recordings. |
+| Remote Desktop | Windows RDP tabs with fullscreen and scaling controls. |
+
+The driver bridge also includes Oracle and SQL Server profiles. End-to-end logins for these two engines are unverified in this review.
 
 - **SSH** with saved hosts, pinned tabs, split panes, and server fingerprint verification. Import an OpenSSH config from **Hosts**, then review the addresses, usernames, and jump hosts before saving. Each host can have its own startup command, forwarded agent, and port forwards.
 - **Terminal tools** can record timestamped output, export scrollback, or broadcast keyboard input to selected SSH sessions. Broadcasting to a production host requires confirmation.
@@ -71,13 +85,15 @@ Use the color picker or enter a hex value to change ordinary terminal text. Prog
 
 ## Download
 
+Use Windows 10 or 11 x64 with the Microsoft Edge WebView2 Evergreen Runtime. Windows is the supported desktop platform. macOS and Linux builds are unavailable.
+
 Open **Download for Windows** to see the current release at the top of GitHub Releases. Each release includes its changes and links to **Installer** and **Portable**.
 
 - **Online Setup** installs or upgrades VEXSSH, creates a desktop shortcut, and downloads WebView2 if needed.
 - **Portable** runs directly on a computer that already has WebView2.
 - **SHA256SUMS.txt** contains the checksums for that version.
 
-The Windows 1.3.0 binaries are unsigned. Download from the release page and compare the file with its entry in **SHA256SUMS.txt** using PowerShell.
+The Windows 1.3.0 binaries are unsigned. Download the executable and `SHA256SUMS.txt` from the same release. Compute the digest and match it to the line for the same filename.
 
 ```powershell
 Get-FileHash .\VEXSSH-1.3.0-Windows-x64-Online-Setup.exe -Algorithm SHA256
@@ -85,11 +101,17 @@ Get-FileHash .\VEXSSH-1.3.0-Windows-x64-Online-Setup.exe -Algorithm SHA256
 
 A matching hash confirms that the file matches the published build. Windows SmartScreen and Chrome may still display a reputation warning for an unfamiliar download.
 
-## Application data
+## Data and privacy
 
 VEXSSH keeps saved terminal layouts, folder pairs, and database queries in SQLite and includes them in configuration backups. On startup it imports these items from earlier WebView storage. A failed migration keeps the original entries available for recovery.
 
-On Windows, VEXSSH can open an existing NEXSSH profile under `%APPDATA%\com.nexssh.desktop` with its original credential vault. If both application profiles exist, each launcher uses its own profile.
+An existing Windows installation can retain its profile under `%APPDATA%\com.nexssh.desktop`. The app also recognizes existing profiles under `%APPDATA%\com.vexssh.desktop`. Matching WebView data is kept under `%LOCALAPPDATA%`.
+
+Remembered SSH and database credentials and imported private keys are encrypted with AES-256-GCM. Windows Credential Manager holds the key for that profile. Host details, fingerprints, layouts, file paths and explicitly saved queries are ordinary workstation data. Avoid putting passwords in host notes, startup commands, saved SQL or snippets. Opt-in terminal recordings are plain-text files at the destination you choose.
+
+Configuration exports can be encrypted with a separate password. They include configuration, layouts, saved queries and existing query history, which can contain SQL literals and database errors. Save access to original private keys and credentials separately. The VEXSSH update check runs when you click it.
+
+Uninstall with **Settings → Apps → Installed apps → VEXSSH**. Back up any data you need before removing a leftover profile folder or Windows Credential Manager entry.
 
 ## Run on Windows
 
@@ -101,7 +123,7 @@ For a Windows desktop, open **Remote Desktop → New connection**, enter the PC'
 
 ## Build from source
 
-Install Node.js, Rust with the MSVC toolchain, Microsoft C++ Build Tools with a Windows SDK, WebView2, Go 1.26 or later, and Strawberry Perl. Make sure Go and Perl are on your PATH.
+Install Git, Node.js 24 with npm, Rust stable for `x86_64-pc-windows-msvc` with `rustfmt` and `clippy`, and the Visual Studio **Desktop development with C++** workload with an x64 Windows SDK. Install WebView2, Go 1.26 or later, and Strawberry Perl. Open an x64 Developer PowerShell and ensure Node.js, Cargo, Go and Perl are on PATH.
 
 ```powershell
 npm ci
@@ -112,12 +134,22 @@ Run the frontend tests and build the Windows executable with:
 
 ```powershell
 npm test
-npm run tauri -- build --no-bundle
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+cargo build --manifest-path src-tauri/Cargo.toml --locked --release --features tauri/custom-protocol
 ```
 
 The executable is written to `src-tauri/target/release/vexssh.exe`. The frontend uses React and TypeScript. Tauri and Rust handle the desktop app, and a Go helper provides database drivers.
 
-Maintainers can [build a signed Windows release](tools/windows/README.md) with their publisher certificate.
+Maintainers can build the installer with Inno Setup. [Windows packaging](tools/windows/README.md) · [Database driver notices](tools/dbbridge/THIRD-PARTY-NOTICES.txt) · [Release notes](https://github.com/FishyBite/VEXSSH/releases)
+
+## FAQ
+
+**Why does Windows show a SmartScreen warning?** Unsigned or unfamiliar downloads can trigger SmartScreen. Verify the executable against the release checksum before running it.
+
+**What should I back up before moving computers?** Export the configuration with a password and secure the original keys and credentials separately. A copy of the SQLite file needs its matching Windows vault key to decrypt saved credentials. A restore on another Windows account can require entering credentials again.
+
+**Why did a host-to-host transfer stop after I disconnected?** VEXSSH streams the bytes through the local workstation. Keep both SSH sessions and the app open while the copy runs.
 
 ## Credits
 
