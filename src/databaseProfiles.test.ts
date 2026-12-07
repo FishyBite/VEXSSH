@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanProfile, connectionArgs, engines, newProfile, presetFor, presets, readProfiles, saveProfiles, validateProfile } from "./databaseProfiles";
+import { cleanProfile, connectionArgs, engines, newProfile, presetFor, presets, readProfiles, editProfiles, validateProfile } from "./databaseProfiles";
+import { request } from "./api";
+import { replaceLibraries } from "./configLibraries";
+vi.mock("./api", () => ({request:vi.fn(async () => ({applied:true}))}));
 
 afterEach(() => vi.unstubAllGlobals());
 describe("database profiles", () => {
@@ -13,16 +16,14 @@ describe("database profiles", () => {
       if (item.group !== "Database") expect(profile.host).toBe("");
     }
   });
-  it("persists only allowlisted metadata and keeps workspaces separate", () => {
-    const storage = new Map<string, string>();
-    vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value) });
+  it("persists only allowlisted metadata and keeps workspaces separate", async () => {
+    await replaceLibraries({});
     const base = { ...newProfile(presets[0], "test"), name: "An endpoint" };
     const contaminated = { ...base, password: "private-credential", sshSessionId: "old-session", result: ["private-data"] };
-    saveProfiles("a", [contaminated]);
+    await editProfiles("a", () => [contaminated]);
     expect(readProfiles("b")).toEqual([]);
     expect(readProfiles("a")).toEqual([base]);
-    expect([...storage.values()][0]).not.toMatch(/private-credential|old-session|private-data/);
+    expect(JSON.stringify(vi.mocked(request).mock.lastCall)).not.toMatch(/private-credential|old-session|private-data/);
     expect(cleanProfile({ ...base, presetId: "unknown" })).toBeNull();
   });
   it("routes using the explicitly selected live session and excludes it from direct connections", () => {

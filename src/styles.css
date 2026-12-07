@@ -19,21 +19,21 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --bg: #0b0d12;
-  --sidebar: #10131a;
-  --card: #161a23;
-  --elevated: #1c2230;
-  --accent: #6c8cff;
-  --accent-text: #a4b7ff;
+  --bg: #080c14;
+  --sidebar: #0d121e;
+  --card: #121929;
+  --elevated: #1b263e;
+  --accent: #3b82f6;
+  --accent-text: #91bbff;
   --success: #35c98a;
   --warning: #f5b94c;
   --error: #ff647c;
   --text: #f1f3f9;
   --muted: #929bad;
-  --border: #252b38;
+  --border: rgb(255 255 255 / 9%);
   --input-border: #495165;
-  --hover: #1d2330;
-  --selection: #202c4b;
+  --hover: #172035;
+  --selection: #1b263e;
   --on-accent: #090f23;
   --on-danger: #16060a;
   --accent-hover: color-mix(in srgb, var(--accent) 83%, white);
@@ -1623,83 +1623,6 @@ small,
   padding: 13px 24px;
   border-top: 1px solid var(--border);
 }
-.transfer-list {
-  border-top: 1px solid var(--border);
-}
-.transfer-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 22px 8px;
-  border-bottom: 1px solid var(--border);
-}
-.transfer-icon {
-  width: 38px;
-  height: 38px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--elevated);
-  border-radius: 8px;
-  color: var(--muted);
-}
-.transfer-details {
-  flex: 1;
-  min-width: 0;
-}
-.transfer-title {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-}
-.transfer-title strong {
-  font-size: 12px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.transfer-status {
-  font-size: 10px;
-  color: var(--muted);
-}
-.transfer-status.completed {
-  color: var(--success);
-}
-.transfer-status.failed {
-  color: var(--error);
-}
-.transfer-details p {
-  font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 5px;
-}
-.transfer-details progress {
-  height: 3px;
-  width: 100%;
-  appearance: none;
-  border: 0;
-  background: var(--border);
-  margin-top: 14px;
-  margin-bottom: 8px;
-  border-radius: 3px;
-}
-.transfer-details progress::-webkit-progress-bar {
-  background: var(--border);
-  border-radius: 3px;
-}
-.transfer-details progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: 3px;
-}
-.transfer-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 9px;
-  color: var(--muted);
-}
 .item-list {
   border-top: 1px solid var(--border);
 }
@@ -1929,10 +1852,10 @@ small,
   width: 80%;
 }
 .theme-swatch.dark, .theme-swatch.system {
-  --bg: #0b0d12;
-  --sidebar: #1c2230;
-  --border: #343d50;
-  --accent: #6c8cff;
+  --bg: #080c14;
+  --sidebar: #0d121e;
+  --border: #253047;
+  --accent: #3b82f6;
 }
 .theme-swatch.light {
   --bg: #f5f6f9;
@@ -1941,7 +1864,7 @@ small,
   --accent: #3c5dcd;
 }
 .theme-swatch.system {
-  background: linear-gradient(90deg, #0b0d12 50%, #f5f6f9 50%);
+  background: linear-gradient(90deg, #080c14 50%, #f5f6f9 50%);
 }
 .theme-option.selected .theme-swatch {
   border-color: var(--swatch-active);
@@ -2477,20 +2400,6 @@ small,
   }
   .network-strip strong {
     flex: 1;
-  }
-  .transfer-row {
-    gap: 10px;
-    padding: 18px 0;
-  }
-  .transfer-icon {
-    display: none;
-  }
-  .transfer-meta {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .transfer-title {
-    align-items: flex-start;
   }
   .key-row,
   .tunnel-row {

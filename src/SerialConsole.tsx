@@ -22,13 +22,17 @@ export default function SerialConsole({
   visible,
   settings,
   appearance,
+  onConnected,
 }: {
   profile: SerialProfile;
+  onConnected?: () => void;
   visible: boolean;
   settings: Settings;
   appearance: Settings["terminalTheme"];
 }) {
   const mount = useRef<HTMLDivElement>(null);
+  const connected = useRef(onConnected);
+  connected.current = onConnected;
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const transport = useRef<string | null>(null);
@@ -257,6 +261,7 @@ export default function SerialConsole({
       }
       transport.current = id;
       setStatus("Connected");
+      connected.current?.();
       if (
         mount.current?.offsetWidth &&
         !document.querySelector('[role="dialog"]')

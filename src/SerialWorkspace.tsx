@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { recordHostActivity } from "./hostActivity";
 import { Cable, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { ConnectionCard } from "./ConnectionCard";
@@ -11,7 +12,7 @@ import {
   Modal,
   PageHeader,
 } from "./ui";
-import { message, type Config } from "./types";
+import { message, type Config, type ProfileRequest } from "./types";
 import {
   newSerialProfile,
   serialFraming,
@@ -28,6 +29,9 @@ interface Props {
   config: Config;
   save: (config: Config) => Promise<void>;
   appearance: Config["settings"]["terminalTheme"];
+  profileRequest?: ProfileRequest | null;
+  onConsumed?: (id: string) => void;
+  notify: (text: string, error?: boolean) => void;
 }
 type Session = { id: string; profile: SerialProfile };
 const baudRates = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
@@ -38,6 +42,9 @@ export default function SerialWorkspace({
   config,
   save,
   appearance,
+  profileRequest,
+  onConsumed,
+  notify,
 }: Props) {
   const profiles = (
     Array.isArray(config.serialProfiles) ? config.serialProfiles : []
@@ -90,6 +97,27 @@ export default function SerialWorkspace({
     selectSession(id);
     setDraft(null);
   }
+  const consumedRequest = useRef("");
+  useEffect(() => {
+    if (!visible || !profileRequest || profileRequest.workspace !== workspace ||
+        profileRequest.id === consumedRequest.current) return;
+    consumedRequest.current = profileRequest.id;
+    onConsumed?.(profileRequest.id);
+    if (profileRequest.action === "new") {
+      edit(newSerialProfile(workspace));
+      return;
+    }
+    const profile = saved.find(item => item.id === profileRequest.profile);
+    if (!profile) { notify("This serial profile was removed.", true); return; }
+    if (profileRequest.action === "edit") edit(profile);
+    else if (profileRequest.action === "delete") setRemove(profile);
+    else {
+      const open = localSessions.find(item => item.profile.id === profile.id &&
+        ports.some(port => port.inUse && port.name === item.profile.port));
+      if (open) selectSession(open.id);
+      else connect(profile);
+    }
+  }, [visible, workspace, profileRequest, onConsumed]);
   function change<K extends keyof SerialProfile>(
     field: K,
     value: SerialProfile[K],
@@ -246,6 +274,9 @@ export default function SerialWorkspace({
       )}
       {sessions.map((s) => (
         <SerialConsole
+          onConnected={saved.some(p => p.id === s.profile.id) ? () => {
+            void recordHostActivity(workspace, "serial", s.profile.id).catch(e => notify(message(e), true));
+          } : undefined}
           key={s.id}
           profile={s.profile}
           visible={visible && shown?.id === s.id}

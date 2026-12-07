@@ -21,6 +21,7 @@ const MAX_EXE: u64 = 256 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 4096;
 const HELPER_NAME: &str = "VEXSSH-update-helper.exe";
 const HELPER_FLAG: &str = "--vexssh-apply-update";
+const LEGACY_HELPER_FLAG: &str = "--nexssh-apply-update";
 static UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -227,9 +228,9 @@ fn verify_manifest(
     let manifest: Manifest =
         serde_json::from_slice(raw).map_err(|_| error("The signed update manifest is invalid"))?;
     if manifest.schema != 1
-        || manifest.product != PRODUCT
+        || !matches!((manifest.product.as_str(), manifest.file.as_str()),
+            (PRODUCT, "VEXSSH.exe") | ("com.nexssh.desktop", "NEXSSH.exe"))
         || manifest.target != TARGET
-        || manifest.file != "VEXSSH.exe"
         || manifest.size < 256
         || manifest.size > MAX_EXE
         || !is_hash(&manifest.sha256)
@@ -311,7 +312,7 @@ fn read_package(path: &Path, current: &str, key: &VerifyingKey) -> Result<Packag
         let limit = match name.as_ref() {
             "manifest.json" => MAX_MANIFEST,
             "manifest.sig" => 64,
-            "VEXSSH.exe" => MAX_EXE,
+            "VEXSSH.exe" | "NEXSSH.exe" => MAX_EXE,
             _ => return Err(error("The update package contains an unexpected file")),
         };
         if !names.insert(name.to_string())
@@ -341,7 +342,7 @@ fn read_package(path: &Path, current: &str, key: &VerifyingKey) -> Result<Packag
     let manifest = verify_manifest(&raw_manifest, &signature, current, key)?;
     let executable = read_bounded(
         archive
-            .by_name("VEXSSH.exe")
+            .by_name(&manifest.file)
             .map_err(|_| error("Missing update executable"))?,
         manifest.size,
     )?;
@@ -435,7 +436,7 @@ fn verify_stage(
     }
     if executable {
         verify_executable(
-            &read_limited(&directory.join("VEXSSH.exe"), MAX_EXE)?,
+            &read_limited(&directory.join(&manifest.file), MAX_EXE)?,
             &manifest,
         )?;
     }
@@ -450,9 +451,11 @@ fn remove_stage(paths: &Paths, id: &str) -> Result<(), String> {
     safe_path(&directory)?;
     for name in [
         HELPER_NAME,
+        "NEXSSH-update-helper.exe",
         "manifest.json",
         "manifest.sig",
         "VEXSSH.exe",
+        "NEXSSH.exe",
         "parent-ready.json",
     ] {
         let path = directory.join(name);
@@ -482,7 +485,7 @@ fn prepare_at(paths: &Paths, package: Package) -> Result<Pending, String> {
     let result = (|| {
         write_new(&directory.join("manifest.json"), &package.raw_manifest)?;
         write_new(&directory.join("manifest.sig"), &package.signature)?;
-        write_new(&directory.join("VEXSSH.exe"), &package.executable)?;
+        write_new(&directory.join(&pending.manifest.file), &package.executable)?;
         write_json(paths, "pending.json", &pending)
     })();
     if let Err(error) = result {
@@ -495,13 +498,14 @@ fn prepare_at(paths: &Paths, package: Package) -> Result<Pending, String> {
     Ok(pending)
 }
 
-fn canonical_install() -> Result<PathBuf, String> {
+fn canonical_install(legacy: bool) -> Result<PathBuf, String> {
     let directory = std::env::var_os("LOCALAPPDATA")
         .ok_or("The Windows installation directory is unavailable")?;
+    let stem = if legacy { "NEXSSH" } else { "VEXSSH" };
     Ok(PathBuf::from(directory)
         .join("Programs")
-        .join("VEXSSH")
-        .join("VEXSSH.exe"))
+        .join(stem)
+        .join(format!("{stem}.exe")))
 }
 
 fn same_path(left: &Path, right: &Path) -> Result<bool, String> {
@@ -535,7 +539,8 @@ fn require_installed(paths: &Paths) -> Result<(), String> {
 fn paths(state: &AppState) -> Result<Paths, String> {
     Ok(Paths {
         root: state.data_dir().join("updates"),
-        install: canonical_install()?,
+        install: canonical_install(std::env::current_exe().ok().as_deref().and_then(Path::file_name)
+            .is_some_and(|file| file.eq_ignore_ascii_case("NEXSSH.exe")))?,
     })
 }
 
@@ -858,7 +863,7 @@ fn install_with(
         safe_file(&backup)?;
     }
     let executable = read_limited(
-        &stage_path(paths, &pending.stage_id)?.join("VEXSSH.exe"),
+        &stage_path(paths, &pending.stage_id)?.join(&pending.manifest.file),
         MAX_EXE,
     )?;
     verify_executable(&executable, &pending.manifest)?;
@@ -941,7 +946,7 @@ pub fn on_exit(state: &AppState) {
                 fs::remove_file(&ready).map_err(|_| error("Unable to reset update handoff"))?;
             }
             std::process::Command::new(helper)
-                .arg(HELPER_FLAG)
+                .arg(if paths.install.ends_with("NEXSSH.exe") { LEGACY_HELPER_FLAG } else { HELPER_FLAG })
                 .creation_flags(0x08000000)
                 .spawn()
                 .map_err(|_| error("helper_start_failed"))?;
@@ -977,32 +982,34 @@ pub fn helper_requested() -> bool {
     if !arguments
         .iter()
         .skip(1)
-        .any(|argument| argument == HELPER_FLAG)
+        .any(|argument| argument == HELPER_FLAG || argument == LEGACY_HELPER_FLAG)
     {
         return false;
     }
     if arguments.len() == 2 {
         #[cfg(windows)]
         {
-            let _ = run_helper();
+            let _ = run_helper(arguments[1] == LEGACY_HELPER_FLAG);
         }
     }
     true
 }
 
 #[cfg(windows)]
-fn run_helper() -> Result<(), String> {
+fn run_helper(legacy_install: bool) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|_| error("Unable to identify the update helper"))?;
     safe_file(&executable)?;
     if executable.file_name().and_then(|name| name.to_str()) != Some(HELPER_NAME) {
         return Err(error("Invalid update helper location"));
     }
-    let data = PathBuf::from(std::env::var_os("APPDATA").ok_or("Application data is unavailable")?)
-        .join(PRODUCT);
+    let roaming = PathBuf::from(std::env::var_os("APPDATA").ok_or("Application data is unavailable")?);
+    let data = [roaming.join(PRODUCT), roaming.join("com.nexssh.desktop")].into_iter()
+        .find(|root| executable.starts_with(root.join("updates")))
+        .ok_or("Invalid update helper profile")?;
     let paths = Paths {
         root: data.join("updates"),
-        install: canonical_install()?,
+        install: canonical_install(legacy_install)?,
     };
     let pending = read_pending(&paths)?.ok_or("No update is prepared")?;
     let expected_helper = stage_path(&paths, &pending.stage_id)?.join(HELPER_NAME);
@@ -1135,10 +1142,11 @@ mod tests {
             let mut archive = ZipWriter::new(File::create(&path).unwrap());
             let options =
                 SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let filename = serde_json::from_slice::<Manifest>(manifest).unwrap().file;
             for (name, data) in [
                 ("manifest.json", manifest),
                 ("manifest.sig", signature),
-                ("VEXSSH.exe", executable),
+                (filename.as_str(), executable),
             ] {
                 archive.start_file(name, options).unwrap();
                 archive.write_all(data).unwrap();
@@ -1165,6 +1173,39 @@ mod tests {
                         .starts_with("vexssh-update-tests-")
             );
             let _ = fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    #[test]
+    fn signed_current_and_legacy_updates_replace_only_the_running_launcher() {
+        for (product, file) in [(PRODUCT, "VEXSSH.exe"), ("com.nexssh.desktop", "NEXSSH.exe")] {
+            for launcher in ["VEXSSH.exe", "NEXSSH.exe"] {
+                let mut fixture = Fixture::new();
+                if launcher != "VEXSSH.exe" {
+                    let installed = fixture.paths.install.with_file_name(launcher);
+                    fs::rename(&fixture.paths.install, &installed).unwrap();
+                    fixture.paths.install = installed;
+                }
+                let other_name = if launcher == "NEXSSH.exe" { "VEXSSH.exe" } else { "NEXSSH.exe" };
+                let neighbor = fixture.paths.install.with_file_name(other_name);
+                fs::write(&neighbor, b"other launcher").unwrap();
+                let manifest = Manifest { product: product.into(), file: file.into(), ..fixture.manifest() };
+                let raw = serde_json::to_vec(&manifest).unwrap();
+                let key = fixture.key.verifying_key();
+                let archive = fixture.archive(&raw, &fixture.key.sign(&raw).to_bytes(), &fixture.executable, None);
+                let verified = read_package(&archive, "1.0.0", &key).unwrap();
+                let pending = prepare_at(&fixture.paths, verified).unwrap();
+                verify_stage(&fixture.paths, &pending, "1.0.0", &key, true).unwrap();
+                #[cfg(windows)]
+                install_with(&fixture.paths, &pending, replace_file).unwrap();
+                #[cfg(not(windows))]
+                install_with(&fixture.paths, &pending, |target, candidate, backup| {
+                    fs::rename(target, backup).unwrap();
+                    fs::rename(candidate, target).map_err(|e| e.to_string())
+                }).unwrap();
+                assert_eq!(fs::read(&fixture.paths.install).unwrap(), fixture.executable);
+                assert_eq!(fs::read(&neighbor).unwrap(), b"other launcher");
+            }
         }
     }
 
@@ -1251,6 +1292,8 @@ mod tests {
             ("version", json!("99.0.0-beta.1")),
             ("target", json!("aarch64-pc-windows-msvc")),
             ("file", json!("../VEXSSH.exe")),
+            ("file", json!("NEXSSH.exe")),
+            ("product", json!("com.nexssh.desktop")),
             ("size", json!(MAX_EXE + 1)),
             ("sha256", json!("not-a-checksum")),
             ("password", json!("FAKE-CREDENTIAL-MUST-NOT-BE-ACCEPTED")),
@@ -1406,6 +1449,7 @@ mod tests {
         let mut pending = prepare_at(&fixture.paths, fixture.package()).unwrap();
         let stage = stage_path(&fixture.paths, &pending.stage_id).unwrap();
         fs::write(stage.join(HELPER_NAME), b"test helper never executed").unwrap();
+        fs::write(stage.join("NEXSSH-update-helper.exe"), b"legacy helper never executed").unwrap();
         fs::write(stage.join("parent-ready.json"), b"{}").unwrap();
         pending.manifest.version = env!("CARGO_PKG_VERSION").into();
         save_result(&fixture.paths, &pending, true, "installed");

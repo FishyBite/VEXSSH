@@ -2,7 +2,71 @@ use crate::{required, AppState};
 use serde_json::{json, Value};
 use std::io::Read;
 
-const SCRIPT: &str = r#"LC_ALL=C; printf 'HOST\n'; hostname; printf 'OS\n'; uname -srm; printf 'UPTIME\n'; cat /proc/uptime; printf 'LOAD\n'; cat /proc/loadavg; printf 'CPU1\n'; head -n 1 /proc/stat; sleep 0.25; printf 'CPU2\n'; head -n 1 /proc/stat; printf 'RAM\n'; cat /proc/meminfo; printf 'DISK\n'; df -Pk /; printf 'NETWORK\n'; cat /proc/net/dev; printf 'PROCESSES\n'; ps -eo pid,comm,pcpu,pmem --sort=-pcpu | head -n 16"#;
+const SCRIPT: &str = r#"export LC_ALL=C; printf 'HOST\n'; hostname; printf 'OS\n'; uname -srm; printf 'UPTIME\n'; cat /proc/uptime; printf 'LOAD\n'; cat /proc/loadavg; printf 'CPU1\n'; head -n 1 /proc/stat; sleep 0.25; printf 'CPU2\n'; head -n 1 /proc/stat; printf 'RAM\n'; cat /proc/meminfo; printf 'DISK\n'; df -Pk /; printf 'NETWORK\n'; cat /proc/net/dev; printf 'PROCESSES\n'
+ps -eo pid=,user:32=,pcpu=,pmem=,comm= --sort=-pcpu | head -n 512 | while read -r pid owner cpu mem command; do
+    IFS= read -r stat 2>/dev/null < "/proc/$pid/stat" || continue
+    set -- ${stat##*) }
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pid" "$owner" "$cpu" "$mem" "${20}" "$command"
+done"#;
+
+// pidfd pins the task across the identity check and SIGTERM. On older kernels
+// the operation fails closed rather than accidentally signalling a recycled PID.
+const TERMINATE: &str = r#"import os, signal, sys
+pid, expected = map(int, sys.argv[1:])
+fd = os.pidfd_open(pid)
+with open('/proc/%d/stat' % pid, 'rb') as f:
+    start = int(f.read().rsplit(b') ', 1)[1].split()[19])
+if start != expected:
+    sys.exit('The process changed. Refresh the process list.')
+signal.pidfd_send_signal(fd, signal.SIGTERM)
+"#;
+
+pub fn terminate(state: &AppState, payload: Value) -> Result<Value, String> {
+    let pid = payload["pid"]
+        .as_u64()
+        .filter(|p| (2..=i32::MAX as u64).contains(p))
+        .ok_or("Invalid process ID.")?;
+    let start = required(&payload, "started")?
+        .parse::<u64>()
+        .map_err(|_| "Invalid process identity.")?;
+    let session = state.open_session_for(required(&payload, "sessionId")?)?;
+    let mut channel = session.channel_session().map_err(|e| e.to_string())?;
+    channel
+        .handle_extended_data(ssh2::ExtendedData::Merge)
+        .map_err(|e| e.to_string())?;
+    channel
+        .exec(&format!(
+            "python3 -I - {pid} {start} <<'VEX_PROCESS'\n{TERMINATE}\nVEX_PROCESS"
+        ))
+        .map_err(|e| e.to_string())?;
+    let mut detail = String::new();
+    channel
+        .by_ref()
+        .take(8192)
+        .read_to_string(&mut detail)
+        .map_err(|e| e.to_string())?;
+    channel.wait_close().map_err(|e| e.to_string())?;
+    if channel.exit_status().map_err(|e| e.to_string())? != 0 {
+        return Err(format!(
+            "Could not send SIGTERM (requires Linux pidfd support and Python 3.9+). {}",
+            detail.lines().last().unwrap_or("")
+        ));
+    }
+    Ok(Value::Null)
+}
+
+fn processes(output: &str) -> Vec<Value> {
+    output.lines().filter_map(|line| {
+        let mut fields = line.splitn(6, '\t');
+        let pid = fields.next()?.parse::<u32>().ok()?;
+        let user = fields.next()?;
+        let cpu = fields.next()?.parse::<f64>().ok()?;
+        let mem = fields.next()?.parse::<f64>().ok()?;
+        let started = fields.next()?.parse::<u64>().ok()?.to_string();
+        let command = fields.next()?;
+        (cpu.is_finite() && mem.is_finite()).then(|| json!({ "pid":pid, "user":user, "cpu":cpu, "mem":mem, "started":started, "command":command }))
+    }).collect()
+}
 
 pub fn read(state: &AppState, payload: Value) -> Result<Value, String> {
     let session = state.open_session_for(required(&payload, "sessionId")?)?;
@@ -118,7 +182,7 @@ fn parse(output: &str) -> Result<Value, String> {
         .filter(|value| value.is_finite() && *value >= 0.0)
         .ok_or("Missing or invalid uptime")?;
     Ok(
-        json!({"hostname":section(output,"HOST","OS")?,"os":section(output,"OS","UPTIME")?,"uptime":uptime,"load":load,"cpu":cpu.clamp(0.0,100.0),"ram":{"used":total.saturating_sub(available),"total":total},"disk":{"used":disk_used,"total":disk_total},"network":{"rx":rx,"tx":tx},"processes":output.split_once("PROCESSES\n").map(|(_,value)|value.trim()).unwrap_or("")}),
+        json!({"hostname":section(output,"HOST","OS")?,"os":section(output,"OS","UPTIME")?,"uptime":uptime,"load":load,"cpu":cpu.clamp(0.0,100.0),"ram":{"used":total.saturating_sub(available),"total":total},"disk":{"used":disk_used,"total":disk_total},"network":{"rx":rx,"tx":tx},"processes":processes(output.split_once("PROCESSES\n").map(|(_,value)|value).unwrap_or(""))}),
     )
 }
 #[cfg(test)]
@@ -134,6 +198,15 @@ mod tests {
     #[test]
     fn refuses_missing_metrics() {
         assert!(parse("HOST\nserver\nOS\nDarwin").is_err());
+    }
+    #[test]
+    fn process_sample_preserves_spaces_and_ignores_malformed_lines() {
+        assert_eq!(
+            processes("251\tuser\t1.5\t2.5\t12782\tworker pool\ninvalid\n"),
+            vec![
+                json!({"pid":251,"user":"user","cpu":1.5,"mem":2.5,"started":"12782","command":"worker pool"})
+            ]
+        );
     }
     const SAMPLE: &str = "HOST\nfixture\nOS\nLinux 6.8 x86_64\nUPTIME\n1234.5 4567.8\nLOAD\n0.25 0.50 1.00 1/10 100\nCPU1\ncpu 100 10 20 800 20 0 0 50 10 1\nCPU2\ncpu 150 10 40 820 20 0 0 60 10 1\nRAM\nMemTotal: 8192 kB\nMemAvailable: 2048 kB\nDISK\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 10000 5000 5000 50% /\nNETWORK\nInter-| Receive | Transmit\n lo: 50 0 0 0 0 0 0 0 50 0 0 0 0 0 0 0\n eth0: 1200 0 0 0 0 0 0 0 3400 0 0 0 0 0 0 0\nPROCESSES\nPID COMMAND %CPU %MEM\n1 init 0 0\n";
     #[test]

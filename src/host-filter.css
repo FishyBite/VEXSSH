@@ -1,0 +1,11 @@
+.host-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
+.host-chips button, .host-group-heading { color:var(--muted); border:1px solid var(--border); border-radius:7px; padding:3px 9px; }
+.host-chips button:hover, .host-group-heading:hover { color:var(--text); background:var(--hover); }
+.host-chips button[aria-pressed=true] { color:var(--accent-text); border-color:var(--accent); background:var(--selection); }
+.host-group-heading { grid-column:1/-1; display:flex; gap:8px; align-items:center; padding:8px 10px; text-align:left; }
+.host-group-heading[aria-expanded=false] svg { transform:rotate(-90deg); }
+.hosts-page .list-controls { flex-wrap:wrap; }
+.ssh-config-import { overflow:auto; min-height:0; }
+.import-source, .import-host-row code, .import-host-row small { overflow-wrap:anywhere; color:var(--muted); }
+.import-host-row { display:flex; align-items:flex-start; gap:10px; border-bottom:1px solid var(--border); padding:10px 0; }
+.import-host-row small { display:block; }

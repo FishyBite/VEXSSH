@@ -26,6 +26,14 @@ const fixture = JSON.parse(
   ),
 );
 if (process.env.VEXSSH_TERMINAL_CLIPBOARD === "1") delete fixture.state_load.settings.copyOnSelect;
+if (process.env.VEXSSH_RDP_AND_FILES === "1") {
+  fixture.state_load.workspaces.push({id:"rdp-other",name:"Other workspace"});
+  fixture.state_load.settings.sidebarCollapsed = false;
+}
+if (process.env.VEXSSH_MIXED_HOSTS === "1") {
+  const { prepareMixedHosts } = await import("./desktop-mixed-hosts.mjs");
+  prepareMixedHosts(fixture);
+}
 if (process.env.VEXSSH_WINDOW_SCROLL === "1") {
   const host = fixture.state_load.hosts[0];
   fixture.state_load.settings.sidebarCollapsed = true;
@@ -129,7 +137,9 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = "http://127.0.0.1:" + server.address().port;
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+// These scenarios inspect xterm DOM cell geometry and selection. The terminal
+// workflow suite also runs with the normal renderer selection.
+const browser = await chromium.launch({ channel: "msedge", headless: true, args: ["--disable-webgl"] });
 const reports = [];
 try {
   for (const scrollResult of (
@@ -140,8 +150,14 @@ try {
       : [false, true]) {
       const context = await browser.newContext({
         viewport: { width: 1380, height: 900 },
-        deviceScaleFactor: process.env.VEXSSH_HOST_LAYOUT === "1" ? 1.25 : 1,
+        deviceScaleFactor: process.env.VEXSSH_HOST_LAYOUT === "1" || process.env.VEXSSH_RDP_AND_FILES === "1" ? 1.25 : 1,
       });
+      if (process.env.VEXSSH_MIXED_HOSTS === "1") {
+        await context.addInitScript(({dbProfiles, namespace}) => {
+          for (const [workspace, entries] of Object.entries(dbProfiles))
+            localStorage.setItem(namespace + ".db.profiles.v1." + workspace, JSON.stringify(entries));
+        }, {dbProfiles: fixture.mixedDbProfiles, namespace: tauri.identifier.split(".")[1]});
+      }
       if (process.env.VEXSSH_HOST_LAYOUT === "1") {
         await context.addInitScript((workspace) => {
           localStorage.setItem("vexssh.workspace.v1", JSON.stringify(workspace));
@@ -218,13 +234,59 @@ try {
                 return null;
               }
               if (command === "plugin:window|scale_factor") return 1;
+              if (command === "plugin:window|is_maximized") return state.windowMaximized ?? true;
+              if (command === "plugin:window|toggle_maximize") { state.windowMaximized = !(state.windowMaximized ?? true); return; }
+              if (command === "plugin:window|minimize") { state.windowMinimized = true; return; }
+              if (command === "plugin:window|close") { emit("tauri://close-requested", null); return; }
+              if (command === "plugin:window|destroy") { state.windowDestroyed = true; return; }
               if (command === "plugin:window|is_fullscreen") return !!state.windowFullscreen;
               if (command === "plugin:window|set_fullscreen") { state.windowFullscreen = args.value; return; }
               if (command === "plugin:dialog|open") return "C:\\fixture\\vexssh-update.zip";
               if (command !== "request")
                 throw new Error("Unexpected native command " + command);
               const { action, payload = {} } = args;
+              if (action === "rdp_open") {
+                if (state.delayRdpOpen) await new Promise(resolve => { state.releaseRdpOpen = resolve; });
+                state.desktops ??= new Map();
+                if (state.desktops.has(payload.id)) throw new Error("Duplicate RDP session");
+                state.desktops.set(payload.id, {state:"connected", redirectClipboard: payload.redirectClipboard ?? true});
+                return;
+              }
+              if (action === "rdp_status" || action === "rdp_present") {
+                const desktop = state.desktops?.get(payload.id);
+                if (!desktop) throw new Error("Unknown RDP session");
+                if (action === "rdp_status") return structuredClone(desktop);
+                state.presentedDesktop = payload.id;
+                return;
+              }
+              if (action === "rdp_control") {
+                if (state.presentedDesktop !== payload.id || !["ctrlAltDel","fit","native"].includes(payload.control))
+                  throw new Error("Remote Desktop control target unavailable.");
+                return;
+              }
+              if (action === "rdp_hide" || action === "rdp_close") {
+                if (state.presentedDesktop === payload.id) state.presentedDesktop = null;
+                if (action === "rdp_close") state.desktops.delete(payload.id);
+                return;
+              }
+              if (action === "rdp_close_all") {
+                if (state.holdRdpCloseAll) await new Promise((resolve, reject) => {
+                  state.finishRdpCloseAll = resolve;
+                  state.failRdpCloseAll = () => reject(new Error("Remote Desktop is still closing"));
+                });
+                state.desktops?.clear();
+                state.presentedDesktop = null;
+                return;
+              }
               if (action === "state_load") return structuredClone(state.config);
+              if (action === "state_library_edit") {
+                const libraries = state.config.libraries ??= {};
+                const current = libraries[payload.key] ?? null;
+                if (JSON.stringify(current) !== JSON.stringify(payload.expected)) return {applied:false,value:current};
+                if (payload.next === null) delete libraries[payload.key]; else libraries[payload.key] = structuredClone(payload.next);
+                if (persistConfig) localStorage.setItem("vexssh.fixture.config", JSON.stringify(state.config));
+                return {applied:true};
+              }
               if (action === "serial_ports") {
                 state.serialScans = (state.serialScans ?? 0) + 1;
                 const ports = state.detectedPorts ?? [{ name: "COM7", kind: "Serial" }, { name: "COM9", kind: "Serial" }];
@@ -245,7 +307,7 @@ try {
                 return null;
               }
               if (action === "state_save") {
-                state.config = structuredClone(payload.config);
+                state.config = {...structuredClone(payload.config), libraries: state.config.libraries};
                 if (persistConfig) localStorage.setItem("vexssh.fixture.config", JSON.stringify(state.config));
                 return { ok: true };
               }
@@ -334,6 +396,8 @@ try {
                 return {
                   path,
                   entries: [
+                    ...(state.archiveOutput && payload.side === "remote"
+                      ? [{name:state.archiveOutput,path:path+"/"+state.archiveOutput,isDir:false,isSymlink:false,size:128,modified:1794450000,permissions:"600"}] : []),
                     ...(fixture.state_load.snippets.some(s => s.id === "pods") && payload.side === "remote"
                       ? [{name:"owner's report.log",path:path+"/owner's report.log",isDir:false,isSymlink:false,size:16,modified:1794450000,permissions:"644"}] : []),
                     {
@@ -358,6 +422,18 @@ try {
                   ],
                 };
               }
+              if (action === "file_archive") {
+                if (payload.mode !== "extract") state.archiveOutput = payload.output;
+                return null;
+              }
+              if (action === "monitor") {
+                state.metricTick = (state.metricTick ?? 0) + 1;
+                return {hostname:"fixture-host", os:"Linux", uptime:100 + state.metricTick * 5, load:[0,0,0], cpu:1,
+                  ram:{used:1,total:10},disk:{used:1,total:100},
+                  network:{rx:10240 * state.metricTick, tx:5120 * state.metricTick},
+                  processes:[{pid:51,user:"fixture",cpu:10.1,mem:1,command:"job",started:"719"}]};
+              }
+              if (action === "monitor_terminate") return null;
               if (action === "transfer_start") return { id: "fixture-transfer", status: "queued" };
               throw new Error("Unexpected fixture action " + action);
             },
@@ -368,7 +444,7 @@ try {
           expanded,
           scrollResult,
           injectError: process.env.VEXSSH_INJECT_RENDER_ERROR === "1" || process.env.VEXSSH_TERMINAL_RETRY === "1",
-          persistConfig: process.env.VEXSSH_ENHANCEMENTS === "1" || process.env.VEXSSH_SIDEBAR_NAVIGATION === "1" || process.env.VEXSSH_TERMINAL_APPEARANCE === "1" || process.env.VEXSSH_APP_THEMES === "1" || process.env.VEXSSH_RECORD_RATE === "1",
+          persistConfig: true,
           currentVersion: tauri.version,
           terminalClipboard: process.env.VEXSSH_TERMINAL_CLIPBOARD === "1",
         },
@@ -418,6 +494,20 @@ try {
       }
       try {
         await page.goto(url);
+        if (process.env.VEXSSH_HOST_IMPORT === "1") {
+          const {exerciseHostImport} = await import("./desktop-host-import.mjs");
+          await exerciseHostImport({page, expect, nav});
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
+          reports.push({hostImport:"passed", expanded}); continue;
+        }
+        if (process.env.VEXSSH_MIXED_HOSTS === "1") {
+          const { exerciseMixedHosts } = await import("./desktop-mixed-hosts.mjs");
+          await exerciseMixedHosts({page, expect, fixture, nav});
+          assert.deepEqual(errors, []);
+          assert.deepEqual(consoleErrors, []);
+          reports.push({savedProfileInventory:"passed", expanded});
+          continue;
+        }
         if (process.env.VEXSSH_HOST_LAYOUT === "1") {
           const { exerciseHostLayout } = await import("./desktop-host-layout.mjs");
           reports.push(await exerciseHostLayout({ page, expect, nav, directory:process.env.VEXSSH_HOST_CAPTURE }));
@@ -501,6 +591,22 @@ try {
           .click();
         await expect(page.getByRole("tab")).toHaveCount(1);
         await expect(page.getByRole("dialog")).not.toBeVisible();
+        if (process.env.VEXSSH_RDP_AND_FILES === "1") {
+          const { exerciseRemoteDesktopAndFiles } = await import("./desktop-rdp-and-files.mjs");
+          await exerciseRemoteDesktopAndFiles({page, expect, nav, paletteAction});
+          assert.deepEqual(errors, []);
+          assert.deepEqual(consoleErrors, []);
+          reports.push({rdpAndSshFiles: "passed", expanded});
+          continue;
+        }
+        if (process.env.VEXSSH_ARCHIVE_AND_MONITOR === "1") {
+          const { exerciseArchiveAndMonitor } = await import("./desktop-archive-monitor.mjs");
+          await exerciseArchiveAndMonitor({page, expect, nav, paletteAction});
+          assert.deepEqual(errors, []);
+          assert.deepEqual(consoleErrors, []);
+          reports.push({archiveAndMonitor:"passed", expanded});
+          continue;
+        }
         // Connecting expands the terminal. Restore the docked layout for that test case.
         if (!expanded) await page.getByRole("button", {name:"Restore layout", exact:true}).click();
         for (let index = 0; index < 5; index++) {

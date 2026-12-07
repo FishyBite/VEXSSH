@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   forwardRef,
@@ -64,6 +65,7 @@ export function Modal({
   onOpenChange,
   onCloseAutoFocus,
   onOpenAutoFocus,
+  onDialogShortcut,
   title,
   description,
   children,
@@ -73,16 +75,29 @@ export function Modal({
   onOpenChange: (v: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onOpenAutoFocus?: (event: Event) => void;
+  onDialogShortcut?: (event: KeyboardEvent) => void;
   title: string;
   description?: string;
   children: ReactNode;
   wide?: boolean;
 }) {
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !onDialogShortcut) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.isComposing || !(event.target instanceof Element)) return;
+      const owner = event.target.closest('[role="dialog"], [role="alertdialog"]');
+      if (content.current && owner === content.current) onDialogShortcut(event);
+    };
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, [open, onDialogShortcut]);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
         <Dialog.Content
+          ref={content}
           onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
           className={`modal ${wide ? "wide" : ""}`}
@@ -183,6 +198,12 @@ export function Confirm({
   return (
     <Modal
       open={open}
+      onDialogShortcut={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) onClose();
+      }}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
         cancel.current?.focus();

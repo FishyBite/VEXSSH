@@ -1,5 +1,6 @@
 import { uid, type Session } from "./types";
 import type { DatabaseProfile, Engine } from "./databaseProfiles";
+import { editLibrary, libraryList } from "./configLibraries";
 
 export interface DatabaseContext { sessionId: string; hostId: string; name: string }
 export interface DatabaseFileRequest { id: string; sessionId: string; hostId: string; name: string; text: string }
@@ -23,25 +24,32 @@ export function executionText(text: string, start: number, end: number): string 
 }
 export interface SavedQuery { id: string; name: string; text: string }
 export const libraryKey = (workspace: string, profile: string) => "vexssh.db.queries.v1." + JSON.stringify([workspace, profile]);
-export function savedQueries(key: string): SavedQuery[] {
-  const value: unknown = JSON.parse(localStorage.getItem(key) || "[]");
-  if (!Array.isArray(value)) throw new Error("The saved query library could not be read.");
-  return value.filter((q): q is SavedQuery => q && typeof q.id === "string" && typeof q.name === "string" && typeof q.text === "string");
+export function savedQueries(key: string) {
+  return libraryList<SavedQuery>(key);
 }
-export function saveNamedQuery(key: string, id: string | undefined, name: string, text: string): SavedQuery {
-  const list = savedQueries(key);
+export async function saveNamedQuery(key: string, id: string | undefined, name: string, text: string): Promise<SavedQuery> {
   const cleanName = name.trim();
   if (!cleanName) throw new Error("Enter a name for this query.");
-  if (list.some(q => q.id !== id && q.name.toLowerCase() === cleanName.toLowerCase()))
-    throw new Error("This name already exists for this database profile.");
   const entry = { id: id || uid(), name: cleanName, text };
-  const index = list.findIndex(q => q.id === entry.id);
-  if (index < 0) list.push(entry); else list[index] = entry;
-  localStorage.setItem(key, JSON.stringify(list));
+  await editLibrary<SavedQuery[]>(key, previous => {
+    const list = previous ?? [];
+    if (list.some(q => q.id !== id && q.name.toLowerCase() === cleanName.toLowerCase()))
+      throw new Error("This name already exists for this database profile.");
+    return list.some(q => q.id === entry.id) ? list.map(q => q.id === entry.id ? entry : q) : [...list, entry];
+  });
   return entry;
 }
 export function deleteNamedQuery(key: string, id: string) {
-  localStorage.setItem(key, JSON.stringify(savedQueries(key).filter(q => q.id !== id)));
+  return editLibrary<SavedQuery[]>(key, list => list?.filter(q => q.id !== id) ?? []);
+}
+export interface QueryRun {id: string; at: string; ms: number; status: "success" | "error"; snippet: string; error?: string; redacted?: boolean}
+export const historyKey = (workspace: string, profile: string) => "db.history.v1." + JSON.stringify([workspace, profile]);
+export function queryRun(id: string, start: number, elapsed: number, query: string, failure?: string): QueryRun {
+  const redacted = /\b(password|passwd|secret|token|identified\s+by|authentication_string|requirepass|acl\s+setuser|auth)\b/i.test(query) ||
+    /\b(?:mongodb(?:\+srv)?|redis|mysql|postgres(?:ql)?):\/\/\S+@/i.test(query);
+  return {id, at: new Date(start).toISOString(), ms: Math.max(0, Math.round(elapsed)), status: failure ? "error" : "success",
+    snippet: redacted ? "[Credential-related statement]" : query.slice(0, 4096), redacted,
+    ...(failure ? {error: redacted ? "Execution failed." : failure.slice(0, 400)} : {})};
 }
 export function initialQuery(engine: Engine) {
   if (engine === "mongodb") return '{ "ping": 1 }';

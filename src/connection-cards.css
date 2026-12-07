@@ -4,6 +4,14 @@
   gap: 12px;
   align-items: stretch;
 }
+.new-host-actions { display: inline-flex; }
+.new-host-actions > .button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.new-host-actions > .button:last-child {
+  padding-inline: .45rem;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-inline-start: 1px solid currentColor;
+}
 .db-page .connections-grid { max-width: 1050px; }
 .connection-card {
   position: relative;

@@ -205,7 +205,7 @@ async function exerciseMouseCopy({ page, expect, screen, input, sessionId, readS
   async function dragRows(lastRow, beforeRelease) {
     // Navigating back from Settings restores the terminal layout and refits its cells.
     // Wait for the row to settle before measuring the first and last pointer positions.
-    await row(0).hover({position:{x:1,y:5}});
+    await screen.hover({position:{x:1,y:5}});
     await screen.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const first = await row(0).boundingBox();
     const last = await row(lastRow).boundingBox();
@@ -282,7 +282,11 @@ async function exerciseMouseCopy({ page, expect, screen, input, sessionId, readS
   // A genuine click should still reach the TUI as a matched button press/release.
   const beforeClick = await sent();
   await setClipboard("left click leaves clipboard alone");
-  await row(2).click({ position: { x: 12, y: 5 } });
+  const clickRow = async (index, x, button) => {
+    const bounds = await row(index).boundingBox();
+    await page.mouse.click(bounds.x + x, bounds.y + 5, {button});
+  };
+  await clickRow(2,12,"left");
   await expect.poll(async () => withoutHover((await sent()).slice(beforeClick.length)))
     .toMatch(/^\x1b\[<0;(\d+);(\d+)M\x1b\[<0;\1;\2m$/);
   const beforeInterrupt = await sent();
@@ -294,7 +298,7 @@ async function exerciseMouseCopy({ page, expect, screen, input, sessionId, readS
   const beforeRead = await readCount();
   const beforeRight = await sent();
   await setClipboard("Ω TUI paste");
-  await row(1).click({button:"right", position:{x:16,y:5}});
+  await clickRow(1,16,"right");
   await page.keyboard.type("j");
   await expect.poll(async () => withoutHover((await sent()).slice(beforeRight.length)))
     .toBe("\x1b[200~Ω TUI paste\x1b[201~j");

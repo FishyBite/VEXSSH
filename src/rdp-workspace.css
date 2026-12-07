@@ -1,0 +1,76 @@
+.rdp-profiles[hidden], .rdp-live[hidden] { display: none; }
+.rdp-live {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.rdp-tabs, .rdp-status {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .45rem .7rem;
+  border-bottom: 1px solid var(--border);
+}
+.rdp-tabs { overflow-x: auto; }
+.rdp-tabs > * { flex-shrink: 0; }
+.rdp-tab {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.rdp-tab[data-selected="true"] { border-color: var(--accent); }
+.rdp-tab button {
+  display: inline-flex;
+  gap: .4rem;
+  align-items: center;
+  padding: .45rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+.rdp-status { font-size: .82rem; }
+.rdp-surface {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  text-align: center;
+}
+.rdp-live[data-full-desktop] {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: block;
+  background: var(--bg);
+}
+.rdp-live[data-full-desktop] > :is(.rdp-tabs, .rdp-status),
+.app-shell.window-fullscreen:has(.rdp-live[data-full-desktop]) > .main-column > .topbar {
+  display: none;
+}
+.rdp-live[data-full-desktop] .rdp-surface { height: 100%; }
+.rdp-floating-controls {
+  position: absolute;
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 7px 7px;
+  max-width: 98vw;
+  overflow-x: auto;
+}
+.rdp-command-group { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.rdp-command-group select { width: auto; min-height: 26px; padding: 3px 5px; }
+.rdp-floating-controls button, .rdp-command-group button { min-height: 26px; padding: 2px 6px; white-space: nowrap; }

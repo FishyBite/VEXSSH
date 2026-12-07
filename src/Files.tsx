@@ -44,6 +44,7 @@ import {
   TerminalSquare,
   FileText,
   FolderHeart,
+  Archive,
   Link2,
 } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
@@ -55,6 +56,7 @@ import { css } from "@codemirror/lang-css";
 import type { FileEntry, Host, Session, Transfer } from "./types";
 import { formatBytes, message } from "./types";
 import { request } from "./api";
+import { editLibrary, useLibraryList } from "./configLibraries";
 import { parentPath } from "./paths";
 import { fileSessionBinding } from "./fileSessions";
 import { HostMark, sessionHostLabel } from "./HostIdentity";
@@ -65,7 +67,6 @@ import { sessionTabId } from "./terminalLayout";
 import {
   incomingTransfers,
   pairStorage,
-  readPairs,
   type FolderPair,
 } from "./fileLocations";
 import {
@@ -88,6 +89,7 @@ import { useFileDrag, useNativeFileDrop, type NativeDropPreview } from "./useFil
 import { queueFileTransfers } from "./queueFileTransfers";
 import { checksumFiles } from "./fileChecksums";
 import { FileChecksum } from "./FileChecksum";
+import { RemoteArchiveDialog, type ArchiveSelection } from "./RemoteArchiveDialog";
 import { EnvironmentBadge } from "./EnvironmentBadge";
 import {
   compareFolderEntries,
@@ -251,13 +253,7 @@ export function FilesView({
   const [chooserSide, setChooserSide] = useState<Side>("remote");
   const [peers, setPeers] = useState<Record<string, FilePeer>>({});
   const [pairsOpen, setPairsOpen] = useState(false);
-  const [pairs, setPairs] = useState<FolderPair[]>(() => {
-    try {
-      return readPairs(localStorage.getItem(pairStorage));
-    } catch {
-      return [];
-    }
-  });
+  const pairs = useLibraryList<FolderPair>(pairStorage);
   const [pendingPair, setPendingPair] = useState<{
     id: string;
     pair: FolderPair;
@@ -395,6 +391,7 @@ export function FilesView({
   const [editorBusy, setEditorBusy] = useState(false);
   const [editorError, setEditorError] = useState("");
   const [editorDiscard, setEditorDiscard] = useState(false);
+  const [archive, setArchive] = useState<(ArchiveSelection & {side: Side}) | null>(null);
   const [form, setForm] = useState<{
     side: Side;
     action: string;
@@ -425,6 +422,7 @@ export function FilesView({
     blocked:
       chooserOpen ||
       pairsOpen ||
+      !!archive ||
       !!insert ||
       !!form ||
       !!deleting ||
@@ -609,7 +607,7 @@ export function FilesView({
     if (peerReady && (initialize || (!peer && restoredFolders?.local))) {
       const initialPath = peer
         ? position.local.listing?.path || scopeFor("local").lastPath || "."
-        : restoredFolders?.local || position.local.listing?.path || recent?.local || scopeFor("local").lastPath || defaultDirectory;
+        : restoredFolders?.local || position.local.listing?.path || scopeFor("local").lastPath || recent?.local || defaultDirectory;
       void load("local", initialPath,
         undefined, !!position.local.listing);
     }
@@ -730,12 +728,15 @@ export function FilesView({
     hosts,
     remoteBinding,
   ]);
-  const persistPairs = (next: FolderPair[]) => {
+  const persistPairs = async (update: (current: FolderPair[]) => FolderPair[]) => {
     try {
-      localStorage.setItem(pairStorage, JSON.stringify(next));
-      setPairs(next);
-    } catch {
-      notify("Could not save folder pairs on this device.", true);
+      await editLibrary<FolderPair[]>(pairStorage, current => {
+        const next = update(current ?? []);
+        if (next.length > 100) throw new Error("Remove a saved pair before adding another.");
+        return next;
+      });
+    } catch (error) {
+      notify(message(error), true);
     }
   };
   const visitPair = (pair: FolderPair) => {
@@ -1166,6 +1167,10 @@ export function FilesView({
                 : undefined
             }
             selected={selected[side]}
+            archive={endpointId(side) ? (entries, extract) => {
+              const id = endpointId(side);
+              if (id) setArchive({ sessionId: id, folder: data(side).path, side, entries: entries.map(entry => entry.name), extract });
+            } : undefined}
             setSelected={(ids) => {
               position[side].selected = ids;
               setSelected((p) => ({ ...p, [side]: ids }));
@@ -1316,9 +1321,9 @@ export function FilesView({
               local: local.path,
               remote: remote.path,
             };
-            persistPairs([pair, ...pairs]);
+            void persistPairs(current => [pair, ...current]);
           }}
-          onRemove={(id) => persistPairs(pairs.filter((p) => p.id !== id))}
+          onRemove={(id) => void persistPairs(current => current.filter(p => p.id !== id))}
           onVisit={visitPair}
           onClose={() => setPairsOpen(false)}
         />
@@ -1641,6 +1646,16 @@ export function FilesView({
           setEditor(null);
         }}
       />
+      {archive && <RemoteArchiveDialog selection={archive} onClose={() => setArchive(null)}
+        onComplete={() => {
+          const current = dragContext.current;
+          const endpoint = archive.side === "local" ? current.peer?.id : current.sessionId;
+          if (endpoint === archive.sessionId && current.panes[archive.side].path === archive.folder) {
+            void load(archive.side, archive.folder);
+          }
+          notify(archive.extract ? "Archive extracted" : "Archive created");
+          setArchive(null);
+        }}/>}
     </section>
   );
 }
@@ -1712,6 +1727,7 @@ function FilePane({
   useFolder,
   insertPath,
   watchLog,
+  archive,
 }: {
   side: Side;
   position: PanePosition;
@@ -1766,6 +1782,7 @@ function FilePane({
   useFolder?: (path: string) => void;
   insertPath?: (path: string) => void;
   watchLog?: (path: string) => void;
+  archive?: (items: FileEntry[], extract: boolean) => void;
 }) {
   const [path, setPath] = useState(data.path);
   const [filter, setFilter] = useState(position.filter);
@@ -1794,6 +1811,15 @@ function FilePane({
     entry?: FileEntry,
   ) => (
     <>
+      {archive && (() => {
+        const items = entry && !selected.includes(entry.path) ? [entry] : chosen;
+        if (!items.length || items.some(item => item.isSymlink)) return null;
+        return <>
+          <Menu.Item onSelect={() => archive(items, false)}><Archive size={15}/>Compress…</Menu.Item>
+          {items.length === 1 && !items[0].isDir && /\.(?:tar\.gz|tgz|zip)$/i.test(items[0].name) &&
+            <Menu.Item onSelect={() => archive(items, true)}><Folder size={15}/>Extract…</Menu.Item>}
+        </>;
+      })()}
       {openSql && entry && !entry.isDir && !entry.isSymlink && /\.sql$/i.test(entry.name) && (
         <Menu.Item onSelect={() => openSql(entry)}>
           <FileCode size={15} /> Open in SQL Editor
@@ -1821,7 +1847,7 @@ function FilePane({
         <FileCode size={15} />
         Insert path into terminal
       </Menu.Item>
-      {entry && !entry.isDir && !entry.isSymlink && (
+      {watchLog && entry && !entry.isDir && !entry.isSymlink && (
         <Menu.Item onSelect={() => watchLog?.(entry.path)}>
           <FileText size={15} />
           Watch log
@@ -1922,7 +1948,7 @@ function FilePane({
               <Link2 size={16} />
             </IconButton>
           )}
-          {side === "remote" && (
+          {(side === "remote" || peerMode) && (
             <DropdownMenu.Root modal={false}>
               <DropdownMenu.Trigger asChild>
                 <IconButton
@@ -2113,7 +2139,7 @@ function FilePane({
         <ContextMenu.Root modal={false}>
           <ContextMenu.Trigger
             asChild
-            disabled={side !== "remote" || busy || !!error}
+            disabled={(!peerMode && side !== "remote") || busy || !!error}
           >
             <div
               ref={listRef}
@@ -2318,7 +2344,7 @@ function FilePane({
               ))}
             </div>
           </ContextMenu.Trigger>
-          {side === "remote" &&
+          {(side === "remote" || peerMode) &&
             !busy &&
             !error &&
             menuTarget.base === data.path &&
@@ -2506,174 +2532,4 @@ function TreeFolder({
     </li>
   );
 }
-export function Transfers({
-  transfers,
-  sessionId,
-  refresh,
-  notify,
-}: {
-  transfers: Transfer[];
-  sessionId?: string;
-  refresh: () => void;
-  notify: (s: string, error?: boolean) => void;
-}) {
-  const [filter, setFilter] = useState("all");
-  const conflicts = useConflictReview(transfers, true, refresh);
-  const shown = transfers.filter(
-    (t) => filter === "all" || t.status === filter,
-  );
-  const action = async (name: string, item: Transfer) => {
-    try {
-      const preferred =
-        item.direction !== "relay" && (name === "transfer_retry" || name === "transfer_resume")
-          ? sessionId
-          : undefined;
-      await request(
-        name,
-        preferred ? { id: item.id, preferredSessionId: preferred } : { id: item.id },
-      );
-      refresh();
-    } catch (e) {
-      notify(message(e), true);
-    }
-  };
-  return (
-    <section className="page">
-      <PageHeader
-        title="Transfers"
-        description="Track file transfers and review completed activity."
-      >
-        <Button onClick={refresh}>
-          <RefreshCw size={16} />
-          Refresh
-        </Button>
-      </PageHeader>
-      <div className="list-controls">
-        <label className="inline-field">
-          <span>Status</span>
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-            {[
-              "all",
-              "queued",
-              "running",
-              "completed",
-              "failed",
-              "cancelled",
-              "conflict",
-              "skipped",
-            ].map((x) => (
-              <option key={x} value={x}>
-                {x}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="result-count">{shown.length} transfers</span>
-      </div>
-      {!shown.length ? (
-        <Empty
-          icon={<ArrowDown size={28} />}
-          title="No transfers here"
-          description="Upload or download files from the file manager. Progress and transfer history appear here."
-        />
-      ) : (
-        <div className="transfer-list">
-          {shown.map((t) => (
-            <div className="transfer-row" key={t.id}>
-              <div className="transfer-icon">
-                {t.direction === "relay" ? <Server size={20} aria-label="Host to host" /> : t.direction === "upload" ? (
-                  <Upload size={20} />
-                ) : (
-                  <Download size={20} />
-                )}
-              </div>
-              <div className="transfer-details">
-                <div className="transfer-title">
-                  <strong>{t.source.split(/[\\/]/).pop()}</strong>
-                  <span className={`transfer-status ${t.status}`}>
-                    {t.status}
-                  </span>
-                </div>
-                {t.direction === "relay" && <p title={t.source}>{t.sourceHostName} · {t.source}</p>}
-                <p title={t.renamedPaths?.[t.destination] || t.destination}>
-                  {t.direction === "relay" && `→ ${t.destinationHostName} · `}{t.renamedPaths?.[t.destination] || t.destination}
-                </p>
-                <progress
-                  value={
-                    t.status === "completed" && !t.totalBytes
-                      ? 1
-                      : t.transferredBytes
-                  }
-                  max={t.totalBytes || 1}
-                  aria-label={`Progress of ${t.source}`}
-                />
-                <div className="transfer-meta">
-                  <span>
-                    {formatBytes(t.transferredBytes)} /{" "}
-                    {formatBytes(t.totalBytes)} · {t.protocol.toUpperCase()}
-                  </span>
-                  {["running", "queued", "active"].includes(t.status) ? (
-                    <span>
-                      {formatBytes(t.speedBytesPerSecond)}/s ·{" "}
-                      {t.etaSeconds == null
-                        ? "Calculating…"
-                        : `${Math.ceil(t.etaSeconds)}s left`}
-                    </span>
-                  ) : (
-                    <span>
-                      {t.totalBytes
-                        ? Math.round((t.transferredBytes / t.totalBytes) * 100)
-                        : t.status === "completed"
-                          ? 100
-                          : 0}
-                      % · {clockDate(t.finishedAt || t.startedAt)}
-                      {t.durationSeconds != null &&
-                        ` · ${t.durationSeconds.toFixed(1)}s`}
-                    </span>
-                  )}
-                </div>
-                {t.error && <p className="danger-text">{t.error}</p>}
-                {!!t.resumedBytes && (
-                  <small>Continued from {formatBytes(t.resumedBytes)}</small>
-                )}
-                {!!t.skippedFiles && <small>{t.skippedFiles} skipped</small>}
-              </div>
-              <div className="toolbar">
-                {["failed", "cancelled"].includes(t.status) && t.resumable && (
-                  <Button
-                    variant="primary"
-                    onClick={() => void action("transfer_resume", t)}
-                  >
-                    Resume
-                  </Button>
-                )}
-                {t.status === "conflict" && (
-                  <Button onClick={() => conflicts.review(t.id)}>
-                    Review conflict
-                  </Button>
-                )}
-                {["failed", "cancelled"].includes(t.status) && (
-                  <Button onClick={() => void action("transfer_retry", t)}>
-                    <RefreshCw size={14} />
-                    {t.resumable ? "Restart" : "Retry"}
-                  </Button>
-                )}
-                {["running", "queued", "active", "conflict"].includes(
-                  t.status,
-                ) && (
-                  <IconButton
-                    label="Cancel transfer"
-                    onClick={() => void action("transfer_cancel", t)}
-                  >
-                    <X size={17} />
-                  </IconButton>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {conflicts.modal}
-    </section>
-  );
-}
+export { default as Transfers } from "./Transfers";

@@ -191,6 +191,8 @@ export async function exerciseSessionNavigation({ page, expect, fixture, nav }) 
   await expect(page.getByText("archive-B.zip",{exact:true})).toBeVisible();
 
   async function configureShortcut(label) {
+    const opener = page.getByRole("button", {name:"Sidebar",exact:true,expanded:false});
+    if (await opener.isVisible()) await opener.click();
     await nav("Settings").click();
     await page.getByRole("navigation",{name:"Settings categories"}).getByRole("button",{name:"General",exact:true}).click();
     await page.getByRole("combobox",{name:"Switch Terminal / SFTP",exact:true}).selectOption({label});

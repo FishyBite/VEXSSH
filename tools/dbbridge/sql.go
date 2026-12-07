@@ -397,7 +397,13 @@ func (s *sqlSession) Query(ctx context.Context, query string) (Grid, error) {
 }
 
 func (s *sqlSession) selectGrid(ctx context.Context, query string, args ...any) (Grid, error) {
-	rows, err := s.conn.QueryContext(ctx, query, args...)
+	return selectGridOn(ctx, s.conn, query, args...)
+}
+
+func selectGridOn(ctx context.Context, target interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, query string, args ...any) (Grid, error) {
+	rows, err := target.QueryContext(ctx, query, args...)
 	if err != nil {
 		return Grid{}, err
 	}

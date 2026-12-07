@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, Play, Plus, Save, Square, X } from "lucide-react";
 import { request } from "./api";
 import { Button, Confirm, ErrorBox, Field, IconButton, Modal } from "./ui";
 import { message, uid } from "./types";
-import { deleteNamedQuery, executionText, initialQuery, libraryKey, saveNamedQuery, savedQueries, type DatabaseFileRequest, type SavedQuery } from "./databaseQueries";
-import type { DbGrid, Engine } from "./databaseProfiles";
+import { deleteNamedQuery, executionText, historyKey, initialQuery, libraryKey, queryRun, saveNamedQuery, type DatabaseFileRequest, type QueryRun, type SavedQuery } from "./databaseQueries";
+import { editLibrary, useLibraryList } from "./configLibraries";
+import type { DbGrid, DbObject, Engine } from "./databaseProfiles";
+import type { EditorView } from "@uiw/react-codemirror";
+import { DatabaseCodeEditor, type KnownColumns } from "./DatabaseCodeEditor";
+import { ResultGrid } from "./QueryResultGrid";
+export { ResultGrid } from "./QueryResultGrid";
 
 interface Draft {
   id: string; name: string; text: string; original: string; savedId?: string;
@@ -16,11 +21,12 @@ function draft(name: string, text: string, savedId?: string): Draft {
 
 interface Props {
   workspace: string; profileId: string; nativeId: string; engine: Engine; target: string;
+  objects: DbObject[]; columns: KnownColumns;
   enabled: boolean; shown: boolean; file?: DatabaseFileRequest; onFileConsumed?: (id: string) => void;
   onRunning: (busy: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
 }
-export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, target, enabled, shown, file, onFileConsumed, onRunning, onDirtyChange }: Props) {
+export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, target, objects, columns, enabled, shown, file, onFileConsumed, onRunning, onDirtyChange }: Props) {
   const json = engine === "mongodb" || engine === "redis";
   const [tabs, setTabs] = useState(() => [draft("Query 1", initialQuery(engine))]);
   const [selected, select] = useState(tabs[0].id);
@@ -29,18 +35,25 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
   const running = useRef(operation);
   const [cancelling, setCancelling] = useState(false);
   const [closingTab, setClosingTab] = useState<Draft | null>(null);
-  const [dialog, openDialog] = useState<"save" | "open" | null>(null);
+  const [dialog, openDialog] = useState<"save" | "open" | "history" | null>(null);
   const [name, setName] = useState("");
-  const [library, setLibrary] = useState<SavedQuery[]>([]);
+  const library = useLibraryList<SavedQuery>(libraryKey(workspace, profileId));
+  const historyScope = historyKey(workspace, profileId);
+  const history = useLibraryList<QueryRun>(historyScope);
+  const [historyError, setHistoryError] = useState("");
   const [libraryError, setLibraryError] = useState("");
   const [deleting, setDeleting] = useState<SavedQuery | null>(null);
   const nextNumber = useRef(2);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<EditorView>(null);
   const consumed = useRef("");
   const alive = useRef(false);
   const currentId = useRef(nativeId);
   const key = libraryKey(workspace, profileId);
   const dirty = tabs.some(draft => draft.text !== draft.original);
+  const tabId = tab.id;
+  const changeText = useCallback((text: string) => {
+    setTabs(previous => previous.map(item => item.id === tabId ? {...item, text} : item));
+  }, [tabId]);
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -74,23 +87,32 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
     if (id === selected) select(remaining[remaining.length-1].id);
     setClosingTab(null);
   }
-  async function execute() {
+  async function execute(explain = false) {
     if (!enabled || running.current || !nativeId || !input.current) return;
-    const query = json ? tab.text.trim() : executionText(tab.text, input.current.selectionStart, input.current.selectionEnd);
+    const selection = input.current.state.selection.main;
+    const text = input.current.state.doc.toString();
+    const query = json ? text.trim() : executionText(text, selection.from, selection.to);
     if (!query) return;
     const op = { native: nativeId, token: uid(), tab: tab.id };
     running.current = op;
     setOperation(op); setCancelling(false); onRunning(true);
     change(op.tab, { result: undefined, error: undefined });
+    const start = Date.now(), timer = performance.now();
+    let failure: string | undefined;
     try {
-      const result = await request<DbGrid>("db_query", { id: op.native, requestId: op.token, query });
+      const result = await request<DbGrid>(explain ? "db_explain" : "db_query", { id: op.native, requestId: op.token, query });
       if (alive.current && running.current === op) change(op.tab, { result });
     } catch (e) {
-      if (alive.current && running.current === op) change(op.tab, { error: message(e) });
+      failure = message(e);
+      if (alive.current && running.current === op) change(op.tab, { error: failure });
     } finally {
       if (alive.current && running.current === op) {
         running.current = null; setOperation(null); setCancelling(false); onRunning(false);
       }
+      const record = queryRun(op.token, start, performance.now() - timer, query, failure);
+      await editLibrary<QueryRun[]>(historyScope, list => [record, ...(list ?? [])].slice(0, 100)).catch(error => {
+        if (alive.current) setHistoryError("Could not save query history. " + message(error));
+      });
     }
   }
   async function cancel() {
@@ -106,15 +128,28 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
   }
   function openLibrary() {
     setLibraryError(""); openDialog("open");
-    try { setLibrary(savedQueries(key)); } catch (e) { setLibrary([]); setLibraryError(message(e)); }
   }
   function openSave() { setName(tab.name); setLibraryError(""); openDialog("save"); }
-  function save() {
+  async function save() {
     try {
-      const entry = saveNamedQuery(key, tab.savedId, name, tab.text);
+      const entry = await saveNamedQuery(key, tab.savedId, name, tab.text);
       change(tab.id, { name: entry.name, original: entry.text, savedId: entry.id });
       openDialog(null);
     } catch (e) { setLibraryError(message(e)); }
+  }
+  async function formatSql() {
+    const view = input.current;
+    if (!view || engine === "mongodb" || engine === "redis") return;
+    const {from, to} = view.state.selection.main;
+    const doc = view.state.doc;
+    try {
+      const {format} = await import("sql-formatter");
+      if (input.current !== view || view.state.doc !== doc) return;
+      const language = ({mysql:"mysql", mariadb:"mariadb", oracle:"plsql", postgresql:"postgresql", sqlserver:"transactsql", sqlite:"sqlite"} as const)[engine];
+      const start = from === to ? 0 : from, end = from === to ? doc.length : to;
+      const formatted = format(doc.sliceString(start,end), {language});
+      view.dispatch({changes: {from:start, to:end, insert:formatted}}); view.focus();
+    } catch (error) { change(tab.id, {error: message(error)}); }
   }
   const busy = operation?.tab === tab.id;
   return <div className="db-query-pane" hidden={!shown}>
@@ -130,17 +165,17 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
     <div className="db-editor-head"><div className="toolbar">
       <Button onClick={openLibrary}><BookOpen size={14}/> Saved queries</Button>
       <IconButton label="Save named query" onClick={openSave}><Save size={15}/></IconButton>
+      <Button onClick={() => openDialog("history")}>History</Button>
+      {!json && <Button disabled={!tab.text.trim()} onClick={() => void formatSql()}>Format SQL</Button>}
     </div><div className="toolbar">
       {operation && <Button disabled={cancelling} onClick={() => void cancel()} title={"Cancel " + (tabs.find(t => t.id === operation.tab)?.name || "query")}><Square size={12}/> {cancelling ? "Cancelling…" : "Cancel query"}</Button>}
+      {!json && <Button disabled={!enabled || !!operation || !tab.text.trim()} title="Show the estimated query plan" onClick={() => void execute(true)}>Explain</Button>}
       <Button variant="primary" disabled={!enabled || !!operation || !tab.text.trim()} onClick={() => void execute()} title="Run selection or query (Ctrl+Enter)"><Play size={14}/> Run</Button>
     </div></div>
     {json && <span className="db-editor-hint">{engine === "mongodb" ? "Enter a MongoDB command as a JSON object." : "Enter a Redis command as a JSON array of strings."}</span>}
-    <textarea ref={input} className="db-query" aria-label={json ? "Database command" : "SQL query"} value={tab.text} spellCheck={false}
-      onChange={e => change(tab.id, { text: e.target.value })} onKeyDown={e => {
-        if (!(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing) return;
-        if (e.key === "Enter") { e.preventDefault(); if (!e.repeat) void execute(); }
-        if (e.key.toLowerCase() === "s") { e.preventDefault(); if (!e.repeat) openSave(); }
-      }} />
+    <DatabaseCodeEditor key={tab.id} value={tab.text} onChange={changeText}
+      viewRef={input} engine={engine} objects={objects} columns={columns} onRun={() => void execute()} onSave={openSave}/>
+    <ErrorBox error={historyError}/>
     <section className="db-results" aria-label="Results">
       <header><h3>Results</h3>{tab.result && <small>{tab.result.affected != null ? tab.result.affected + " affected" : tab.result.rows.length + " rows"}{tab.result.truncated && " · limited"}</small>}</header>
       <ErrorBox error={tab.error || ""} />
@@ -148,11 +183,17 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
       {!busy && !tab.result && !tab.error && <p className="db-note">Run a query to see results.</p>}
       {tab.result && <ResultGrid grid={tab.result}/>}
     </section>
-    <Modal open={dialog !== null} onOpenChange={value => { if (!value) openDialog(null); }} title={dialog === "save" ? "Save query" : "Saved queries"} description={target}>
+    <Modal open={dialog !== null} onOpenChange={value => { if (!value) openDialog(null); }} title={dialog === "save" ? "Save query" : dialog === "history" ? "Query history" : "Saved queries"} description={target}>
       {dialog === "save" ? <form onSubmit={e => { e.preventDefault(); save(); }}>
         <div className="modal-body"><Field label="Query name"><input autoFocus required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></Field><ErrorBox error={libraryError}/></div>
         <footer className="modal-footer"><Button onClick={() => openDialog(null)}>Cancel</Button><Button type="submit" variant="primary">Save query</Button></footer>
-      </form> : <div className="modal-body"><ErrorBox error={libraryError}/>
+      </form> : dialog === "history" ? <div className="modal-body db-query-history">
+        {!history.length && <p className="db-note">No queries have been run for this profile.</p>}
+        {history.map(item => <button key={item.id} type="button" disabled={item.redacted} title={item.redacted ? "Sensitive query omitted from history" : "Load into a new query tab"}
+          onClick={() => {add(draft("History · " + new Date(item.at).toLocaleTimeString(), item.snippet)); openDialog(null);}}>
+          <small>{new Date(item.at).toLocaleString()} · {item.ms} ms · {item.status}</small><code>{item.snippet}</code>
+          {item.error && <small>{item.error}</small>}</button>)}
+      </div> : <div className="modal-body"><ErrorBox error={libraryError}/>
         {!library.length && !libraryError && <p className="db-note">No saved queries for this profile.</p>}
         {library.map(q => <div className="db-saved-query" key={q.id}><Button onClick={() => {
           const open = tabs.find(t => t.savedId === q.id);
@@ -163,16 +204,8 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
     </Modal>
     <Confirm open={!!closingTab} title="Discard unsaved query changes?" description={closingTab?.name || ""} confirmLabel="Discard" danger
       onClose={() => setClosingTab(null)} onConfirm={() => { if (closingTab) close(closingTab.id); }} />
-    <Confirm open={!!deleting} title="Delete saved query?" description={deleting?.name || ""} confirmLabel="Delete" danger onClose={() => setDeleting(null)} onConfirm={() => {
-      if (deleting) { deleteNamedQuery(key, deleting.id); setLibrary(savedQueries(key)); setTabs(previous => previous.map(t => t.savedId === deleting.id ? { ...t, savedId: undefined } : t)); }
+    <Confirm open={!!deleting} title="Delete saved query?" description={deleting?.name || ""} confirmLabel="Delete" danger onClose={() => setDeleting(null)} onConfirm={async () => {
+      if (deleting) { await deleteNamedQuery(key, deleting.id); setTabs(previous => previous.map(t => t.savedId === deleting.id ? { ...t, savedId: undefined } : t)); }
     }}/>
   </div>;
-}
-
-export function ResultGrid({ grid }: { grid: DbGrid }) {
-  if (!grid.columns.length) return <p className="db-note">Command completed.</p>;
-  return <div className="db-grid" tabIndex={0}><table>
-    <thead><tr>{grid.columns.map((column, i) => <th scope="col" key={i}>{column}</th>)}</tr></thead>
-    <tbody>{grid.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell == null ? <em>NULL</em> : cell}</td>)}</tr>)}</tbody>
-  </table></div>;
 }

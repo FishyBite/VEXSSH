@@ -42,13 +42,13 @@ export async function exerciseSftpSql({page, expect, nav}) {
   await form.getByRole("button",{name:"Save & connect"}).click();
   const scope = page.getByRole("region",{name:"Database session SSH database fixture"});
   const editor = scope.getByRole("textbox",{name:"SQL query"});
-  await expect(editor).toHaveValue(sql);
+  await expect(editor).toHaveText(sql);
   await expect(scope.getByText("check.sql",{exact:true}).first()).toBeVisible();
   assert.deepEqual(await page.evaluate(() => window.fixture.fileToSql),{connections:[sessionId],queries:[],reads:[sessionId]});
   await view.getByRole("button",{name:"Terminal",exact:true}).click();
   await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains("xterm-helper-textarea"))).toBe(true);
   await view.getByRole("button",{name:"Database",exact:true}).click();
-  await expect(editor).toHaveValue(sql);
+  await expect(editor).toHaveText(sql);
   await scope.getByRole("button",{name:"Run",exact:true}).click();
   await expect(scope.getByRole("cell",{name:"OK",exact:true})).toBeVisible();
   assert.deepEqual(await page.evaluate(() => window.fixture.fileToSql.queries),[["fixture-ssh-db",sql]]);

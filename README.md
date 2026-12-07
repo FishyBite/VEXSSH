@@ -4,11 +4,11 @@
 
 <h1 align="center">VEXSSH</h1>
 
-<p align="center">SSH · SFTP/SCP · Serial · Databases</p>
+<p align="center">SSH · SFTP/SCP · Remote Desktop · Serial · Databases</p>
 
 <p align="center"><strong><a href="https://github.com/FishyBite/VEXSSH/releases">Download for Windows</a></strong> · <a href="#preview">Screenshots</a></p>
 
-VEXSSH is a Windows app for working with servers and serial devices. Open a saved host, switch to SFTP to move or edit files, then return to the same shell.
+VEXSSH is a Windows app for working with servers and serial devices. Hosts brings your saved SSH, Remote Desktop, serial and database connections together. Click a card to open it. SSH sessions include an SFTP file browser next to the shell.
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
 
@@ -42,7 +42,10 @@ Screenshots from RC8 with sample connections.
 
 ## What it does
 
-- **SSH** with saved hosts, tabs, split panes, and server fingerprint verification. Sign in with a password, an OpenSSH private key, or an SSH agent.
+- **SSH** with saved hosts, pinned tabs, split panes, and server fingerprint verification. Import an OpenSSH config from **Hosts**, then review the addresses, usernames, and jump hosts before saving. Each host can have its own startup command, forwarded agent, and port forwards.
+- **Terminal tools** can record timestamped output, export scrollback, or broadcast keyboard input to selected SSH sessions. Broadcasting to a production host requires confirmation.
+- **Remote files in the terminal** show the connected SSH host's directory alongside the shell. Browse folders, download a file, or collapse the panel for more typing space.
+- **Remote Desktop** opens Windows RDP connections in VEXSSH tabs. The session toolbar lets you switch between fit and native resolution, manage clipboard redirection, or send Ctrl+Alt+Del.
 - **SFTP and SCP** for transfers between your computer and a remote host. Drop files or folders from Explorer onto the remote path field to upload to the open directory. Check transfer progress and resume eligible interrupted SFTP transfers.
 - **Host-to-host SFTP** for copying files or folders between two connected SSH sessions. Open **SFTP**, select a server from the left pane's **This computer** menu and choose the other server on the right. Drag in either direction or use the pane's copy button. VEXSSH streams the data through your computer, so keep the app and both connections open until the copy finishes.
 - **Serial** for Windows COM ports. The port list updates when a USB adapter is plugged in or removed. The selector shows device information reported by Windows. Save the baud rate, parity, stop bits, and flow control for each device.
@@ -74,23 +77,27 @@ Open **Download for Windows** to see the current release at the top of GitHub Re
 - **Portable** runs directly on a computer that already has WebView2.
 - **SHA256SUMS.txt** contains the checksums for that version.
 
-The Windows 1.1.0 binaries are unsigned. Download from the release page and compare the file with its entry in **SHA256SUMS.txt** using PowerShell.
+The Windows 1.3.0 binaries are unsigned. Download from the release page and compare the file with its entry in **SHA256SUMS.txt** using PowerShell.
 
 ```powershell
-Get-FileHash .\VEXSSH-1.1.0-Windows-x64-Online-Setup.exe -Algorithm SHA256
+Get-FileHash .\VEXSSH-1.3.0-Windows-x64-Online-Setup.exe -Algorithm SHA256
 ```
 
 A matching hash confirms that the file matches the published build. Windows SmartScreen and Chrome may still display a reputation warning for an unfamiliar download.
 
 ## Application data
 
-The 1.1.0 Windows download uses the same profile and vault locations as the previous Windows installers. To build this release with those locations, check out the `v1.1.0` tag. Development builds from `main` use their own storage.
+VEXSSH keeps saved terminal layouts, folder pairs, and database queries in SQLite and includes them in configuration backups. On startup it imports these items from earlier WebView storage. A failed migration keeps the original entries available for recovery.
+
+On Windows, VEXSSH can open an existing NEXSSH profile under `%APPDATA%\com.nexssh.desktop` with its original credential vault. If both application profiles exist, each launcher uses its own profile.
 
 ## Run on Windows
 
 VEXSSH uses Microsoft Edge WebView2. The Windows x64 installer can download the runtime when needed. The portable executable requires WebView2 to be installed already.
 
 For a first SSH session, open **Hosts**, add your server, and verify its fingerprint when prompted. Use **Terminal** and **SFTP** in the session bar to switch between the shell and files.
+
+For a Windows desktop, open **Remote Desktop → New connection**, enter the PC's hostname or IP address and its RDP port (usually 3389), then choose **Connect**. Windows handles sign-in and server identity checks. Use the full-screen button above the desktop or switch to another VEXSSH tool and return to the same tab.
 
 ## Build from source
 

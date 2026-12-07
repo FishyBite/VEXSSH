@@ -101,14 +101,16 @@ export async function exercisePreviewEdit({ page, expect, firstId, clickOutput, 
   await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(content).toContainText("surviving draft");
   await page.keyboard.press("Control+s");
-  await page.evaluate(() => window.fixture.emit("tauri://close-requested", {}));
   const appClose = page.getByRole("dialog", { name: "Close VEXSSH?", exact: true });
-  await expect(appClose.getByText(/Unsaved file edits will be discarded/)).toBeVisible();
-  await expect(appClose.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(appClose).toHaveCount(0);
-  await expect(content).toContainText("surviving draft");
-  await expect(editor.getByText("Discard unsaved changes?")).toHaveCount(0);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.evaluate(() => window.fixture.emit("tauri://close-requested", {}));
+    await expect(appClose.getByText(/Unsaved file edits will be discarded/)).toBeVisible();
+    await expect(appClose.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(appClose).toHaveCount(0);
+    await expect(content).toContainText("surviving draft");
+    await expect(editor.getByText("Discard unsaved changes?")).toHaveCount(0);
+  }
   await editor.getByRole("button", { name: "Back to terminal" }).click();
   await editor.getByRole("button", { name: "Discard and return" }).click();
   await expect(editor).toHaveCount(0);

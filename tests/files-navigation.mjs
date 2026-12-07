@@ -163,7 +163,7 @@ try {
   await page.getByRole("button", { name: "Compare folders", exact: true }).click();
   await expect(local.locator(".file-comparison-label")).toContainText(["Size differs", "Only local"]);
   await expect(remote.locator(".file-comparison-label")).toContainText(["Size differs", "Only remote"]);
-  await expect(page.getByText(/Matching metadata does not verify file contents/)).toBeVisible();
+  await expect(page.getByText(/Comparing names, types and sizes/)).toBeVisible();
   await page.screenshot({ path: resolve(project, "../../work/files-metadata-comparison.png"), fullPage: true });
   await local.getByLabel("Search local files", { exact: true }).fill("absent");
   await expect(local.getByText("No files match “absent”")).toBeVisible();
@@ -194,12 +194,18 @@ try {
       badge.textContent = environment;
       document.body.append(badge);
       const style = getComputedStyle(badge);
-      const result = { environment, foreground: style.color, background: style.backgroundColor };
+      const ctx = document.createElement("canvas").getContext("2d", {willReadFrequently:true});
+      const rgb = color => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      };
+      const result = { environment, foreground: rgb(style.color), background: rgb(style.backgroundColor) };
       badge.remove();
       return result;
     }));
     const luminance = color => {
-      const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+      const channels = color.map(value => {
         const component = value / 255;
         return component <= 0.04045 ? component / 12.92 : ((component + 0.055) / 1.055) ** 2.4;
       });

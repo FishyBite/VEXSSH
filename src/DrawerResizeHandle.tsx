@@ -6,8 +6,8 @@ type Axis = keyof DrawerSizes;
 
 function measure(handle: HTMLDivElement) {
   const area = handle.parentElement!;
-  const panel = handle.nextElementSibling!;
-  const vertical = getComputedStyle(area).flexDirection !== "column";
+  const panel = handle.previousElementSibling!;
+  const vertical = !getComputedStyle(area).flexDirection.startsWith("column");
   const dimension = vertical ? "width" : "height";
   const axis: Axis = vertical ? "inline" : "block";
   const total = area.getBoundingClientRect()[dimension];
@@ -25,7 +25,7 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
   useLayoutEffect(() => {
     const node = handle.current!;
     const geometry = () => {
-      if (!node.isConnected || !node.nextElementSibling) return;
+      if (!node.isConnected || !node.previousElementSibling) return;
       const { area, axis, vertical, min, max, size } = measure(node);
       const preferred = sizes.current[axis];
       if (preferred !== undefined) {
@@ -39,7 +39,7 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
     geometry();
     const observer = new ResizeObserver(geometry);
     observer.observe(node.parentElement!);
-    observer.observe(node.nextElementSibling!);
+    observer.observe(node.previousElementSibling!);
     return () => observer.disconnect();
   }, [sizes]);
 
@@ -82,7 +82,7 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
         const { axis, vertical } = measure(event.currentTarget);
         if (axis !== current.axis) return finish(event.currentTarget, event.pointerId);
         const position = vertical ? event.clientX : event.clientY;
-        setSize(current.size + current.start - position);
+        setSize(current.size + (vertical ? position - current.start : current.start - position));
       }}
       onPointerUp={(event) => finish(event.currentTarget, event.pointerId)}
       onPointerCancel={(event) => finish(event.currentTarget, event.pointerId)}
@@ -90,8 +90,8 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
       onKeyDown={(event) => {
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         const { vertical, size } = measure(event.currentTarget);
-        const wider = vertical ? "ArrowLeft" : "ArrowUp";
-        const narrower = vertical ? "ArrowRight" : "ArrowDown";
+        const wider = vertical ? "ArrowRight" : "ArrowUp";
+        const narrower = vertical ? "ArrowLeft" : "ArrowDown";
         if (!["Home", wider, narrower].includes(event.key)) return;
         event.preventDefault();
         setSize(event.key === "Home" ? undefined : size + (event.key === wider ? 16 : -16));

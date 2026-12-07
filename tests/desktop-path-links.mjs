@@ -67,6 +67,8 @@ export async function exercisePathLinks({page, expect, fixture}) {
   assert.ok((await requests()).every(r=>r.side==="remote" && r.sessionId===secondId));
   assert.deepEqual(await sessionIds(),[firstId,secondId]);
   assert.deepEqual(await writes(),[{sessionId:secondId,data:"x"}]);
+  const tools = page.getByRole("button",{name:"Terminal tools",exact:true});
+  if (await tools.isVisible() && await tools.getAttribute("aria-expanded") === "false") await tools.click();
   await page.getByRole("button",{name:"Split terminal",exact:true}).click();
   await page.getByRole("menuitemradio",{name:"Split side by side"}).click();
   await expect(tab(2)).toHaveAttribute("aria-selected","true");

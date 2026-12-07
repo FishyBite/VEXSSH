@@ -7,6 +7,10 @@
 .terminal-surface {
   container-type: inline-size;
 }
+.terminal-layout-controls .file-drawer-toggle[aria-expanded="true"] {
+  background: var(--selection);
+  color: var(--accent-text);
+}
 .terminal-file-drawer {
   display: flex;
   flex-direction: column;
@@ -15,7 +19,6 @@
   min-height: 0;
   background: var(--sidebar);
   color: var(--text);
-  border-inline-start: 1px solid var(--border);
 }
 .drawer-header,
 .drawer-address,
@@ -224,16 +227,14 @@
 }
 @container (max-width: 490px) {
   .terminal-content:has(.terminal-file-drawer) {
-    flex-direction: column;
+    flex-direction: column-reverse;
   }
   .terminal-file-drawer {
     flex-basis: 48%;
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--border);
   }
 }
 @media (max-width: 760px) {
-  .terminal-primary-tools .file-drawer-toggle .drawer-toggle-label {
+  .terminal-layout-controls .file-drawer-toggle .drawer-toggle-label {
     display: none;
   }
 }

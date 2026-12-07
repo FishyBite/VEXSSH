@@ -17,7 +17,7 @@ export function PairDialog({
   onVisit,
   onClose,
 }: {
-  pairs: FolderPair[];
+  pairs: readonly FolderPair[];
   hosts: Host[];
   canSave: boolean;
   onSave: (name: string) => void;

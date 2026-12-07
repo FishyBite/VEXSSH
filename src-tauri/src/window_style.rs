@@ -210,7 +210,15 @@ pub fn initialize(app: &tauri::AppHandle) -> tauri::Result<()> {
         observer.observe(document, {{ childList: true }});
     }})()"#);
     let main = &app.config().app.windows[0];
-    let window = tauri::WebviewWindowBuilder::from_config(app, main)?
+    let builder = tauri::WebviewWindowBuilder::from_config(app, main)?;
+    let profile = app.state::<crate::AppState>().data_dir();
+    let builder = match profile.file_name().and_then(|name| name.to_str()) {
+        Some(name @ ("com.vexssh.desktop" | "com.nexssh.desktop")) => {
+            builder.data_directory(app.path().app_local_data_dir()?.with_file_name(name))
+        }
+        _ => builder,
+    };
+    let window = builder
         .background_color(background(theme))
         .initialization_script(initialize_theme)
         .build()?;
@@ -260,14 +268,14 @@ mod tests {
     fn caption_and_text_colors_match_css_themes() {
         let css = include_str!("../../src/styles.css");
         for declaration in [
-            "--bg: #0b0d12;",
+            "--bg: #080c14;",
             "--bg: #f5f6f9;",
             "--text: #f1f3f9;",
             "--text: #171e2d;",
         ] {
             assert!(css.contains(declaration));
         }
-        assert_eq!(colors(THEMES["dark"]), (0x120d0b, 0xf9f3f1));
+        assert_eq!(colors(THEMES["dark"]), (0x140c08, 0xf9f3f1));
         assert_eq!(colors(THEMES["light"]), (0xf9f6f5, 0x2d1e17));
         for theme in THEMES.values() {
             let bg = background(*theme);
