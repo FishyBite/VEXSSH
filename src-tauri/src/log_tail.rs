@@ -184,9 +184,15 @@ mod tests {
             out.close().unwrap();
         };
         write(b"first\n");
-        assert_eq!(crate::files::preview_remote_path(&sftp, "/").unwrap()["kind"], "directory");
+        assert_eq!(
+            crate::files::preview_remote_path(&sftp, "/").unwrap()["kind"],
+            "directory"
+        );
         let preview = crate::files::preview_remote_path(&sftp, "/active.log").unwrap();
-        assert_eq!((preview["kind"].as_str(), preview["content"].as_str()), (Some("file"), Some("first\n")));
+        assert_eq!(
+            (preview["kind"].as_str(), preview["content"].as_str()),
+            (Some("file"), Some("first\n"))
+        );
         assert_eq!(preview["revision"], crate::files::revision(b"first\n"));
         let editing_path = format!("/preview-edit-{}.txt", uuid::Uuid::new_v4());
         let editing_file = Path::new(&editing_path);
@@ -198,7 +204,9 @@ mod tests {
         remote_write(b"first\r\n");
         let read_revision = || {
             crate::files::preview_remote_path(&sftp, &editing_path).unwrap()["revision"]
-                .as_str().unwrap().to_owned()
+                .as_str()
+                .unwrap()
+                .to_owned()
         };
         let save = |expected: &str| {
             crate::files::save_remote(&session, &sftp, editing_file, b"draft\r\n", expected, true)
@@ -210,9 +218,15 @@ mod tests {
         remote_write(b"third\r\n");
         assert!(save(&reviewed).unwrap_err().contains("File changed"));
         let result = save(&read_revision()).unwrap();
-        assert_eq!(crate::files::remote_bytes(&sftp, editing_file).unwrap(), b"draft\r\n");
+        assert_eq!(
+            crate::files::remote_bytes(&sftp, editing_file).unwrap(),
+            b"draft\r\n"
+        );
         let backup = Path::new(result["backupPath"].as_str().unwrap());
-        assert_eq!(crate::files::remote_bytes(&sftp, backup).unwrap(), b"third\r\n");
+        assert_eq!(
+            crate::files::remote_bytes(&sftp, backup).unwrap(),
+            b"third\r\n"
+        );
         sftp.unlink(backup).unwrap();
         sftp.unlink(editing_file).unwrap();
         assert!(crate::files::preview_remote_path(&sftp, "/missing-file").is_err());

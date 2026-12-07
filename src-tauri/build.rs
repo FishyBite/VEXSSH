@@ -4,14 +4,24 @@ fn main() {
         let library = std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"))
             .join("System32/mstscax.dll");
         let library = library.to_string_lossy().replace('\\', "/");
-        std::fs::write(out.join("rdp_type_library.h"), format!(
-            "#import \"{library}\" raw_interfaces_only named_guids\n"
-        )).expect("Write RDP type library import");
+        std::fs::write(
+            out.join("rdp_type_library.h"),
+            format!("#import \"{library}\" raw_interfaces_only named_guids\n"),
+        )
+        .expect("Write RDP type library import");
         println!("cargo:rerun-if-changed=src/rdp_host.cpp");
         println!("cargo:rerun-if-changed=src/rdp_worker.cpp");
         println!("cargo:rerun-if-changed=src/rdp_surface.cpp");
-        cc::Build::new().cpp(true).include(&out).flag("/std:c++17")
-            .flag("/EHsc").files(["src/rdp_host.cpp", "src/rdp_worker.cpp", "src/rdp_surface.cpp"])
+        cc::Build::new()
+            .cpp(true)
+            .include(&out)
+            .flag("/std:c++17")
+            .flag("/EHsc")
+            .files([
+                "src/rdp_host.cpp",
+                "src/rdp_worker.cpp",
+                "src/rdp_surface.cpp",
+            ])
             .compile("vexssh_rdp_host");
         println!("cargo:rustc-link-lib=shell32");
         println!("cargo:rustc-link-lib=ole32");

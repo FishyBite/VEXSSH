@@ -1,23 +1,23 @@
-mod clipboard;
-mod profile_paths;
 mod agent_forward;
-mod terminal_tools;
-#[path = "serial/recording.rs"]
-mod recording;
+mod clipboard;
 mod database;
 mod diagnostics;
-mod files;
 mod file_checksum;
+mod files;
 mod log_tail;
 mod monitor;
-mod remote_archive;
+mod profile_paths;
 mod rdp;
+#[path = "serial/recording.rs"]
+mod recording;
+mod remote_archive;
 mod security;
 mod serial;
 mod ssh;
 mod ssh_attempt;
 mod ssh_config_import;
 mod storage;
+mod terminal_tools;
 mod transfers;
 mod tunnels;
 mod updates;
@@ -63,7 +63,9 @@ pub fn dispatch(
         "diagnostics_report" => Ok(diagnostics::report(state, app, payload)),
         action if action.starts_with("db_") => database::dispatch(state, action, payload),
         action if action.starts_with("updates_") => updates::dispatch(state, action, payload),
-        "ssh_config_preview" => ssh_config_import::preview(app, payload["browse"].as_bool() == Some(true)),
+        "ssh_config_preview" => {
+            ssh_config_import::preview(app, payload["browse"].as_bool() == Some(true))
+        }
         "state_load" => state.config(),
         "state_library_edit" => state.edit_library(payload),
         "state_save" => {
@@ -104,7 +106,9 @@ pub fn dispatch(
             security::dispatch(state, action, payload)
         }
         action if action.starts_with("tunnels_") => tunnels::dispatch(state, action, payload),
-        action if action.starts_with("file_checksum_") => file_checksum::dispatch(state, action, &payload),
+        action if action.starts_with("file_checksum_") => {
+            file_checksum::dispatch(state, action, &payload)
+        }
         action if action.starts_with("file_") => files::dispatch(state, app, action, payload),
         action if action.starts_with("transfer_") => {
             transfers::dispatch(state, app, action, payload)
@@ -128,25 +132,38 @@ async fn request(
 
 fn startup_error(app: &tauri::AppHandle, message: String) {
     let exit = app.clone();
-    app.dialog().message(message).title("VEXSSH could not open")
-        .kind(MessageDialogKind::Error).show(move |_| exit.exit(1));
+    app.dialog()
+        .message(message)
+        .title("VEXSSH could not open")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| exit.exit(1));
 }
 
 pub fn run() {
     tauri::Builder::default()
         .manage(serial::SerialSessions::default())
         .on_page_load(|webview, event| {
-            if webview.label() == "main" && matches!(event.event(), tauri::webview::PageLoadEvent::Started) {
+            if webview.label() == "main"
+                && matches!(event.event(), tauri::webview::PageLoadEvent::Started)
+            {
                 webview.state::<serial::SerialSessions>().close_all();
                 let app = webview.app_handle().clone();
-                let _ = webview.app_handle().run_on_main_thread(move || rdp::close_all(&app));
+                let _ = webview
+                    .app_handle()
+                    .run_on_main_thread(move || rdp::close_all(&app));
             }
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let state = app.path().app_data_dir().map_err(|error| error.to_string())
+            let state = app
+                .path()
+                .app_data_dir()
+                .map_err(|error| error.to_string())
                 .and_then(|directory| {
-                    let directory = profile_paths::existing_profile(directory, std::env::current_exe().ok().as_deref());
+                    let directory = profile_paths::existing_profile(
+                        directory,
+                        std::env::current_exe().ok().as_deref(),
+                    );
                     #[cfg(debug_assertions)]
                     let directory = std::env::var_os("VEXSSH_TEST_DATA_DIR")
                         .map(std::path::PathBuf::from)
@@ -156,14 +173,20 @@ pub fn run() {
             let state = match state {
                 Ok(state) => state,
                 Err(error) => {
-                    startup_error(app.handle(), format!("Could not open your local workspace data.\n\n{error}"));
+                    startup_error(
+                        app.handle(),
+                        format!("Could not open your local workspace data.\n\n{error}"),
+                    );
                     return Ok(());
                 }
             };
             updates::initialize(&state);
             app.manage(state);
             if let Err(error) = window_style::initialize(app.handle()) {
-                startup_error(app.handle(), format!("Could not create the workspace window.\n\n{error}"));
+                startup_error(
+                    app.handle(),
+                    format!("Could not create the workspace window.\n\n{error}"),
+                );
             }
             Ok(())
         })

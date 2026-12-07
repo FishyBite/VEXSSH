@@ -54,7 +54,12 @@ pub fn validate_local_name(name: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(' ')
+            .to_ascii_uppercase();
         let reserved = [
             "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
             "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -113,8 +118,11 @@ pub fn remote_bytes(sftp: &Sftp, path: &Path) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn preview_remote_path(sftp: &Sftp, path: &str) -> Result<Value, String> {
-    if !path.starts_with('/') || path.starts_with("//") || path.len() > 16384
-        || path.contains('\\') || path.chars().any(char::is_control)
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.len() > 16384
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
     {
         return Err("Choose an absolute remote path without control characters".into());
     }
@@ -132,7 +140,9 @@ pub(crate) fn preview_remote_path(sftp: &Sftp, path: &str) -> Result<Value, Stri
     let bytes = read_bytes(sftp.open(&canonical).map_err(|e| e.to_string())?)?;
     let hash = revision(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| "File preview requires UTF-8 text")?;
-    Ok(json!({"kind":"file", "path":canonical.to_string_lossy(), "content":content, "revision":hash}))
+    Ok(
+        json!({"kind":"file", "path":canonical.to_string_lossy(), "content":content, "revision":hash}),
+    )
 }
 
 fn editor_result(path: &str, bytes: Vec<u8>) -> Result<Value, String> {
@@ -488,20 +498,49 @@ pub fn dispatch(
     match action {
         "file_preview_path" => preview_remote_path(&sftp, path_text),
         "file_list" => {
-            let canonical = sftp.realpath(path).map_err(|e| e.to_string())?;
+            let canonical = sftp.realpath(path).map_err(|error| -> String {
+                match error.code() {
+                    ssh2::ErrorCode::SFTP(2 | 10) => "The remote folder was not found.".into(),
+                    ssh2::ErrorCode::SFTP(3) => {
+                        "Permission denied. Check access to the remote folder.".into()
+                    }
+                    _ => "Could not resolve the remote folder. Check the path and SSH connection."
+                        .into(),
+                }
+            })?;
+            let parent = canonical
+                .to_str()
+                .ok_or("The remote folder path is not valid UTF-8.")?;
             let mut entries = Vec::new();
-            for (entry, stat) in sftp.readdir(&canonical).map_err(|e| e.to_string())? {
-                let name = entry
+            let listed = sftp
+                .readdir(&canonical)
+                .map_err(|error| match error.code() {
+                    ssh2::ErrorCode::SFTP(3) => {
+                        "Permission denied. Check access to the remote folder.".into()
+                    }
+                    ssh2::ErrorCode::SFTP(19) => "The remote path is not a folder.".into(),
+                    _ => {
+                        "Could not list the remote folder. Check the SSH connection and try again."
+                            .to_string()
+                    }
+                })?;
+            let mut skipped = 0;
+            for (entry, stat) in listed {
+                let Some((name, path)) = entry
                     .file_name()
-                    .and_then(|s| s.to_str())
-                    .ok_or("Server returned a filename that is not UTF-8")?;
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| remote_join(parent, name).ok().map(|path| (name, path)))
+                else {
+                    skipped += 1;
+                    continue;
+                };
                 let is_directory = stat.is_dir()
                     || (stat.file_type().is_symlink()
                         && sftp.stat(&entry).is_ok_and(|target| target.is_dir()));
-                entries.push(json!({"name":name,"path":remote_join(&canonical.to_string_lossy(),name)?,"isDir":is_directory,"isSymlink":stat.file_type().is_symlink(),"size":stat.size.unwrap_or(0),"modified":stat.mtime,"permissions":stat.perm.map(|p|format!("{:03o}",p&0o7777))}));
+                entries.push(json!({"name":name,"path":path,"isDir":is_directory,"isSymlink":stat.file_type().is_symlink(),"size":stat.size.unwrap_or(0),"modified":stat.mtime,"permissions":stat.perm.map(|p|format!("{:03o}",p&0o7777))}));
             }
             sort_entries(&mut entries);
-            Ok(json!({"path":canonical.to_string_lossy(),"entries":entries}))
+            Ok(json!({"path":parent,"entries":entries,"skipped":skipped}))
         }
         "file_read" => editor_result(path_text, remote_bytes(&sftp, path)?),
         "file_save" => {
@@ -604,10 +643,16 @@ mod tests {
     }
     #[test]
     fn rejects_remote_path_traversal_names() {
-        for name in ["..", "../file", "a/b", "a\\b", ""] {
+        for name in [
+            ".", "..", "../file", "a/b", "a\\b", "", "/root", "a\0b", "a\nb", "a\rb",
+        ] {
             assert!(remote_join("/tmp", name).is_err());
         }
         assert_eq!(remote_join("/", "test.txt").unwrap(), "/test.txt");
+        assert_eq!(
+            remote_join("/srv/archive/", "résumé owner's [1].txt").unwrap(),
+            "/srv/archive/résumé owner's [1].txt",
+        );
     }
     #[test]
     fn payload_rejects_missing_empty_and_null_strings() {

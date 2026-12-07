@@ -545,7 +545,15 @@ fn connect_registered(
         attempt.check()?;
     }
     let binding = state.capture_binding(id)?;
-    start_terminal(state, terminal_emitter(app), payload, session, binding, started, None)
+    start_terminal(
+        state,
+        terminal_emitter(app),
+        payload,
+        session,
+        binding,
+        started,
+        None,
+    )
 }
 
 pub(crate) fn directory_command(path: &str) -> Result<String, String> {
@@ -575,14 +583,24 @@ pub fn open_here(
     if !stat.is_dir() {
         return Err("Choose a remote directory.".into());
     }
-    start_terminal(state, terminal_emitter(app), &payload, session, binding, started, Some(&cmd))
+    start_terminal(
+        state,
+        terminal_emitter(app),
+        &payload,
+        session,
+        binding,
+        started,
+        Some(&cmd),
+    )
 }
 
 type TerminalEvents = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 fn terminal_emitter(app: &tauri::AppHandle) -> TerminalEvents {
     let app = app.clone();
-    Arc::new(move |kind, value| { let _ = app.emit(kind, value); })
+    Arc::new(move |kind, value| {
+        let _ = app.emit(kind, value);
+    })
 }
 
 fn start_terminal(
@@ -605,10 +623,18 @@ fn start_terminal(
     let host = state.host(&id)?;
     crate::terminal_tools::validate_profile(&host)?;
     let mut agent = if host["agentForwarding"] == true {
-        Some(crate::agent_forward::Forwarding::enable(&session, &mut channel)?)
-    } else { None };
-    let mut startup = host["startupCommand"].as_str().map(str::trim)
-        .filter(|value| !value.is_empty()).map(|value| format!("{value}\r").into_bytes());
+        Some(crate::agent_forward::Forwarding::enable(
+            &session,
+            &mut channel,
+        )?)
+    } else {
+        None
+    };
+    let mut startup = host["startupCommand"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("{value}\r").into_bytes());
     let config = state.config()?;
     let profile = config["terminalProfiles"].as_array().and_then(|profiles| {
         profiles
@@ -664,8 +690,13 @@ fn start_terminal(
         );
     let state = state.clone();
     let worker_id = session_id.clone();
-    let saved_rules = host["savedForwards"].as_array().into_iter().flatten()
-        .filter(|rule| rule["autoStart"] == true).cloned().collect::<Vec<_>>();
+    let saved_rules = host["savedForwards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|rule| rule["autoStart"] == true)
+        .cloned()
+        .collect::<Vec<_>>();
     std::thread::spawn(move || {
         let recording = crate::recording::Recording::default();
         let mut rules = Some(saved_rules);
@@ -676,7 +707,9 @@ fn start_terminal(
         let mut buffer = [0u8; 32768];
         let mut keepalive = Instant::now();
         let mut attach = |pending: &mut VecDeque<Vec<u8>>| {
-            if let Some(bytes) = startup.take() { pending.push_back(bytes); }
+            if let Some(bytes) = startup.take() {
+                pending.push_back(bytes);
+            }
             if let Some(list) = rules.take().filter(|list| !list.is_empty()) {
                 let registry = state.clone();
                 let emit = emit.clone();
@@ -684,8 +717,13 @@ fn start_terminal(
                 std::thread::spawn(move || {
                     for mut rule in list {
                         rule["sessionId"] = json!(&target);
-                        if let Err(error) = crate::tunnels::dispatch(&registry, "tunnels_start", rule) {
-                            emit("terminal-tool-error", json!({"sessionId":target,"error":format!("Saved port forward: {error}")}));
+                        if let Err(error) =
+                            crate::tunnels::dispatch(&registry, "tunnels_start", rule)
+                        {
+                            emit(
+                                "terminal-tool-error",
+                                json!({"sessionId":target,"error":format!("Saved port forward: {error}")}),
+                            );
                         }
                     }
                 });
@@ -696,7 +734,9 @@ fn start_terminal(
                 while let Ok(command) = receiver.try_recv() {
                     match command {
                         TerminalCommand::Attach => {
-                            if !attached { attach(&mut pending); }
+                            if !attached {
+                                attach(&mut pending);
+                            }
                             attached = true;
                         }
                         TerminalCommand::Record(id, path, reply) => {
@@ -706,7 +746,9 @@ fn start_terminal(
                                 recording.start(id, &path, move |error| {
                                     emit("terminal-tool-error", json!({"sessionId":target,"recordingId":id.to_string(),"error":error}));
                                 })
-                            } else { recording.stop(id) };
+                            } else {
+                                recording.stop(id)
+                            };
                             let _ = reply.send(result);
                         }
                         TerminalCommand::Close => {
@@ -714,7 +756,9 @@ fn start_terminal(
                             return Ok(());
                         }
                         TerminalCommand::Write(bytes) => {
-                            if !attached { attach(&mut pending); }
+                            if !attached {
+                                attach(&mut pending);
+                            }
                             attached = true;
                             if !bytes.is_empty() {
                                 pending.push_back(bytes);
@@ -725,7 +769,9 @@ fn start_terminal(
                         }
                     }
                 }
-                if let Some(agent) = agent.as_mut() { agent.poll()?; }
+                if let Some(agent) = agent.as_mut() {
+                    agent.poll()?;
+                }
                 let mut activity = false;
                 if let Some((cols, rows)) = pending_resize {
                     match channel.request_pty_size(cols, rows, None, None) {
@@ -759,7 +805,10 @@ fn start_terminal(
                         }
                         Ok(count) => {
                             recording.received(&buffer[..count]);
-                            emit("terminal-data",json!({"sessionId":worker_id,"data":STANDARD.encode(&buffer[..count])}));
+                            emit(
+                                "terminal-data",
+                                json!({"sessionId":worker_id,"data":STANDARD.encode(&buffer[..count])}),
+                            );
                             activity = true;
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -781,17 +830,23 @@ fn start_terminal(
             Ok(())
         })();
         if let Err(error) = recording.close() {
-            emit("terminal-tool-error", json!({"sessionId":worker_id,"error":error}));
+            emit(
+                "terminal-tool-error",
+                json!({"sessionId":worker_id,"error":error}),
+            );
         }
         if let Ok(mut sessions) = state.inner.sessions.lock() {
             sessions.remove(&worker_id);
         }
         crate::tunnels::stop_for_session(&state, &worker_id);
-        emit("terminal-status", json!({
-            "sessionId": worker_id,
-            "status": if result.is_ok() { "disconnected" } else { "error" },
-            "error": result.err()
-        }));
+        emit(
+            "terminal-status",
+            json!({
+                "sessionId": worker_id,
+                "status": if result.is_ok() { "disconnected" } else { "error" },
+                "error": result.err()
+            }),
+        );
     });
     Ok(
         json!({"sessionId":session_id,"hostId":id,"routeToken":route_token,"latencyMs":started.elapsed().as_millis(),"connectedAt":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()}),
@@ -906,48 +961,87 @@ mod live_tests {
     #[test]
     #[ignore = "Run via tests/forwarded-agent.py with an isolated test agent"]
     fn live_forwarded_agent_signs() {
-        let fixture: Value = serde_json::from_slice(&std::fs::read(std::env::var("VEXSSH_TEST_AGENT").unwrap()).unwrap()).unwrap();
+        let fixture: Value = serde_json::from_slice(
+            &std::fs::read(std::env::var("VEXSSH_TEST_AGENT").unwrap()).unwrap(),
+        )
+        .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::new(dir.path().into()).unwrap();
-        let free = TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let free = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let forward = free.local_addr().unwrap();
         drop(free);
         state.save_config(json!({"hosts":[{"id":"test","hostname":"127.0.0.1","port":fixture["port"],"username":"fixture","authMethod":"password","agentForwarding":true,
             "startupCommand":"fixture-start","savedForwards":[{"id":"echo","type":"local","bindHost":"127.0.0.1","bindPort":forward.port(),"targetHost":"127.0.0.1","targetPort":fixture["echoPort"],"autoStart":true}]}]})).unwrap();
-        crate::security::trust_host(&state,"test","127.0.0.1",fixture["port"].as_u64().unwrap() as u16,fixture["fingerprint"].as_str().unwrap()).unwrap();
-        seed_test_credential(&state,"test",json!({"password":fixture["password"]}));
-        let session = open_session(&state,"test").unwrap();
+        crate::security::trust_host(
+            &state,
+            "test",
+            "127.0.0.1",
+            fixture["port"].as_u64().unwrap() as u16,
+            fixture["fingerprint"].as_str().unwrap(),
+        )
+        .unwrap();
+        seed_test_credential(&state, "test", json!({"password":fixture["password"]}));
+        let session = open_session(&state, "test").unwrap();
         let (send, receive) = mpsc::channel();
-        let emit: TerminalEvents = Arc::new(move |kind, body| { let _ = send.send((kind.to_owned(),body)); });
-        let shell = start_terminal(&state, emit, &Value::Null, session, state.capture_binding("test").unwrap(), Instant::now(), None).unwrap();
+        let emit: TerminalEvents = Arc::new(move |kind, body| {
+            let _ = send.send((kind.to_owned(), body));
+        });
+        let shell = start_terminal(
+            &state,
+            emit,
+            &Value::Null,
+            session,
+            state.capture_binding("test").unwrap(),
+            Instant::now(),
+            None,
+        )
+        .unwrap();
         let path = dir.path().join("verified.log");
         let capture = json!({"sessionId":shell["sessionId"],"recordingId":uuid::Uuid::new_v4().to_string(),"path":path});
-        crate::terminal_tools::record(&state,"ssh_record_start",&capture).unwrap();
+        crate::terminal_tools::record(&state, "ssh_record_start", &capture).unwrap();
         let transport = json!({"sessionId":shell["sessionId"]});
-        control(&state,"ssh_attach",transport.clone()).unwrap();
-        control(&state,"ssh_attach",transport.clone()).unwrap();
+        control(&state, "ssh_attach", transport.clone()).unwrap();
+        control(&state, "ssh_attach", transport.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut output = Vec::new();
         while !String::from_utf8_lossy(&output).contains("forwarded-signature-verified") {
-            let (event, packet) = receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+            let (event, packet) = receive
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
             assert_eq!(event, "terminal-data", "{packet}");
             output.extend(STANDARD.decode(packet["data"].as_str().unwrap()).unwrap());
         }
         assert!(String::from_utf8_lossy(&output).contains("startup-received"));
         let mut socket = TcpStream::connect_timeout(&forward, Duration::from_secs(3)).unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         socket.write_all(b"echo").unwrap();
-        let mut echo = [0;4];
+        let mut echo = [0; 4];
         socket.read_exact(&mut echo).unwrap();
         assert_eq!(&echo, b"echo");
-        crate::terminal_tools::record(&state,"ssh_record_stop",&capture).unwrap();
+        crate::terminal_tools::record(&state, "ssh_record_stop", &capture).unwrap();
         let log = std::fs::read_to_string(path).unwrap();
-        let line = log.lines().find(|line| line.contains("forwarded-signature-verified")).unwrap();
-        chrono::DateTime::parse_from_rfc3339(line.strip_prefix('[').unwrap().split_once("] ").unwrap().0).unwrap();
-        control(&state,"ssh_write",json!({"sessionId":shell["sessionId"],"data":"finish\r"})).unwrap();
+        let line = log
+            .lines()
+            .find(|line| line.contains("forwarded-signature-verified"))
+            .unwrap();
+        chrono::DateTime::parse_from_rfc3339(
+            line.strip_prefix('[').unwrap().split_once("] ").unwrap().0,
+        )
+        .unwrap();
+        control(
+            &state,
+            "ssh_write",
+            json!({"sessionId":shell["sessionId"],"data":"finish\r"}),
+        )
+        .unwrap();
         loop {
             let (event, packet) = receive.recv_timeout(Duration::from_secs(3)).unwrap();
-            if event == "terminal-status" { assert_eq!(packet["status"], "disconnected"); break; }
+            if event == "terminal-status" {
+                assert_eq!(packet["status"], "disconnected");
+                break;
+            }
             assert_eq!(event, "terminal-data", "{packet}");
         }
         assert!(state.inner.tunnels.lock().unwrap().is_empty());

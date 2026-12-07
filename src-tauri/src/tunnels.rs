@@ -111,10 +111,24 @@ fn start(state: &AppState, payload: Value) -> Result<Value, String> {
     start_rule(state, payload, false)
 }
 
-pub(crate) fn start_database(state: &AppState, ssh_session: &str, host: &str, port: u16) -> Result<(String, u16), String> {
-    let rule = start_rule(state, json!({"sessionId":ssh_session, "type":"local", "bindHost":"127.0.0.1", "bindPort":0, "targetHost":host,"targetPort":port}), true)?;
+pub(crate) fn start_database(
+    state: &AppState,
+    ssh_session: &str,
+    host: &str,
+    port: u16,
+) -> Result<(String, u16), String> {
+    let rule = start_rule(
+        state,
+        json!({"sessionId":ssh_session, "type":"local", "bindHost":"127.0.0.1", "bindPort":0, "targetHost":host,"targetPort":port}),
+        true,
+    )?;
     let id = required(&rule, "id")?;
-    Ok((id.to_owned(), rule["bindPort"].as_u64().ok_or("Database tunnel did not get a listening port")? as u16))
+    Ok((
+        id.to_owned(),
+        rule["bindPort"]
+            .as_u64()
+            .ok_or("Database tunnel did not get a listening port")? as u16,
+    ))
 }
 
 fn start_rule(state: &AppState, payload: Value, automatic_port: bool) -> Result<Value, String> {

@@ -32,7 +32,7 @@ import { useDrawerUpload } from "./useDrawerUpload";
 import { Button, IconButton } from "./ui";
 import "./terminal-file-drawer.css";
 
-type Listing = { path: string; entries: FileEntry[] };
+type Listing = { path: string; entries: FileEntry[]; skipped?: number };
 type Destination = { path: string };
 type Response = { destination: Destination; listing?: Listing; error?: string };
 const noTransfers: Transfer[] = [];
@@ -447,7 +447,8 @@ export function TerminalFileDrawer({
         >
           {!ready && <p role="status">Loading folder…</p>}
           {ready?.error && <p role="alert">{ready.error}</p>}
-          {listing && listing.entries.length === 0 && (
+          {!!listing?.skipped && <p role="status">Some items have filenames that VEXSSH cannot display.</p>}
+          {listing && !listing.skipped && listing.entries.length === 0 && (
             <p>This folder is empty.</p>
           )}
           {listing && listing.entries.length > 0 && !visibleEntries.length && <p role="status">No matching files.</p>}

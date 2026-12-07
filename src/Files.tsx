@@ -116,7 +116,7 @@ import {
   PageHeader,
   clockDate,
 } from "./ui";
-type PaneData = { path: string; entries: FileEntry[] };
+type PaneData = { path: string; entries: FileEntry[]; skipped?: number };
 type FilePeer = { id: string; name: string; hostId: string; binding: string; host?: Host };
 type PanePosition = {
   listing?: PaneData;
@@ -2102,6 +2102,7 @@ function FilePane({
           </Button>
         </div>
       )}
+      {enabled && !!data.skipped && <p className="file-inline-error" role="status">Some items have filenames that VEXSSH cannot display.</p>}
       {enabled && (
         <details className="folder-tree">
           <summary>Folder tree</summary>

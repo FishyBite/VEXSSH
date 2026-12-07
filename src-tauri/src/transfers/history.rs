@@ -12,9 +12,12 @@ pub(super) fn remove(state: &AppState, action: &str, payload: &Value) -> Result<
             .as_array()
             .ok_or("Select the completed transfers to clear")?;
         let mut count = 0;
-        let mut delete = tx.prepare(
-            &format!("DELETE FROM {} WHERE id=?1 AND json_extract(record,'$.status')='completed'", history_table(state)),
-        ).map_err(|e| e.to_string())?;
+        let mut delete = tx
+            .prepare(&format!(
+                "DELETE FROM {} WHERE id=?1 AND json_extract(record,'$.status')='completed'",
+                history_table(state)
+            ))
+            .map_err(|e| e.to_string())?;
         for id in ids {
             count += delete
                 .execute([id.as_str().ok_or("Invalid transfer ID")?])

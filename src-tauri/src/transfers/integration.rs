@@ -181,10 +181,12 @@ fn transport_disconnect_resume_and_conflict_policies() {
             }
         }
         transfer.transferred_bytes = 0;
-        state.save_config(json!({"hosts":[],"settings":{
-            "sftpUploadLimitKiB": if upload { 512 } else { 0 },
-            "sftpDownloadLimitKiB": if upload { 0 } else { 512 }
-        }})).unwrap();
+        state
+            .save_config(json!({"hosts":[],"settings":{
+                "sftpUploadLimitKiB": if upload { 512 } else { 0 },
+                "sftpDownloadLimitKiB": if upload { 0 } else { 512 }
+            }}))
+            .unwrap();
         let mut p = progress(&state, &mut transfer, &cancel);
         let resumed_at = Instant::now();
         resume::copy(&reconnected, &sftp, None, &entry, None, &mut p).unwrap();
@@ -289,7 +291,15 @@ fn transport_disconnect_resume_and_conflict_policies() {
             } else {
                 assert!(expected.is_some());
             }
-            resume::copy(&reconnected, &sftp, None, &e, expected.as_ref(), &mut progress).unwrap();
+            resume::copy(
+                &reconnected,
+                &sftp,
+                None,
+                &e,
+                expected.as_ref(),
+                &mut progress,
+            )
+            .unwrap();
             if choice == "keepBoth" && upload {
                 sftp.unlink(Path::new(&e.destination)).unwrap();
             }
@@ -411,19 +421,25 @@ fn exercise_queue(fixture: &Value, state: &AppState, root: &Path, remote: &str, 
         let target = folder.join("report.txt");
         fs::write(&target, b"local copy").unwrap();
         let started = dispatch(
-            state, app, "transfer_start",
+            state,
+            app,
+            "transfer_start",
             json!({
                 "direction": "download", "protocol": "sftp", "sessionId": tab,
                 "source": source, "destination": target, "batchId": uuid::Uuid::new_v4().to_string()
             }),
-        ).unwrap();
+        )
+        .unwrap();
         let id = started["id"].as_str().unwrap();
         let pending = await_status(state, id, "conflict");
         let conflict = serde_json::to_value(pending.conflict.unwrap()).unwrap();
         dispatch(
-            state, app, "transfer_resolve",
+            state,
+            app,
+            "transfer_resolve",
             json!({"id": id, "token": conflict["token"], "choice": "keepBoth"}),
-        ).unwrap();
+        )
+        .unwrap();
         let completed = await_status(state, id, "completed");
         assert_eq!(completed.session_id, tab);
         let actual_path = downloaded_file(&completed).unwrap();

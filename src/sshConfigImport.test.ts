@@ -36,4 +36,14 @@ describe("OpenSSH config import", () => {
     expect(plan("Host first\nProxyJump second\nHost second\nProxyJump first", ["first"]).results.get("first")).toContain("cycle");
     expect(parse('Host lab\nIdentityFile "C:\\Users\\test user\\key"').entries[0].identityFile).toBe("C:\\Users\\test user\\key");
   });
+  it("parses BOM and CRLF input, preserving IPv6 and a non-default port", () => {
+    expect(plan("\uFEFFHost lab\r\n HostName [::1]\r\n Port 2222\r\n", ["lab"]).additions)
+      .toMatchObject([{name: "lab", hostname: "::1", port: 2222}]);
+  });
+  it("rejects malformed quotes and skips a relative key path", () => {
+    expect(() => parse('Host lab\n IdentityFile "unfinished')).toThrow("line 2");
+    const result = plan("Host lab\n IdentityFile relative/key", ["lab"]);
+    expect(result.additions).toEqual([]);
+    expect(result.results.get("lab")).toContain("absolute path");
+  });
 });
