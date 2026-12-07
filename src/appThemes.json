@@ -1,5 +1,5 @@
 {
-  "dark":     { "label": "Dark",     "scheme": "dark",  "background": "#0b0d12", "foreground": "#f1f3f9" },
+  "dark":     { "label": "Dark",     "scheme": "dark",  "background": "#080c14", "foreground": "#f1f3f9" },
   "light":    { "label": "Light",    "scheme": "light", "background": "#f5f6f9", "foreground": "#171e2d" },
   "midnight": { "label": "Midnight", "scheme": "dark",  "background": "#101a30", "foreground": "#dfebff" },
   "graphite": { "label": "Graphite", "scheme": "dark",  "background": "#202124", "foreground": "#eeece7" },

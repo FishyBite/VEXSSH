@@ -5,7 +5,7 @@ export async function exerciseWindowScroll({page, expect, nav}) {
   const history = main.getByRole("button", {name:"View history",exact:true});
   const rail = page.getByRole("navigation",{name:"Main navigation"});
   const workspaceItems = ["Hosts", "Favorites", "Recent", "Groups", "SSH keys", "Snippets"];
-  const toolItems = ["Terminal", "Files", "Serial", "Databases", "Transfers", "Monitoring", "Tunnels"];
+  const toolItems = ["Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Transfers", "Monitoring", "Tunnels"];
   async function checkSidebarOrder() {
     const items = [...workspaceItems, ...toolItems];
     const buttons = rail.getByRole("button");

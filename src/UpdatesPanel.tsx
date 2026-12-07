@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { checkRelease } from "./releaseCheck";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CheckCircle2, PackageOpen, RefreshCw } from "lucide-react";
 import { version } from "../package.json";
@@ -18,6 +19,20 @@ interface UpdateStatus {
 export function UpdatesPanel() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [release, setRelease] = useState<Awaited<ReturnType<typeof checkRelease>>>();
+  const [onlineError, setOnlineError] = useState("");
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => { controller.current?.abort(); controller.current = null; }, []);
+  const check = async () => {
+    if (controller.current) return;
+    const run = new AbortController();
+    controller.current = run; setChecking(true); setOnlineError(""); setRelease(undefined);
+    const timer = window.setTimeout(() => run.abort(), 15000);
+    try { const info = await checkRelease(status?.currentVersion || version, run.signal); if (controller.current === run) setRelease(info); }
+    catch (e) { if (controller.current === run) setOnlineError(run.signal.aborted ? "GitHub did not respond in time." : message(e)); }
+    finally { window.clearTimeout(timer); if (controller.current === run) { controller.current = null; setChecking(false); } }
+  };
   const [error, setError] = useState("");
   useEffect(() => {
     let disposed = false;
@@ -47,6 +62,13 @@ export function UpdatesPanel() {
   };
   return <div className="updates-panel">
     <p>VEXSSH {status?.currentVersion || version}</p>
+    <div className="online-update"><Button busy={checking} onClick={() => void check()}><RefreshCw size={15}/>Check for updates</Button>
+      <small>Checks GitHub Releases on request.</small><ErrorBox error={onlineError}/>
+      {release && <section aria-live="polite"><h3>{release.newer ? "Update available" : "You’re up to date"} · {release.tag}</h3>
+        {release.notes && <pre className="release-notes">{release.notes}</pre>}
+        <Button onClick={() => { void request("open_web_url", {url: release.url}).catch(e => setOnlineError(message(e))); }}>Open release on GitHub</Button>
+      </section>}
+    </div>
     <p>Choose a VEXSSH update package from this device. Updates are installed after you close the app and keep your existing taskbar launcher.</p>
     <div className="toolbar">
       <Button busy={busy} onClick={() => void choose()}><PackageOpen size={16} />Choose update package</Button>

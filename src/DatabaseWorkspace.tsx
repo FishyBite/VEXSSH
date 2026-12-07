@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { recordHostActivity } from "./hostActivity";
 import { ChevronRight, Database, FolderTree, Pencil, Plus, RefreshCw, Search, Table2, Trash2, Unplug } from "lucide-react";
 import { request } from "./api";
 import { Button, Confirm, Empty, ErrorBox, IconButton, PageHeader } from "./ui";
-import { message, uid, type Host, type Session } from "./types";
+import { message, uid, type Host, type ProfileRequest, type Session } from "./types";
 import { HostMark, sessionHostLabel } from "./HostIdentity";
 import { DropdownMenu } from "radix-ui";
-import { ConnectionCard, serverAddress } from "./ConnectionCard";
+import { ConnectionCard, databaseAddress } from "./ConnectionCard";
 import { DatabaseConnection } from "./DatabaseConnection";
 import { DatabaseQueryEditor, ResultGrid } from "./DatabaseQueryEditor";
 import { DatabaseTableBrowser } from "./DatabaseTableBrowser";
-import { bindHost, hostMatch, libraryKey, targetLabel, type DatabaseContext, type DatabaseFileRequest, type HostBinding } from "./databaseQueries";
-import { usesMongoSrv, connectionArgs, engines, newProfile, presetFor, presets, readProfiles, saveProfiles, type DatabaseProfile, type DbGrid, type DbObject } from "./databaseProfiles";
+import { bindHost, historyKey, hostMatch, libraryKey, targetLabel, type DatabaseContext, type DatabaseFileRequest, type HostBinding } from "./databaseQueries";
+import { editLibrary } from "./configLibraries";
+import { connectionArgs, engines, newProfile, presetFor, presets, readProfiles, editProfiles, type DatabaseProfile, type DbGrid, type DbObject } from "./databaseProfiles";
 import "./databases.css";
 import { observeProfiles } from "./databaseProfiles";
 
@@ -21,7 +23,7 @@ interface FormState { profile: DatabaseProfile; source?: DatabaseContext; previo
 interface Props {
   hosts?: Host[];
   workspace: string; sessions: Session[]; active: string; notify: (text: string, error?: boolean) => void;
-  openRequest?: {id:string; profile:string} | null; onOpenConsumed?: (id:string) => void;
+  openRequest?: ProfileRequest | null; onOpenConsumed?: (id:string) => void;
   context?: DatabaseContext; fileRequest?: DatabaseFileRequest | null; onFileConsumed?: (id: string) => void;
   onConnectSsh?: (hostId: string, signal: AbortSignal, replacementId?: string) => Promise<Session>;
   onDirtyChange?: (dirty: boolean) => void;
@@ -77,11 +79,9 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
     const tab = bindHost(source, available);
     setTabProfiles(current => ({ ...current, [tab.tabId || tab.sessionId]: profile.id }));
   }
-  function save(profile: DatabaseProfile) {
-    // Re-read saved profiles so a pending form cannot overwrite another connection.
-    const stored = readProfiles(workspace);
-    const list = stored.some(p => p.id === profile.id) ? stored.map(p => p.id === profile.id ? profile : p) : [...stored, profile];
-    saveProfiles(workspace, list); setProfiles(list);
+  async function save(profile: DatabaseProfile) {
+    await editProfiles(workspace, stored => stored.some(p => p.id === profile.id)
+      ? stored.map(p => p.id === profile.id ? profile : p) : [...stored, profile]);
   }
   const identity = (profile: DatabaseProfile) => ({ workspaceId: workspace, profileId: profile.id, sshHostId: profile.sshHostId });
   async function connect(target: FormState, password = "", chosenSsh = "", quick = false) {
@@ -126,7 +126,8 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
       const { id, readOnly } = await request<{ id: string; readOnly: boolean }>("db_connect", args);
       if (signal.aborted || !present.current) { await request("db_disconnect", { id }); signal.throwIfAborted(); return; }
       const available = route ? [route, ...sessions] : sessions;
-      try { save(profile); remember(profile, source, available); }
+      void recordHostActivity(workspace, "db", profile.id).catch(error => notify(message(error), true));
+      try { await save(profile); signal.throwIfAborted(); remember(profile, source, available); }
       catch (error) { await request("db_disconnect", { id }); throw error; }
       const next: Connection = { slot: previous?.slot || uid(), id, profile, readOnly: readOnly ?? profile.readOnly, sshId: route?.id,
         route: route ? "SSH · " + route.name : "Direct", sshRouteToken: route?.routeToken,
@@ -155,12 +156,17 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
   }
   const consumedRequest = useRef("");
   useEffect(() => {
-    if (!openRequest || context || consumedRequest.current === openRequest.id || opening) return;
+    if (!openRequest || context || openRequest.workspace !== workspace || consumedRequest.current === openRequest.id || opening) return;
     consumedRequest.current = openRequest.id;
     onOpenConsumed?.(openRequest.id);
+    if (openRequest.action === "new") { startNew(); return; }
     const profile = readProfiles(workspace).find(p => p.id === openRequest.profile);
-    if (profile) openProfile(profile);
-    else notify("This database connection was removed.", true);
+    if (!profile) { notify("This database connection was removed.", true); return; }
+    if (openRequest.action === "connect") openProfile(profile);
+    else if (connections.some(c => c.profile.id === profile.id)) {
+      notify("Disconnect this database before changing the saved profile.", true);
+    } else if (openRequest.action === "edit") edit({profile});
+    else remove(profile);
   }, [openRequest, context, opening, workspace, onOpenConsumed]);
   async function disconnect(c: Connection) {
     setClosing(c.slot);
@@ -196,7 +202,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
           const opened = scoped.filter(c => c.profile.id === profile.id);
           const preset = presetFor(profile);
           const tunnelHost = profile.viaSsh && hosts.find(host => host.id === profile.sshHostId);
-          const address = preset.engine === "sqlite" ? profile.path : serverAddress(profile.username, profile.host, usesMongoSrv(profile) ? undefined : profile.port);
+          const address = databaseAddress(profile);
           const editable = !connections.some(item => item.profile.id === profile.id);
           return (opened.length ? opened : [undefined]).map(c => {
             const live = c && (!c.sshId || sessions.some(s => s.id === c.sshId && s.status === "connected"));
@@ -234,7 +240,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
         } else if (profile.passwordMode !== "saved" && form.profile.passwordMode === "saved") {
           await request("db_password_forget", identity(profile));
         }
-        save(profile); remember(profile, form.source);
+        await save(profile); remember(profile, form.source);
       }} onConnect={(profile, password, sshId) => connect({ ...form, profile }, password, sshId)}/>}
     <Confirm open={!!discardConnection} title="Disconnect database?" confirmLabel="Discard and disconnect" danger
       description={"Unsaved query edits in " + (discardConnection?.profile.name || "this connection") + " will be discarded."}
@@ -246,8 +252,9 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
       onClose={() => remove(null)} onConfirm={async () => {
         if (!removing) return;
         await request("db_password_forget", identity(removing));
-        const list = readProfiles(workspace).filter(p => p.id !== removing.id);
-        saveProfiles(workspace,list); setProfiles(list); localStorage.removeItem(libraryKey(workspace,removing.id));
+        await editLibrary(libraryKey(workspace, removing.id), () => null);
+        await editLibrary(historyKey(workspace, removing.id), () => null);
+        await editProfiles(workspace, current => current.filter(p => p.id !== removing.id));
       }}/>
   </section>;
 }
@@ -262,6 +269,10 @@ function DatabaseSession({ workspace, connection:c, visible, routeLost, closing,
   const relational = engine !== "mongodb" && engine !== "redis";
   const target = targetLabel(profile,engine);
   const [objects, setObjects] = useState<DbObject[]>([]);
+  const [columns, setColumns] = useState<Record<string,string[]>>({});
+  const rememberColumns = useCallback((object: DbObject, names: string[]) => {
+    setColumns(previous => ({...previous, [JSON.stringify([object.schema,object.name])]:names}));
+  }, []);
   const [objectError, setObjectError] = useState("");
   const [fetching, setFetching] = useState(false);
   const [refresh,setRefresh] = useState(0);
@@ -271,7 +282,7 @@ function DatabaseSession({ workspace, connection:c, visible, routeLost, closing,
   const [busy, setBusy] = useState(false);
   const reportDirty = useCallback((dirty: boolean) => onDirtyChange(c.slot, dirty), [onDirtyChange, c.slot]);
   const unavailable = closing || routeLost;
-  useEffect(() => { setTable(null); setShowTable(false); }, [id]);
+  useEffect(() => { setTable(null); setShowTable(false); setColumns({}); setObjects([]); }, [id]);
   useEffect(() => { if (file) setShowTable(false); }, [file]);
   useEffect(() => {
     let current = true;
@@ -309,10 +320,10 @@ function DatabaseSession({ workspace, connection:c, visible, routeLost, closing,
       {routeLost && <div className="db-file-banner" role="status">SSH disconnected. Reconnect the SSH session, then reconnect this database to use your drafts.<Button onClick={onReconnect}>Reconnect</Button></div>}
       {table && <div className="db-workbench-mode"><Button aria-pressed={!showTable} onClick={() => setShowTable(false)}>Query editor</Button>
         <Button aria-pressed={showTable} onClick={() => setShowTable(true)}><Table2 size={14}/>{table.name}</Button></div>}
-      <DatabaseQueryEditor workspace={workspace} profileId={profile.id} nativeId={id} engine={engine} target={profile.name + " · " + target}
+      <DatabaseQueryEditor workspace={workspace} profileId={profile.id} nativeId={id} engine={engine} objects={objects} columns={columns} target={profile.name + " · " + target}
         shown={!showTable} enabled={!unavailable} file={file} onFileConsumed={onFileConsumed} onRunning={setBusy} onDirtyChange={reportDirty}/>
       {table && showTable && (relational
-        ? <DatabaseTableBrowser key={JSON.stringify([id, table.schema, table.name, table.kind])} id={id} object={table} readOnly={readOnly} disabled={unavailable} connectionLabel={profile.name + " · " + target}/>
+        ? <DatabaseTableBrowser key={JSON.stringify([id, table.schema, table.name, table.kind])} id={id} object={table} readOnly={readOnly} disabled={unavailable} onColumns={rememberColumns} connectionLabel={profile.name + " · " + target}/>
         : <ObjectPreview key={JSON.stringify([id,table.schema,table.name])} id={id} object={table} disabled={unavailable}/>)}
     </section>
   </div>;

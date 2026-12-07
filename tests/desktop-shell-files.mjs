@@ -141,8 +141,9 @@ export async function exerciseShellFiles({ page, expect, fixture }) {
   await expect.poll(async()=> (await queued()).length).toBe(2);
   const [first,second]=await queued();
   assert.ok(first.batchId && second.batchId===first.batchId);
+  assert.ok(first.tabId && first.tabId === second.tabId, "Both uploads must belong to the same terminal tab");
   assert.deepEqual([first,second].map(({batchId,...other})=>other),osPaths.map(path=>({
-    sessionId:a,direction:"upload",protocol:"sftp",source:path,destination:root+"/builds/"+path.split("\\").at(-1),
+    sessionId:a,tabId:first.tabId,direction:"upload",protocol:"sftp",source:path,destination:root+"/builds/"+path.split("\\").at(-1),
   })));
   await expect(shell(a)).toBeFocused();
   await page.evaluate(({sessionId,dir,destination})=>{
@@ -162,6 +163,7 @@ export async function exerciseShellFiles({ page, expect, fixture }) {
   await page.keyboard.type("b");
   await expect.poll(async()=> (await calls("ssh_write")).at(-1)).toEqual({sessionId:b,data:"b"});
   assert.equal((await queued()).length,2,"Drop redirected to another same-host tab");
+  if (await page.getByRole("button",{name:"Terminal tools",exact:true,expanded:false}).isVisible()) await button("Terminal tools").click();
   await button("Split terminal").click();
   await page.getByRole("menuitemradio",{name:"Split side by side"}).click();
   await expect(surface(a)).toBeVisible();

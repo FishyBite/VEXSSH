@@ -1,3 +1,5 @@
+import { editLibrary, libraryList, observeLibraries } from "./configLibraries";
+
 export const engines = {
   mysql: { name: "MySQL", port: 3306, database: "" },
   postgresql: { name: "PostgreSQL", port: 5432, database: "postgres" },
@@ -30,6 +32,7 @@ export const presets: Preset[] = [
 export const presetGroups = [...new Set(presets.map(preset => preset.group))];
 
 export interface DatabaseProfile {
+  createdAt?: string;
   id: string;
   name: string;
   presetId: string;
@@ -63,6 +66,7 @@ export function cleanProfile(input: unknown): DatabaseProfile | null {
   const preset = presets.find(candidate => candidate.id === entry.presetId);
   if (!preset || typeof entry.id !== "string" || !/^[\w-]{1,100}$/.test(entry.id)) return null;
   const result = newProfile(preset, entry.id);
+  if (typeof entry.createdAt === "string" && Number.isFinite(Date.parse(entry.createdAt))) result.createdAt = entry.createdAt;
   for (const key of ["name", "host", "username", "database", "path", "authSource", "sshHostId"] as const) {
     if (typeof entry[key] === "string") result[key] = entry[key].trim();
   }
@@ -90,22 +94,23 @@ export function validateProfile(profile: DatabaseProfile): string {
   return "";
 }
 export function readProfiles(workspace: string): DatabaseProfile[] {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(profileKey(workspace)) || "[]");
-    if (!Array.isArray(value)) return [];
-    return value.map(cleanProfile).filter((item): item is DatabaseProfile => !!item && !validateProfile(item));
-  } catch { return []; }
+  return libraryList<unknown>(profileKey(workspace)).map(cleanProfile)
+    .filter((item): item is DatabaseProfile => !!item && !validateProfile(item));
 }
 const profileKey = (workspace: string) => "vexssh.db.profiles.v1." + workspace;
-const profileChanges = new EventTarget();
-export function saveProfiles(workspace: string, profiles: DatabaseProfile[]) {
-  localStorage.setItem(profileKey(workspace), JSON.stringify(profiles.map(cleanProfile)));
-  profileChanges.dispatchEvent(new Event(profileKey(workspace)));
+export async function editProfiles(workspace: string, edit: (current: DatabaseProfile[]) => DatabaseProfile[]) {
+  await editLibrary<DatabaseProfile[]>(profileKey(workspace), previous => edit(previous ?? []).map(profile => {
+    const cleaned = cleanProfile(profile);
+    if (!cleaned || validateProfile(cleaned)) throw new Error("Invalid database connection profile.");
+    return cleaned;
+  }));
 }
 export function observeProfiles(workspace: string, refresh: () => void) {
-  const key = profileKey(workspace);
-  profileChanges.addEventListener(key, refresh);
-  return () => profileChanges.removeEventListener(key, refresh);
+  let current = libraryList(profileKey(workspace));
+  return observeLibraries(() => {
+    const next = libraryList(profileKey(workspace));
+    if (next !== current) { current = next; refresh(); }
+  });
 }
 export function connectionArgs(profile: DatabaseProfile, password: string, sshSessionId: string) {
   const { engine } = presetFor(profile);
@@ -113,6 +118,7 @@ export function connectionArgs(profile: DatabaseProfile, password: string, sshSe
     engine, host: profile.host, port: profile.port, username: profile.username,
     password, database: profile.database, path: profile.path, tls: profile.tls, authSource: profile.authSource,
     readOnly: profile.readOnly,
+    production: profile.production,
     ...(usesMongoSrv(profile) ? { mongoSrv: true } : {}),
     ...(profile.viaSsh ? { sshSessionId } : {}),
   };

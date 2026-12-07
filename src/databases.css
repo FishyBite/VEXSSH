@@ -52,7 +52,15 @@
 .db-session-header > div { min-width: 0; }
 .db-session-header small { margin: 4px 0 0 14px; }
 .db-editor-hint { color: var(--muted); font-size: 12px; padding: 0 14px 8px; }
-textarea.db-query { box-sizing: border-box; display: block; width: calc(100% - 28px); margin: 0 14px 14px; min-height: 90px; height: 16vh; resize: vertical; padding: 12px; font: 13px/1.6 Consolas, monospace; }
+.db-code-editor { margin: 0 14px 14px; border: 1px solid var(--border); border-radius: 6px; resize: vertical; overflow: auto; height: 18vh; min-height: 100px; }
+.db-code-editor > div { height: 100%; }
+.db-code-editor .cm-scroller { font: 13px/1.6 var(--mono, Consolas, monospace); overflow: auto; }
+.db-query-history { display: grid; gap: 6px; }
+.db-query-history button { text-align: left; display: grid; gap: 4px; padding: 8px; }
+.db-query-history code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.db-result-actions { padding: 4px 0 8px; flex-wrap: wrap; }
+.db-grid .selected-cell { box-shadow: inset 0 0 0 1px var(--accent); }
+.db-grid th button { font: inherit; color: inherit; }
 .db-results { border-top: 1px solid var(--border); flex: 1; min-width: 0; }
 .db-results header { background: var(--sidebar); border-bottom: 1px solid var(--border); }
 .db-grid { max-height: 47vh; max-width: 100%; overflow: auto; }

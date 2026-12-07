@@ -5,7 +5,6 @@ export async function exerciseDrawerResize({ page, expect }) {
   const shell = page.locator('.terminal-pane[data-session-id="' + id + '"] .xterm-helper-textarea');
   const mode = (name) => page.getByRole("group", { name: "Session view" }).getByRole("button", { name, exact: true });
   const panel = page.getByRole("complementary", { name: /^Remote files for / });
-  const toggle = page.getByRole("button", { name: "Remote files panel", exact: true });
   const slider = page.getByRole("separator", { name: "Resize remote files panel" });
   const width = () => panel.evaluate((el) => Math.round(el.getBoundingClientRect().width));
   const height = () => panel.evaluate((el) => Math.round(el.getBoundingClientRect().height));
@@ -19,11 +18,10 @@ export async function exerciseDrawerResize({ page, expect }) {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await mode("Terminal").click();
-  await toggle.click();
   await expect(slider).toHaveAttribute("aria-orientation", "vertical");
   const initial = await width();
   await shell.focus();
-  await drag(-100, 0);
+  await drag(100, 0);
   await expect.poll(width).toBe(initial + 100);
   await expect(shell).toBeFocused();
   await page.keyboard.type("r");
@@ -34,7 +32,7 @@ export async function exerciseDrawerResize({ page, expect }) {
   await slider.dblclick();
   await expect.poll(width).toBe(initial);
   await slider.focus();
-  await slider.press("ArrowLeft");
+  await slider.press("ArrowRight");
   await expect.poll(width).toBe(initial + 16);
   await slider.press("Home");
   await expect.poll(width).toBe(initial);

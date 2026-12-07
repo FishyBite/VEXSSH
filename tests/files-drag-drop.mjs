@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { exerciseTransferHistory } from "./transfer-history.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(new URL("../package.json", import.meta.url));
@@ -24,6 +25,13 @@ const compiled = await build({
       state.scaleFactor=()=>state.holdScale?new Promise(resolve=>state.pendingScales.push(()=>resolve(state.scale))):Promise.resolve(state.scale);
       state.request=async(action,payload)=>{
         state.calls.push({action,payload});
+        if(action==='state_library_edit'){
+          state.libraries ??= {};
+          const current = state.libraries[payload.key] ?? null;
+          if(JSON.stringify(current)!==JSON.stringify(payload.expected)) return {applied:false,value:current};
+          state.libraries[payload.key]=structuredClone(payload.next);
+          return {applied:true};
+        }
         if(action==='file_list'){
           const base=payload.side==='local'?'C:/local':'/srv/shared';
           const path=!payload.path||payload.path==='.'?base:payload.path;
@@ -173,6 +181,7 @@ async function run(name, exercise, options = {}) {
 }
 
 try {
+  await run("transfer history filters, dates, scoped actions, keyboard and narrow layout", page => exerciseTransferHistory(page, expect));
   async function chooseLeft(page, name) {
     await page.getByRole("button", {name: /^Left endpoint,/}).click();
     const picker = page.getByRole("dialog", {name: "Choose left endpoint"});

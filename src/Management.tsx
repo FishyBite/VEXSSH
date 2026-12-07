@@ -28,10 +28,12 @@ import type {
 } from "./types";
 import { maxSftpLimitKiB, message, uid, validSftpLimit } from "./types";
 import { appThemes, appThemeOptions, type AppTheme } from "./appThemes";
+import { SshConfigImport } from "./SshConfigImportDialog";
 import { getTerminalTheme, validTerminalForeground } from "./terminalThemes";
 import { terminalFontFamilies, TerminalPaletteOptions, TerminalPreview, TerminalTextColor } from "./TerminalAppearance";
 import type { IdentityInspection } from "./authentication";
 import { request } from "./api";
+import { flushLibraryEdits } from "./configLibraries";
 import { writeClipboardText } from "./clipboard";
 import { viewShortcut, viewShortcuts } from "./sessionShortcuts";
 import { snippetAvailable } from "./snippetScope";
@@ -1045,6 +1047,7 @@ export function Snippets({
   );
 }
 export function SettingsView({
+  workspace,
   config,
   appearance,
   save,
@@ -1056,6 +1059,7 @@ export function SettingsView({
   save: (c: Config) => Promise<void>;
   notify: Notify;
   reload: () => Promise<void>;
+  workspace: string;
 }) {
   const [tab, setTab] = useState("Appearance");
   const terminalCategory = useRef<HTMLButtonElement>(null);
@@ -1131,6 +1135,7 @@ export function SettingsView({
             })
           : await open({ multiple: false });
       if (path) {
+        await flushLibraryEdits();
         await request(backup === "export" ? "backup_export" : "backup_import", {
           path,
           password: password || undefined,
@@ -1213,6 +1218,11 @@ export function SettingsView({
                 ))}
               </div>
               <div className="appearance-controls">
+                <Field label="Interface density"><select value={draft.uiDensity || "comfortable"} onChange={e => set("uiDensity", e.target.value === "compact" ? "compact" : "comfortable")}>
+                  <option value="comfortable">Comfortable</option><option value="compact">Compact</option>
+                </select></Field>
+                <Field label="Accent color"><div className="toolbar"><input type="color" value={draft.uiAccent || "#3b82f6"} aria-label="Custom accent color"
+                  onChange={e => set("uiAccent", e.target.value)}/><Button disabled={!draft.uiAccent} onClick={() => set("uiAccent", undefined)}>Use theme color</Button></div></Field>
                 <label className="checkbox-field">
                   <input
                     type="checkbox"
@@ -1308,6 +1318,7 @@ export function SettingsView({
           )}
           {tab === "Connections" && (
             <div className="form-grid">
+              <div className="span-2"><SshConfigImport config={config} workspace={workspace} save={save} notify={notify}/></div>
               <Field label="Default SSH port">
                 <input
                   type="number"

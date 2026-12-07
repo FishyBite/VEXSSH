@@ -350,6 +350,10 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
         }
         return connect(state, payload, &uuid::Uuid::new_v4().to_string(), &Opening::default());
     }
+    if action == "db_export_result" {
+        let files: Vec<_> = sessions.connections.lock().map_err(ioerr)?.values().filter_map(|s| s.sqlite_path.clone()).collect();
+        return table::export_result(&payload, &files);
+    }
     let id = required(&payload, "id")?;
     let mut connections = state.inner.databases.connections.lock().map_err(ioerr)?;
     if action == "db_disconnect" {
@@ -390,7 +394,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
     }
     let request_id = payload["requestId"].as_str().filter(|key| !key.is_empty());
     let stopped = Arc::new(AtomicBool::new(false));
-    let _job = if action == "db_query" {
+    let _job = if matches!(action, "db_query" | "db_explain") {
         if let Some(key) = request_id {
             if key.len() > 128 {
                 return Err("Invalid query request ID.".into());
@@ -419,11 +423,11 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
     let mut export = None;
     let mut request = payload.clone();
     match action {
-        "db_query" => {
+        "db_query" | "db_explain" => {
             if required(&payload, "query")?.len() > MAX_QUERY {
                 return Err("Enter a query smaller than 128 KiB.".into());
             }
-            request["action"] = json!("query");
+            request["action"] = json!(if action == "db_query" {"query"} else {"explain"});
         }
         "db_update_cell" | "db_table_page" | "db_export_csv" | "db_preview" => {
             request["object"] = json!({"name":required(&payload,"name")?,"schema":payload["schema"].as_str().unwrap_or("main"),"kind":payload["kind"].as_str().unwrap_or("table")});
@@ -501,6 +505,14 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
         Backend::Sqlite(db) if action == "db_preview" => {
             let name = required(&payload, "name")?.replace('"', "\"\"");
             sqlite_query(db, &format!("SELECT * FROM main.\"{name}\" LIMIT 201"))
+        }
+        Backend::Sqlite(db) if action == "db_explain" => {
+            let query = required(&payload, "query")?;
+            let first = query.split_ascii_whitespace().next().unwrap_or("");
+            if !["SELECT", "WITH"].iter().any(|word| first.eq_ignore_ascii_case(word)) {
+                return Err("Explain requires one SELECT statement.".into());
+            }
+            sqlite_query(db, &format!("EXPLAIN QUERY PLAN {query}"))
         }
         Backend::Sqlite(db) => sqlite_query(db, required(&payload, "query")?),
     };
@@ -612,6 +624,30 @@ mod tests {
         assert!(state.inner.databases.opening.lock().unwrap().is_empty());
         assert!(state.inner.databases.connections.lock().unwrap().is_empty());
     }
+    #[test]
+    fn sqlite_plan_and_result_exports_preserve_grid_and_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("readonly.json");
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE t(id INT)").unwrap();
+        let state = AppState::new(dir.path().join("app")).unwrap();
+        let id = dispatch(&state,"db_connect",json!({"engine":"sqlite","path":path,"readOnly":true})).unwrap()["id"].clone();
+        let plan = dispatch(&state,"db_explain",json!({"id":id,"query":"SELECT * FROM t"})).unwrap();
+        assert!(plan["rows"].to_string().contains("SCAN"));
+        assert!(dispatch(&state,"db_explain",json!({"id":id,"query":"SELECT * FROM t; DROP TABLE t"})).is_err());
+        let mut export = json!({"format":"json","columns":["a","a"],"rows":[["x,\"quoted\"",null]],"path":path});
+        assert!(dispatch(&state,"db_export_result",export.clone()).is_err());
+        let json_path = dir.path().join("results.json");
+        export["path"] = json!(json_path);
+        dispatch(&state,"db_export_result",export.clone()).unwrap();
+        let stored: Value = serde_json::from_slice(&std::fs::read(json_path).unwrap()).unwrap();
+        assert_eq!(stored["rows"], export["rows"]);
+        assert_eq!(stored["columns"], export["columns"]);
+        let csv_path = dir.path().join("results.csv");
+        export["path"] = json!(csv_path); export["format"] = json!("csv");
+        dispatch(&state,"db_export_result",export).unwrap();
+        assert_eq!(std::fs::read_to_string(csv_path).unwrap(), "\"a\",\"a\"\r\n\"x,\"\"quoted\"\"\",\"\"\r\n");
+    }
+
     #[cfg(windows)]
     #[test]
     fn sqlite_file_permissions_determine_live_connection_mode() {

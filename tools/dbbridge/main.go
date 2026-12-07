@@ -20,7 +20,7 @@ const cellLimit = 8192
 type Profile struct {
 	Engine, Host, Username, Password, Database, AuthSource string
 	Port, ForwardPort                                      int
-	TLS, MongoSRV, ReadOnly                                bool
+	TLS, MongoSRV, ReadOnly, Production                    bool
 }
 
 type Object struct {
@@ -67,7 +67,7 @@ func serve(input io.Reader, output io.Writer) {
 	writer := json.NewEncoder(output)
 	var db Database
 	var secret, engine string
-	var readOnly bool
+	var readOnly, production bool
 	var running chan struct{}
 	var currentID string
 	var currentCancel context.CancelFunc
@@ -103,7 +103,7 @@ func serve(input io.Reader, output io.Writer) {
 		currentID, currentCancel = req.RequestID, cancel
 		running = make(chan struct{})
 		var stopRequested atomic.Bool
-		if req.Action == "query" && req.RequestID != "" {
+		if (req.Action == "query" || req.Action == "explain") && req.RequestID != "" {
 			active := running
 			sqlDB, _ := db.(*sqlSession)
 			currentCancel = func() {
@@ -125,7 +125,7 @@ func serve(input io.Reader, output io.Writer) {
 			switch {
 			case req.Action == "connect" && db == nil:
 				secret = req.Profile.Password
-				engine, readOnly = req.Profile.Engine, req.Profile.ReadOnly
+				engine, readOnly, production = req.Profile.Engine, req.Profile.ReadOnly, req.Profile.Production
 				switch req.Profile.Engine {
 				case "mongodb", "redis":
 					db, err = openNoSQL(ctx, req.Profile)
@@ -161,10 +161,17 @@ func serve(input io.Reader, output io.Writer) {
 					objects = []Object{}
 				}
 				data = objects
-			case req.Action == "preview" || req.Action == "query":
+			case req.Action == "preview" || req.Action == "query" || req.Action == "explain":
 				var g Grid
 				if req.Action == "preview" {
 					g, err = db.Preview(ctx, req.Object)
+				} else if req.Action == "explain" {
+					sqlDB, ok := db.(*sqlSession)
+					if !ok {
+						err = errors.New("query plans require a SQL connection")
+					} else {
+						g, err = sqlDB.explain(ctx, req.Query, readOnly || production)
+					}
 				} else if readOnly && (engine == "redis" || engine == "mongodb") && !readOnlyNoSQL(engine, req.Query) {
 					err = errors.New("this command is unavailable on a read-only connection")
 				} else if readOnly && engine != "redis" && engine != "mongodb" {

@@ -39,10 +39,12 @@ export async function exerciseRemoteTerminalActions({ page, expect, fixture, nav
   await expect.poll(()=>requests("ssh_write")).toEqual([inserted,typed]);
   assert.deepEqual(await requests("ssh_check_path_target"),[{sourceId,targetId:openedId}]);
 
+  const tools = page.getByRole("button",{name:"Terminal tools",exact:true});
+  if (await tools.isVisible() && await tools.getAttribute("aria-expanded") === "false") await tools.click();
   await page.getByRole("button",{name:"Command",exact:true}).click();
   const composer=page.getByRole("combobox",{name:"Command",exact:true});
   await composer.fill("oc get");
-  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("listbox",{name:"Command suggestions"}).getByRole("option")).toHaveCount(1);
   await composer.press("Tab");
   await expect(composer).toHaveValue("oc get pods");
   assert.deepEqual(await requests("ssh_write"),[inserted,typed]);
@@ -54,6 +56,8 @@ export async function exerciseRemoteTerminalActions({ page, expect, fixture, nav
   await page.evaluate(()=>{window.fixture.holdTargetCheck=true;});
   await chooseTarget();
   await expect.poll(()=>page.evaluate(()=>typeof window.fixture.finishTargetCheck)).toBe("function");
+  const sidebar = page.getByRole("button",{name:"Sidebar", exact:true, expanded:false});
+  if (await sidebar.isVisible()) await sidebar.click();
   await nav("Hosts").click();
   await expect(page.getByRole("heading",{name:"Your hosts",exact:true})).toBeVisible();
   await page.evaluate(async()=>{window.fixture.finishTargetCheck();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});

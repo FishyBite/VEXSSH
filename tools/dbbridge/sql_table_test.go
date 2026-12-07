@@ -131,6 +131,16 @@ func TestTableLive(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer ro.Close()
+	for _, mode := range []bool{false, true} {
+		target := s
+		if mode {
+			target = ro.(*sqlSession)
+		}
+		plan, err := target.explain(ctx, "SELECT id FROM grid_test WHERE id = 2", mode)
+		if err != nil || len(plan.Columns) == 0 || len(plan.Rows) == 0 {
+			t.Fatalf("EXPLAIN readOnly=%t returned %#v, %v", mode, plan, err)
+		}
+	}
 	g, e := ro.(*sqlSession).readOnlyQuery(ctx, "SELECT id FROM grid_test WHERE note = 'b_%' ORDER BY id DESC LIMIT 1")
 	if e != nil || *g.Rows[0][0] != "2" {
 		t.Fatalf("%#v %v", g, e)

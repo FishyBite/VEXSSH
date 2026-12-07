@@ -11,6 +11,8 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
     let serial = 0;
     ipc.invoke = async (cmd, args = {}) => {
       const { action, payload } = args;
+      if (cmd === "plugin:dialog|save") return "C:\\Fixture\\" + args.options.defaultPath;
+      if (cmd === "request" && action === "clipboard_write_text") { state.resultCopy = payload.text; return; }
       if (cmd !== "request" || !action.startsWith("db_")) return invoke(cmd, args);
       state.dbCalls.push({ action, id: payload.id, route: payload.sshSessionId, query:payload.query, token:payload.requestId, readOnly:payload.readOnly,
         usesVault:payload.useSavedPassword===true, saves:payload.rememberPassword===true, empty:!payload.password });
@@ -23,6 +25,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
       if (action === "db_table_page") return {columns:["value"], metadata:[{name:"value",type:"TEXT",primaryKey:true,editable:true}],
         rows:[[payload.id + " " + payload.name]], hasMore:false, truncated:false, editableRows:[true]};
       if (action === "db_disconnect") return null;
+      if (action === "db_export_result") {state.resultExport = structuredClone(payload); return {rows:payload.rows.length};}
       if (action === "db_query" && payload.query === "SELECT 'cancel'") {
         await new Promise((_,reject)=> { state.cancelDbQuery = { id:payload.id, token:payload.requestId, stop:()=>reject("Query cancelled") }; });
       }
@@ -76,20 +79,40 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains("xterm-helper-textarea"))).toBe(true);
   assert.deepEqual(await page.evaluate(() => [...window.fixture.sessions.keys()]), sshSessions);
   await paletteAction("Open databases");
-  await expect(paneA.getByRole("textbox", { name: "SQL query" })).toHaveValue("SELECT 'hold'");
+  await expect(paneA.getByRole("textbox", { name: "SQL query" })).toHaveText("SELECT 'hold'");
   await paneA.getByRole("button",{name:"New query tab"}).click();
   const editor = paneA.getByRole("textbox", { name: "SQL query" });
   await editor.fill("SELECT 'never'; SELECT 'chosen'");
-  await editor.evaluate(e=>e.setSelectionRange(16,e.value.length));
+  await editor.press("End");
+  for (let index = 0; index < "SELECT 'chosen'".length; index++) await editor.press("Shift+ArrowLeft");
   await editor.press("Control+Enter");
   await expect(paneA.getByRole("cell",{name:"db-1 SELECT 'chosen'"})).toBeVisible();
+  await paneA.getByRole("columnheader", {name:"value"}).getByRole("button").click();
+  await expect(paneA.getByRole("columnheader", {name:/value/})).toHaveAttribute("aria-sort","ascending");
+  await paneA.getByRole("cell",{name:"db-1 SELECT 'chosen'"}).click();
+  await paneA.getByRole("button",{name:"Copy cell",exact:true}).click();
+  await expect.poll(() => page.evaluate(() => window.fixture.resultCopy)).toBe("db-1 SELECT 'chosen'");
+  await paneA.getByRole("button",{name:"Copy row",exact:true}).click();
+  for (const format of ["CSV","JSON"]) {
+    await paneA.getByRole("button",{name:"Export "+format,exact:true}).click();
+    await expect.poll(() => page.evaluate(() => window.fixture.resultExport?.format)).toBe(format.toLowerCase());
+  }
+  await paneA.getByRole("button",{name:"History",exact:true}).click();
+  await page.getByRole("dialog",{name:"Query history"}).getByRole("button",{name:/success.*SELECT 'chosen'/}).click();
+  await expect(editor).toHaveText("SELECT 'chosen'");
+  await paneA.getByRole("button",{name:"Explain",exact:true}).click();
+  await expect.poll(() => page.evaluate(() => window.fixture.dbCalls.filter(c => c.action === "db_explain").at(-1)?.query)).toBe("SELECT 'chosen'");
+  await editor.fill("select name from accounts where id=1");
+  await paneA.getByRole("button",{name:"Format SQL",exact:true}).click();
+  await expect.poll(() => editor.locator(".cm-line").count()).toBeGreaterThan(1);
+  await paneA.getByRole("button",{name:/^Query 2/}).first().click();
   await paneA.getByRole("button",{name:"Save named query"}).click();
   await page.getByRole("dialog").getByLabel("Query name").fill("Audit snapshot");
   await page.getByRole("dialog").getByRole("button",{name:"Save query", exact:true}).click();
   await paneA.getByRole("button",{name:"Close Audit snapshot"}).click();
   await paneA.getByRole("button",{name:"Saved queries",exact:true}).click();
   await page.getByRole("dialog").getByRole("button",{name:"Audit snapshot",exact:true}).click();
-  await expect(editor).toHaveValue("SELECT 'never'; SELECT 'chosen'");
+  await expect(editor).toHaveText("SELECT 'never'; SELECT 'chosen'");
   await editor.fill("SELECT 'cancel'");
   await editor.press("Control+Enter");
   await paneA.getByRole("button",{name:"Cancel query",exact:true}).click();
@@ -100,13 +123,13 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await paneA.getByRole("button",{name:"Reconnect database"}).click();
   await expect.poll(()=>page.evaluate(()=>window.fixture.dbCalls.filter(c=>c.action==="db_connect").length)).toBe(3);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(editor).toHaveValue("SELECT 'keep draft'");
+  await expect(editor).toHaveText("SELECT 'keep draft'");
   assert.equal(await countQueries(),before);
   await paneA.getByRole("button", { name: "Disconnect database" }).click();
   const discard = page.getByRole("dialog", { name: "Disconnect database?" });
   await expect(discard).toContainText("Reporting A");
   await discard.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(editor).toHaveValue("SELECT 'keep draft'");
+  await expect(editor).toHaveText("SELECT 'keep draft'");
   await paneA.getByRole("button", { name: "Disconnect database" }).click();
   await discard.getByRole("button", { name: "Discard and disconnect", exact: true }).click();
   await expect(paneB).toBeVisible();
@@ -128,7 +151,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await editor.fill("SELECT 'after reconnect'");
   await mode("SFTP").click();
   await mode("Database").click();
-  await expect(editor).toHaveValue("SELECT 'after reconnect'");
+  await expect(editor).toHaveText("SELECT 'after reconnect'");
   const count=await countQueries();
   await page.evaluate(id => {
     window.fixture.sessions.delete(id);
@@ -137,7 +160,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await expect(paneA.getByRole("button",{name:"Run",exact:true})).toBeDisabled();
   await paneA.getByRole("button",{name:"Reconnect",exact:true}).click();
   await expect(paneA).toBeVisible();
-  await expect(editor).toHaveValue("SELECT 'after reconnect'");
+  await expect(editor).toHaveText("SELECT 'after reconnect'");
   await expect(paneA.getByRole("button",{name:"Run",exact:true})).toBeEnabled();
   assert.equal(await countQueries(),count);
   const route=await page.evaluate(()=>window.fixture.dbCalls.filter(c=>c.action==="db_connect").at(-1).route);
@@ -154,7 +177,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await page.getByRole("button", { name: "Connect to Local B" }).click();
   await expect(paneB).toBeVisible();
   await page.locator(`.session-tab[data-session-id="${route}"] [role="tab"]`).click();
-  await expect(editor).toHaveValue("SELECT 'after reconnect'");
+  await expect(editor).toHaveText("SELECT 'after reconnect'");
   await page.locator(`.session-tab[data-session-id="${second}"] [role="tab"]`).click();
   await expect(paneB).toBeVisible();
   await paneB.getByRole("button", { name: "Disconnect database" }).click();
@@ -170,7 +193,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await expect(switching).toContainText("Unsaved query edits");
   await switching.getByRole("button", {name:"Cancel"}).click();
   await page.getByRole("button", {name:"Switch to Reporting A"}).click();
-  await expect(editor).toHaveValue("SELECT 'after reconnect'");
+  await expect(editor).toHaveText("SELECT 'after reconnect'");
   await page.evaluate(() => window.fixture.emit("tauri://close-requested", null));
   const closing = page.getByRole("dialog", {name:"Close VEXSSH?"});
   await expect(closing).toContainText("Unsaved query edits");

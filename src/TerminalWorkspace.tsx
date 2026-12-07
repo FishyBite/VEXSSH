@@ -3,8 +3,13 @@ import { ContextMenu, DropdownMenu } from "radix-ui";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import type { WebglAddon } from "@xterm/addon-webgl";
+import { BroadcastPicker, resolveBroadcast, type BroadcastTarget } from "./terminalBroadcast";
+import { exportScrollback, scrollback, useTerminalRecording } from "./terminalCapture";
 import {
-  PanelLeft, SlidersHorizontal,
+  PanelLeft, SlidersHorizontal, Radio, Pin, Circle, Download,
   Search,
   X,
   Columns2,
@@ -32,7 +37,7 @@ import {
   RotateCcw,
   LoaderCircle,
   Plug,
-  PanelRightOpen,
+  PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
 import type { Session, Config, Transfer } from "./types";
 import { message } from "./types";
@@ -41,6 +46,7 @@ import { applyTerminalFont } from "./applyTerminalFont";
 import { protectsKeyboardInput } from "./sessionShortcuts";
 import { request, subscribe } from "./api";
 import { readClipboardText, writeClipboardText } from "./clipboard";
+import { editLibrary } from "./configLibraries";
 import { quoteRemotePath } from "./terminalCommands";
 import { observeShellPrompt } from "./shellPrompt";
 import { startTerminalPathDrag } from "./terminalPathDrag";
@@ -71,7 +77,6 @@ import type { PaneView, TerminalLayout } from "./terminalLayout";
 import {
   defaultTerminalLayout,
   effectiveSessionGroup,
-  normalizeTerminalLayout,
   resolveSplitPair,
   sessionTabId,
   terminalLayoutKey,
@@ -83,7 +88,7 @@ const TerminalPathPreview = lazy(() => import("./TerminalPathPreview"));
 
 export type TerminalAction =
   | {
-      kind: "write" | "search" | "clear";
+      kind: "write" | "search" | "clear" | "export";
       data?: string;
       id: number;
       sessionId?: string;
@@ -113,7 +118,7 @@ function canFocusShell() {
 }
 type SessionPatch = Pick<
   Partial<Session>,
-  "groupId" | "terminalProfileId" | "fontSize"
+  "groupId" | "terminalProfileId" | "fontSize" | "pinned"
 >;
 interface Props {
   immersive: boolean;
@@ -166,23 +171,6 @@ interface Props {
   onUpdateSession: (id: string, patch: SessionPatch) => void;
 }
 
-export function readLayout(restoreWorkspace: boolean) {
-  try {
-    const stored = restoreWorkspace
-      ? localStorage.getItem(terminalLayoutKey)
-      : null;
-    return stored
-      ? normalizeTerminalLayout(JSON.parse(stored))
-      : {
-          ...defaultTerminalLayout,
-          fullscreen:
-            localStorage.getItem("vexssh.terminal.expanded") === "true",
-        };
-  } catch {
-    return { ...defaultTerminalLayout };
-  }
-}
-
 export function TerminalWorkspace({
   immersive, sidebarOpen, sidebarTrigger, onSidebar, windowFullscreen, fullscreenButton,
   layout, setLayout, openPaneView,
@@ -224,6 +212,13 @@ export function TerminalWorkspace({
 }: Props) {
   const { split, primaryTabId, secondaryTabId, fullscreen, composerVisible } = layout;
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [pickingBroadcast,setPickingBroadcast] = useState(false);
+  const [broadcast,setBroadcast] = useState<BroadcastTarget[]>([]);
+  const targets = visible ? resolveBroadcast(broadcast, sessions, config.hosts) : [];
+  useEffect(() => {
+    if (broadcast.length && !targets.length) setBroadcast([]);
+  }, [broadcast.length, targets.length]);
+  const capture = useTerminalRecording(sessions, notify);
   const topline = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [name, setName] = useState("");
@@ -231,7 +226,7 @@ export function TerminalWorkspace({
   const [group, setGroup] = useState("");
   const [reorderNotice, setReorderNotice] = useState("");
   const [terminalFocusRequest, requestTerminalFocus] = useState(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsedFileTabs, setCollapsedFileTabs] = useState<Set<string>>(() => new Set());
   const drawerSizes = useRef<DrawerSizes>({});
   const drawerDownloads = useRef(new Map<string, DrawerDownloadHistory>());
   const focusOnOpen = useRef("");
@@ -239,6 +234,10 @@ export function TerminalWorkspace({
   useLayoutEffect(() => {
     const openIds = new Set(sessions.map((session) => session.id));
     const openTabs = new Set(sessions.map(sessionTabId));
+    setCollapsedFileTabs(previous => {
+      if ([...previous].every(tab => openTabs.has(tab))) return previous;
+      return new Set([...previous].filter(tab => openTabs.has(tab)));
+    });
     for (const tab of drawerDownloads.current.keys()) {
       if (!openTabs.has(tab)) drawerDownloads.current.delete(tab);
     }
@@ -287,6 +286,7 @@ export function TerminalWorkspace({
   const tabReorder = useTabReorder(
     groupedSessions.map((session) => session.id),
     (sourceId, targetId, placement) => {
+      if (!!sessions.find(s=>s.id === sourceId)?.pinned !== !!sessions.find(s=>s.id === targetId)?.pinned) return;
       onReorder(sourceId, targetId, placement);
       const source = sessions.find((session) => session.id === sourceId);
       const target = sessions.find((session) => session.id === targetId);
@@ -347,10 +347,32 @@ export function TerminalWorkspace({
   const drawerProfileChanged = !!focused && originalDrawerBinding !== undefined &&
     originalDrawerBinding !== fileSessionBinding(focused.hostId, config.hosts);
   const drawerAvailable = focused?.status === "connected" && !!focusedHost && !drawerProfileChanged;
+  const focusedTab = focused ? sessionTabId(focused) : "";
+  const drawerOpen = !collapsedFileTabs.has(focusedTab);
+  const setDrawerOpen = (open: boolean) => {
+    if (!focusedTab) return;
+    setCollapsedFileTabs(previous => {
+      const next = new Set(previous);
+      if (open) next.delete(focusedTab);
+      else next.add(focusedTab);
+      return next;
+    });
+  };
   const pathOpen = useTerminalPathOpen(visible && drawerAvailable ? active : undefined, drawerOpen,
     () => setDrawerOpen(true), notify);
   const relativePath = useRelativePathOpen(visible && drawerAvailable ? active : undefined, pathOpen.openPath,
     () => requestTerminalFocus((n) => n + 1));
+  const deferredLink = useRef<{id:string; target:TerminalPath} | null>(null);
+  const openPaneLink = (id: string, target: TerminalPath) => {
+    if (id === active) { relativePath.open(id, target); return; }
+    deferredLink.current = {id, target};
+    setActive(id);
+  };
+  useLayoutEffect(() => {
+    const intent = deferredLink.current;
+    deferredLink.current = null;
+    if (intent?.id === active && visible && drawerAvailable) relativePath.open(active, intent.target);
+  }, [active, visible, drawerAvailable]);
   const previewOrigin = sessions.find((session) => session.id === pathOpen.preview?.sessionId);
   const previewConnected = previewOrigin?.status === "connected" &&
     drawerBindings.current.get(previewOrigin.id) === fileSessionBinding(previewOrigin.hostId, config.hosts);
@@ -396,7 +418,7 @@ export function TerminalWorkspace({
   const draggedHost = dragged && config.hosts.find(host => host.id === dragged.hostId);
   const dock = tabReorder.drag?.splitTarget;
   const dockPeer = dock && sessions.find((session) => session.id === dock.peerId);
-  const act = (kind: "clear" | "search") =>
+  const act = (kind: "clear" | "search" | "export") =>
     setLocalAction({ kind, id: Date.now(), sessionId: active });
   const toggleFullscreen = useCallback(() => {
     setLayout((value) => ({ ...value, fullscreen: !value.fullscreen }));
@@ -450,9 +472,8 @@ export function TerminalWorkspace({
   }, [config.settings.restoreWorkspace]);
   useEffect(() => {
     try {
-      if (config.settings.restoreWorkspace)
-        localStorage.setItem(terminalLayoutKey, JSON.stringify(layout));
-      else localStorage.removeItem(terminalLayoutKey);
+      void editLibrary(terminalLayoutKey, () => config.settings.restoreWorkspace ? layout : null)
+        .catch(error => notify(message(error), true));
       localStorage.setItem(
         "vexssh.terminal.expanded",
         String(layout.fullscreen),
@@ -527,6 +548,7 @@ export function TerminalWorkspace({
               onCloseOthers,
               onRename: beginRename,
               onGroup: updateGroup,
+              onPin: () => onUpdateSession(session.id, {pinned: !session.pinned}),
             };
             return (
               <ContextMenu.Root key={session.id}>
@@ -570,6 +592,7 @@ export function TerminalWorkspace({
                         className={`status-dot ${session.status === "connected" ? "online" : session.status === "connecting" ? "connecting" : "offline"}`}
                       />
                       {host && <HostMark host={host} size={16} />}
+                      {session.pinned && <Pin size={12} aria-label="Pinned"/>}
                       <span className="session-tab-titles">
                         <span className="session-tab-name">{session.name}</span>
                         {label !== session.name && <small>{host?.name}</small>}
@@ -674,6 +697,18 @@ export function TerminalWorkspace({
         />
         {(visible || (mixed && workspaceShown) || immersive) && (
           <div className="terminal-layout-controls">
+            {visible && focused && <Button variant="ghost" className="file-drawer-toggle"
+              aria-label="Remote files panel" title={drawerProfileChanged
+                ? "Reconnect to browse files after a host profile change."
+                : drawerOpen ? "Hide remote files" : "Show remote files"}
+              aria-controls="terminal-file-drawer" aria-expanded={drawerOpen && drawerAvailable}
+              disabled={!drawerAvailable} onClick={() => {
+                setDrawerOpen(!drawerOpen);
+                requestTerminalFocus(n => n + 1);
+              }}>
+              {drawerOpen && drawerAvailable ? <PanelLeftClose size={16}/> : <PanelLeftOpen size={16}/>}
+              <span className="drawer-toggle-label">Remote files</span>
+            </Button>}
             {immersive && focused && (visible || mixed) && <Button variant="ghost" className="session-tools-trigger"
               aria-label="Terminal tools" title="Terminal tools" aria-controls="terminal-tools-row" aria-expanded={toolsOpen}
               onClick={() => setToolsOpen(value => !value)}><SlidersHorizontal size={16}/></Button>}
@@ -697,6 +732,16 @@ export function TerminalWorkspace({
         For keyboard reordering, focus a tab and press Control Shift Left or
         Right. Press Escape to cancel a drag. Right-click for session actions.
       </span>
+      {pickingBroadcast && <BroadcastPicker sessions={sessions} hosts={config.hosts}
+        initial={targets.length ? targets.map(t=>t.id) : mixed && pair ? pair.map(s=>s.id) : [active]}
+        start={items=>{ setBroadcast(items); setPickingBroadcast(false); requestTerminalFocus(n=>n+1); }}
+        close={()=>setPickingBroadcast(false)}/>}
+      {targets.length > 0 && <div className="broadcast-banner" role="status"><Radio size={16}/><strong>Broadcast input</strong>
+        <span>{sessions.filter(s=>targets.some(t=>t.id===s.id)).map(s=>s.name).join(" · ")}</span>
+        {targets.some(t=>t.production) && <b className="environment-badge env-production">Production</b>}
+        <Button onClick={()=>setBroadcast([])}>Stop broadcast</Button></div>}
+      {visible && capture.recordings[active] && <div className="ssh-record-indicator" role="status"><Circle size={10} fill="currentColor"/> Recording SSH output
+        <Button onClick={()=>{ if(focused) void capture.toggle(focused); }}>Stop recording</Button></div>}
       <span className="sr-only" role="status" aria-live="polite">
         {reorderNotice}
       </span>
@@ -814,22 +859,6 @@ export function TerminalWorkspace({
                     </DropdownMenu.Content>
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
-                <Button
-                  variant="ghost"
-                  className="file-drawer-toggle"
-                  aria-label="Remote files panel"
-                  title={drawerProfileChanged ? "Reconnect to browse files after a host profile change." : "Remote files panel"}
-                  aria-expanded={drawerOpen && drawerAvailable}
-                  aria-controls="terminal-file-drawer"
-                  disabled={!drawerAvailable}
-                  onClick={() => {
-                    setDrawerOpen((open) => !open);
-                    requestTerminalFocus((n) => n + 1);
-                  }}
-                >
-                  <PanelRightOpen size={15} />
-                  <span className="drawer-toggle-label">Remote files</span>
-                </Button>
                 <Button
                   variant="ghost"
                   className="command-toggle"
@@ -963,6 +992,15 @@ export function TerminalWorkspace({
                           </DropdownMenu.SubContent>
                         </DropdownMenu.Portal>
                       </DropdownMenu.Sub>
+                      <DropdownMenu.Item disabled={sessions.filter(s=>s.status === "connected").length < 2} onSelect={()=>setPickingBroadcast(true)}>
+                        <Radio size={15}/>Broadcast input…
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item disabled={focused.status !== "connected"} onSelect={()=>void capture.toggle(focused)}>
+                        <Circle size={15}/>{capture.recordings[active] ? "Stop recording" : "Record timestamped log…"}
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item disabled={focused.status === "saved"} onSelect={()=>act("export")}>
+                        <Download size={15}/>Export terminal scrollback…
+                      </DropdownMenu.Item>
                       <DropdownMenu.Item
                         disabled={focused.status !== "connected"}
                         onSelect={onMonitor}
@@ -1004,65 +1042,8 @@ export function TerminalWorkspace({
               </div>
             </div>
             <div className="terminal-content">
-              <div
-                ref={panesRef}
-                className={`terminal-panes ${split !== "none" && pair ? split : "single-pane"}`}
-                style={{ "--split-first": String(layout.ratio) + "fr", "--split-second": String(100 - layout.ratio) + "fr" } as CSSProperties}
-              >
-                {paneSessions.current.map(session => {
-                  const host = config.hosts.find(item => item.id === session.hostId);
-                  const paneVisible = workspaceShown && (session.id === active || (mixed && !!pair?.some(item => item.id === session.id)));
-                  const paneMode = sessionMode(session);
-                  return <TerminalPane
-                    key={sessionTabId(session)}
-                    session={session}
-                    paneVisible={paneVisible && (mixed || visible)}
-                    paneMode={mixed ? paneMode : "Terminal"}
-                    address={host ? host.username + "@" + host.hostname : session.name}
-                    onViewChange={mode => openPaneView(session.id, mode)}
-                    onOpenPath={relativePath.open}
-                    hostname={host?.hostname}
-                    settings={terminalSettings(session, config, appearance)}
-                    snippets={config.snippets}
-                    workspaceId={host?.workspaceId}
-                    onTerminalActionConsumed={(delivered) => {
-                      setLocalAction((current) =>
-                        current === delivered ? undefined : current,
-                      );
-                      onTerminalActionConsumed?.(delivered);
-                    }}
-                    visible={paneVisible && paneMode === "Terminal"}
-                    position={split !== "none" && pair?.[1].id === session.id ? 2 : 0}
-                    active={session.id === active}
-                    focusRequest={terminalFocusRequest + dialogFocusRequest}
-                    activate={() => setActive(session.id)}
-                    action={
-                      localAction?.sessionId === session.id
-                        ? localAction
-                        : undefined
-                    }
-                    notify={notify}
-                    composerVisible={composerVisible}
-                    onConnect={() => onReconnect(session.id)}
-                  />;
-                })}
-                {split !== "none" && pair && <SplitDivider direction={split} ratio={layout.ratio}
-                  onResize={ratio => setLayout(current => current.ratio === ratio ? current : { ...current, ratio })}/>}
-                {dock && dragged && dockPeer && (
-                  <div className="terminal-split-preview" aria-hidden="true">
-                    {(["left", "right"] as const).map((side) => (
-                      <div key={side} className={side === dock.side ? "receiving-pane" : ""}>
-                        <span>{side === dock.side && <Columns2 size={16} />}
-                          {side === dock.side ? `Open ${dragged.name} on the ${side}` : dockPeer.name}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
               {visible && drawerOpen && drawerAvailable && (
                 <>
-                  <DrawerResizeHandle sizes={drawerSizes} />
                   <TerminalFileDrawer
                     key={focused.id}
                     session={focused}
@@ -1102,8 +1083,66 @@ export function TerminalWorkspace({
                       requestTerminalFocus((n) => n + 1);
                     }}
                   />
+                  <DrawerResizeHandle sizes={drawerSizes} />
                 </>
               )}
+              <div
+                ref={panesRef}
+                className={`terminal-panes ${split !== "none" && pair ? split : "single-pane"}`}
+                style={{ "--split-first": String(layout.ratio) + "fr", "--split-second": String(100 - layout.ratio) + "fr" } as CSSProperties}
+              >
+                {paneSessions.current.map(session => {
+                  const host = config.hosts.find(item => item.id === session.hostId);
+                  const paneVisible = workspaceShown && (session.id === active || (mixed && !!pair?.some(item => item.id === session.id)));
+                  const paneMode = sessionMode(session);
+                  return <TerminalPane
+                    key={sessionTabId(session)}
+                    session={session}
+                    broadcast={targets}
+                    paneVisible={paneVisible && (mixed || visible)}
+                    paneMode={mixed ? paneMode : "Terminal"}
+                    address={host ? host.username + "@" + host.hostname : session.name}
+                    onViewChange={mode => openPaneView(session.id, mode)}
+                    onOpenPath={openPaneLink}
+                    hostname={host?.hostname}
+                    settings={terminalSettings(session, config, appearance)}
+                    snippets={config.snippets}
+                    workspaceId={host?.workspaceId}
+                    onTerminalActionConsumed={(delivered) => {
+                      setLocalAction((current) =>
+                        current === delivered ? undefined : current,
+                      );
+                      onTerminalActionConsumed?.(delivered);
+                    }}
+                    visible={paneVisible && paneMode === "Terminal"}
+                    position={split !== "none" && pair?.[1].id === session.id ? 2 : 0}
+                    active={session.id === active}
+                    focusRequest={terminalFocusRequest + dialogFocusRequest}
+                    activate={() => setActive(session.id)}
+                    action={
+                      localAction?.sessionId === session.id
+                        ? localAction
+                        : undefined
+                    }
+                    notify={notify}
+                    composerVisible={composerVisible}
+                    onConnect={() => onReconnect(session.id)}
+                  />;
+                })}
+                {split !== "none" && pair && <SplitDivider direction={split} ratio={layout.ratio}
+                  onResize={ratio => setLayout(current => current.ratio === ratio ? current : { ...current, ratio })}/>}
+                {dock && dragged && dockPeer && (
+                  <div className="terminal-split-preview" aria-hidden="true">
+                    {(["left", "right"] as const).map((side) => (
+                      <div key={side} className={side === dock.side ? "receiving-pane" : ""}>
+                        <span>{side === dock.side && <Columns2 size={16} />}
+                          {side === dock.side ? `Open ${dragged.name} on the ${side}` : dockPeer.name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -1175,6 +1214,7 @@ function SessionMenuItems({
   onCloseOthers,
   onRename,
   onGroup,
+  onPin,
 }: {
   menu: typeof ContextMenu | typeof DropdownMenu;
   session: Session;
@@ -1185,6 +1225,7 @@ function SessionMenuItems({
   onCloseOthers: Props["onCloseOthers"];
   onRename: (session: Session) => void;
   onGroup: (id: string, groupId: string) => void;
+  onPin: () => void;
 }) {
   const host = config.hosts.find((item) => item.id === session.hostId);
   return (
@@ -1197,6 +1238,7 @@ function SessionMenuItems({
           </small>
         )}
       </Menu.Label>
+      <Menu.Item onSelect={onPin}><Pin size={15}/>{session.pinned ? "Unpin tab" : "Pin tab"}</Menu.Item>
       <Menu.Item onSelect={() => onDuplicate(session.id)}>
         <Copy size={15} />
         Duplicate connection
@@ -1266,6 +1308,7 @@ function SessionMenuItems({
 }
 function TerminalPane({
   session,
+  broadcast,
   paneVisible, paneMode, address, onViewChange,
   onOpenPath,
   hostname,
@@ -1284,6 +1327,7 @@ function TerminalPane({
   onConnect,
 }: {
   session: Session;
+  broadcast: BroadcastTarget[];
   paneVisible: boolean;
   paneMode: PaneView;
   address: string;
@@ -1305,7 +1349,10 @@ function TerminalPane({
   onConnect: () => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
+  const linkGesture = useRef(false);
   const term = useRef<Terminal | null>(null);
+  const broadcastRef = useRef(broadcast);
+  broadcastRef.current = broadcast;
   const [previousOutput, setPreviousOutput] = useState("");
   const transport = useRef({ id: session.id, live: session.status === "connected" });
   const reconnectButton = useRef<HTMLButtonElement>(null);
@@ -1360,7 +1407,7 @@ function TerminalPane({
       cursorStyle: settings.cursorStyle,
       cursorBlink: true,
       scrollback: 20000,
-      allowProposedApi: false,
+      allowProposedApi: true,
       theme: getTerminalTheme(settings.terminalTheme, settings.terminalForeground),
     });
     const prompt = observeShellPrompt(terminal);
@@ -1370,9 +1417,15 @@ function TerminalPane({
     const finder = new SearchAddon();
     terminal.loadAddon(fitter);
     terminal.loadAddon(finder);
+    terminal.loadAddon(new Unicode11Addon());
+    terminal.unicode.activeVersion = "11";
+    terminal.loadAddon(new WebLinksAddon((event, url) => {
+      if (!event.isTrusted) return;
+      void request("open_web_url", {url}).catch(e => onError.current(message(e), true));
+    }));
     term.current = terminal;
     const pathLinks = registerTerminalPathLinks(terminal, (target) => {
-      if (liveTransport() && connected.current && canFocusShell()) openOutputPath.current(session.id, target);
+      if (liveTransport() && element.current?.offsetWidth && canFocusShell()) openOutputPath.current(session.id, target);
     });
     search.current = finder;
     let disposed = false;
@@ -1403,7 +1456,9 @@ function TerminalPane({
       revision?: number,
       signal?: AbortSignal,
       cleanOnly = false,
+      userInput = false,
     ) => {
+      const selected = userInput && broadcastRef.current.some(t=>t.id === session.id) ? broadcastRef.current : [];
       const inputTicket = prompt.beginInput();
       const ready =
         typeof input === "string"
@@ -1425,7 +1480,10 @@ function TerminalPane({
               onError.current("The prompt changed. Your input was kept. Choose Use folder again to prepare the command.");
               return;
             }
-            await request("ssh_write", { sessionId: session.id, data: value });
+            const recipients = [session.id, ...selected.filter(t => t.id !== session.id && broadcastRef.current.includes(t)).map(t=>t.id)];
+            const results = await Promise.allSettled(recipients.map(id=>request("ssh_write", { sessionId: id, data: value })));
+            const failed = results.find(r=>r.status === "rejected");
+            if (failed?.status === "rejected") throw failed.reason;
           }
         })
         .catch((e) => onError.current(message(e), true))
@@ -1446,10 +1504,17 @@ function TerminalPane({
     };
     // xterm emits onData synchronously from paste(), including bracketed-paste markers.
     let collectPaste: ((value: string) => void) | undefined;
+    let physicalKey: string | undefined;
+    const keys = terminal.onKey(({key}) => { physicalKey = key; });
+    let fromTextInput = false;
+    const markTextInput = () => { fromTextInput = true; queueMicrotask(()=>{ fromTextInput = false; }); };
+    element.current.addEventListener("input", markTextInput, true);
+    element.current.addEventListener("paste", markTextInput, true);
     const data = terminal.onData((value) => {
       if (!liveTransport()) return;
       if (collectPaste) collectPaste(value);
-      else enqueueInput(value);
+      else enqueueInput(value, undefined, undefined, false, value === physicalKey || fromTextInput);
+      physicalKey = undefined;
     });
     const paste = () => {
       if (!connected.current || document.activeElement !== terminal.textarea)
@@ -1479,6 +1544,7 @@ function TerminalPane({
           return input;
         }),
         revision,
+        undefined, false, true,
       );
     };
     pasteFromClipboard.current = paste;
@@ -1543,6 +1609,15 @@ function TerminalPane({
       if (disposed || !element.current) return;
       try {
         terminal.open(element.current);
+        void import("@xterm/addon-webgl").then(({ WebglAddon }) => {
+          if (disposed) return;
+          let gpu: WebglAddon | undefined;
+          try {
+            gpu = new WebglAddon();
+            gpu.onContextLoss(() => gpu?.dispose());
+            terminal.loadAddon(gpu);
+          } catch { try { gpu?.dispose(); } catch { /* xterm retains its DOM renderer */ } }
+        }).catch(() => { /* The terminal is already usable with its default renderer. */ });
         removeDragSelection = enableTerminalDragSelection(terminal, () => {
           if (!copyMouseSelection.current) return;
           const text = terminal.getSelection();
@@ -1560,18 +1635,7 @@ function TerminalPane({
       if (transport.current.id !== session.id) {
         // Retain plain output for review. Each new transport gets a fresh VT parser,
         // prompt, path links and input queue.
-        const buffers = terminal.buffer.active.type === "alternate"
-          ? [terminal.buffer.normal, terminal.buffer.active] : [terminal.buffer.active];
-        const text = buffers.map(buffer => {
-          const rows: string[] = [];
-          for (let i = 0; i < buffer.length; i++) {
-            const row = buffer.getLine(i);
-            if (!row) continue;
-            if (row.isWrapped && rows.length) rows[rows.length - 1] += row.translateToString(true);
-            else rows.push(row.translateToString(true));
-          }
-          return rows.join("\n").trimEnd();
-        }).filter(Boolean).join("\n\n");
+        const text = scrollback(terminal);
         if (text) setPreviousOutput(prior => (prior ? prior + "\n\n" + text : text).slice(-4 * 1024 * 1024));
       }
       insertPath.current = null;
@@ -1581,11 +1645,14 @@ function TerminalPane({
       pasteFromClipboard.current = null;
       window.removeEventListener("blur", invalidatePaste);
       container.removeEventListener("focusout", invalidatePaste);
+      container.removeEventListener("paste", markTextInput, true);
+      container.removeEventListener("input", markTextInput, true);
       cancelAnimationFrame(openingFrame);
       removeDragSelection?.();
       unlisten?.();
       observer.disconnect();
       data.dispose();
+      keys.dispose();
       pathLinks.dispose();
       if (term.current === terminal) {
         term.current = null;
@@ -1689,6 +1756,11 @@ function TerminalPane({
     if (!action || action.kind === "insertPath" || action.kind === "useFolder") return;
     if (action.kind === "search") setSearchOpen(true);
     if (action.kind === "clear") term.current?.clear();
+    if (action.kind === "export" && !consumedActions.has(action) && term.current) {
+      consumedActions.add(action);
+      const output = [previousOutput, scrollback(term.current)].filter(Boolean).join("\n\n");
+      void exportScrollback(session.name, output).catch(e=>notify(message(e),true));
+    }
     if (action.kind === "write") {
       if (consumedActions.has(action)) return;
       consumedActions.add(action);
@@ -1721,8 +1793,15 @@ function TerminalPane({
         order: position,
         background: getTerminalTheme(settings.terminalTheme).background,
       }}
-      onFocus={activate}
-      onPointerDownCapture={activate}
+      onFocus={() => { if (!linkGesture.current) activate(); }}
+      onPointerDownCapture={event => {
+        // Selecting a split pane can open its file drawer and move the terminal
+        // underneath the pointer. Resolve a Ctrl+click on the original grid.
+        linkGesture.current = !active && event.ctrlKey && event.button === 0 &&
+          event.target instanceof Element && !!event.target.closest(".xterm-screen");
+        if (!linkGesture.current) activate();
+      }}
+      onClick={() => { if (linkGesture.current) { linkGesture.current = false; activate(); } }}
     >
       <div className="pane-label">
         <span className="pane-endpoint" title={session.name + " · " + address}>

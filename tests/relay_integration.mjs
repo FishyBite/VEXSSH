@@ -87,6 +87,23 @@ async function main() {
   }
   console.log("Concurrent A-to-B and B-to-A folder transfers passed.");
 
+  await assert.rejects(invoke("transfer_open_folder", {id:upload.id}), /no local folder/i);
+  const repeated = await invoke("transfer_retransfer", {id:upload.id, preferredSessionId:a});
+  assert.notEqual(repeated.id, upload.id);
+  assert.equal(repeated.sessionId, b, "Preferred tab must not change the destination host");
+  assert.equal(repeated.sourceSessionId, a);
+  const again = await waitForJob(repeated.id, j => j.status === "conflict");
+  await assert.rejects(invoke("transfer_remove", {id:repeated.id}));
+  assert.equal(await invoke("transfer_clear_completed", {ids:[repeated.id]}), 0);
+  await invoke("transfer_resolve", {id:repeated.id, token:again.conflict.token, choice:"skip", applyToAll:true});
+  await waitForJob(repeated.id, j => ["completed","skipped"].includes(j.status));
+  assert.equal(await invoke("transfer_remove", {id:repeated.id}), 1);
+  assert.equal(await invoke("transfer_clear_completed", {ids:[reverse.id, repeated.id]}), 1);
+  const history = await invoke("transfer_list");
+  assert.ok(history.some(({id}) => id === upload.id));
+  assert.ok(history.every(({id}) => id !== reverse.id && id !== repeated.id));
+  console.log("Repeated two-host copy kept both verified endpoints; history removal preserved both remote trees.");
+
   const clash = await relay(a, b, "/source folder/nested/résumé.bin", "/out/conflict.bin");
   const conflict = await waitForJob(clash.id, j => j.status === "conflict");
   await invoke("transfer_resolve", {id:clash.id, token:conflict.conflict.token, choice:"skip"});
@@ -110,6 +127,7 @@ async function main() {
   config.hosts = [replacement, hosts[1]];
   await invoke("state_save", {config});
   const wrongSession = await connect(replacement, endpoints[1]);
+  await assert.rejects(invoke("transfer_retransfer", {id:upload.id}), /changed|reconnect/i);
   await invoke("transfer_resume", {id:interrupted.id});
   const refused = await waitForJob(interrupted.id, j => j.status === "failed");
   assert.match(refused.error, /source host:.*changed/i);

@@ -1,3 +1,4 @@
+import { migrateLibraries } from "./migrateLibraries";
 import {
   Fragment,
   lazy,
@@ -10,13 +11,17 @@ import {
   useState,
 } from "react";
 import { DropdownMenu } from "radix-ui";
-import { serverAddress } from "./ConnectionCard";
+import { databaseAddress, serverAddress } from "./ConnectionCard";
+import type { RdpOpenRequest } from "./RdpProfile";
 import { useSessionSidebar } from "./useSessionSidebar";
 import { useWindowFullscreen } from "./useWindowFullscreen";
+import { WindowTitlebar } from "./WindowTitlebar";
 import "./window-fullscreen.css";
 import { resolveAppTheme, validAppTheme, type AppTheme } from "./appThemes";
+import { applyInterfacePreferences } from "./interfacePreferences";
 import "./immersive-session.css";
-import { readProfiles, presetFor, usesMongoSrv } from "./databaseProfiles";
+import { observeProfiles, readProfiles, presetFor } from "./databaseProfiles";
+import { validSerialProfile } from "./serialProfile";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { version as appVersion } from "../package.json";
 import { TerminalViewBoundary } from "./TerminalViewBoundary";
@@ -43,7 +48,6 @@ import {
   PinOff,
   ChevronDown,
   Plus,
-  Keyboard,
   ShieldCheck,
   X,
   CheckCircle2,
@@ -57,6 +61,7 @@ import {
   Layers,
   Zap,
   Cable,
+  Monitor,
   Fullscreen,
   Shrink,
 } from "lucide-react";
@@ -68,6 +73,9 @@ import {
   uid,
   type Config,
   type Host,
+  type RdpProfile,
+  type ProfileAction,
+  type ProfileRequest,
   type Session,
   type Transfer,
   type KeyInfo,
@@ -75,7 +83,9 @@ import {
 } from "./types";
 import { Button, IconButton, Modal, Field, ErrorBox, Confirm } from "./ui";
 import { Hosts } from "./Hosts";
-import { TerminalWorkspace, readLayout, type TerminalAction } from "./TerminalWorkspace";
+import type { TerminalAction } from "./TerminalWorkspace";
+import { readLayout } from "./readTerminalLayout";
+import { replaceLibraries } from "./configLibraries";
 import { PaneDock, useToolSlots } from "./PaneDock";
 import { reorderSessions } from "./sessionOrder";
 import { sessionTabId, isPaneView, resolveSplitPair, type PaneView } from "./terminalLayout";
@@ -93,9 +103,9 @@ const FilesView = lazy(() =>
 );
 const Databases = lazy(() => import("./DatabaseWorkspace"));
 const SerialWorkspace = lazy(() => import("./SerialWorkspace"));
-const Transfers = lazy(() =>
-  import("./Files").then((module) => ({ default: module.Transfers })),
-);
+const RemoteDesktopWorkspace = lazy(() => import("./RemoteDesktopWorkspace"));
+const Transfers = lazy(() => import("./Transfers"));
+const TerminalWorkspace = lazy(() => import("./TerminalWorkspace").then(module => ({default: module.TerminalWorkspace})));
 const Keys = lazy(() =>
   import("./Management").then((module) => ({ default: module.Keys })),
 );
@@ -147,6 +157,11 @@ export default function App() {
   const [pendingWorkspace, setPendingWorkspace] = useState<{id: string; view?: string} | null>(null);
   const [view, setView] = useState("Hosts");
   const [serialVisited, setSerialVisited] = useState(false);
+  const [desktopWorkspaces, setDesktopWorkspaces] = useState<string[]>([]);
+  useEffect(() => {
+    if (view === "Remote Desktop")
+      setDesktopWorkspaces(ids => ids.includes(workspace) ? ids : [...ids, workspace]);
+  }, [view, workspace]);
   useEffect(() => { if (view === "Serial") setSerialVisited(true); }, [view]);
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -205,8 +220,29 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ id: string; text: string } | null>(null);
   const [palette, setPalette] = useState<false | "quick" | "commands">(false);
-  const [dbOpenRequest, setDbOpenRequest] = useState<{id:string; workspace:string; profile:string} | null>(null);
+  const [profileRevision, setProfileRevision] = useState(0);
+  useEffect(() => observeProfiles(workspace, () => setProfileRevision(value => value + 1)), [workspace]);
+  const databaseProfiles = useMemo(() => readProfiles(workspace), [workspace, profileRevision]);
+  const serialProfiles = useMemo(() => (Array.isArray(config.serialProfiles) ? config.serialProfiles : [])
+    .filter(validSerialProfile).filter(profile => profile.workspaceId === workspace), [config.serialProfiles, workspace]);
+  const [dbOpenRequest, setDbOpenRequest] = useState<ProfileRequest | null>(null);
   const consumeDbOpen = useCallback((id: string) => setDbOpenRequest(item => item?.id === id ? null : item), []);
+  const [serialOpenRequest, setSerialOpenRequest] = useState<ProfileRequest | null>(null);
+  const consumeSerialOpen = useCallback((id: string) => setSerialOpenRequest(item => item?.id === id ? null : item), []);
+  function openDatabase(action: ProfileAction) {
+    setDbOpenRequest({...action, workspace, id: uid()});
+    setView("Databases");
+  }
+  function openSerial(action: ProfileAction) {
+    setSerialOpenRequest({...action, workspace, id: uid()});
+    setView("Serial");
+  }
+  const [rdpOpenRequest, setRdpOpenRequest] = useState<RdpOpenRequest | null>(null);
+  const consumeRdpOpen = useCallback((id: string) => setRdpOpenRequest(item => item?.id === id ? null : item), []);
+  function connectDesktop(profile: RdpProfile) {
+    setRdpOpenRequest({id: uid(), profile});
+    setView("Remote Desktop");
+  }
   const [layoutsOpen, setLayoutsOpen] = useState(false);
   const layoutAttempt = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => layoutAttempt.current?.abort(), [workspace]);
@@ -245,7 +281,39 @@ export default function App() {
   const [newWorkspace, setNewWorkspace] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
   const [closeApp, setCloseApp] = useState(false);
-  const allowClose = useRef(false);
+  const closingWindow = useRef(false);
+  const hasOpenedDesktop = useRef(false);
+  const desktopOpens = useRef(new Set<Promise<unknown>>());
+  const [closingDesktops, setClosingDesktops] = useState(false);
+  const openNativeDesktop = useCallback(async (id: string, profile: RdpProfile) => {
+    if (closingWindow.current) return false;
+    hasOpenedDesktop.current = true;
+    const opening = request("rdp_open", {id, hostname:profile.hostname, port:profile.port,
+      ...(profile.redirectClipboard !== undefined && { redirectClipboard: profile.redirectClipboard })});
+    desktopOpens.current.add(opening);
+    try {
+      await opening;
+      return !closingWindow.current;
+    } finally {
+      desktopOpens.current.delete(opening);
+    }
+  }, []);
+  const finishWindowClose = useCallback(async () => {
+    if (closingWindow.current) return;
+    closingWindow.current = true;
+    try {
+      if (hasOpenedDesktop.current) {
+        setClosingDesktops(true);
+        await Promise.allSettled([...desktopOpens.current]);
+        await request("rdp_close_all");
+      }
+      await getCurrentWindow().destroy();
+    } catch (error) {
+      closingWindow.current = false;
+      setClosingDesktops(false);
+      throw error;
+    }
+  }, []);
   const [paletteKeys, setPaletteKeys] = useState<KeyInfo[]>([]);
   const [reviewSnippet, setReviewSnippet] = useState<Snippet | null>(null);
   const activeSession = sessions.find((s) => s.id === active);
@@ -303,7 +371,7 @@ export default function App() {
     };
   }
   const sharedFolderProps = { ...folderProps(activeSession), reportedDirectory: reportedDirectory ?? undefined };
-  const displayedSession = view !== "Serial" && activeSession?.status === "connected" ? activeSession : undefined;
+  const displayedSession = view !== "Serial" && view !== "Remote Desktop" && activeSession?.status === "connected" ? activeSession : undefined;
   const notify = useCallback((text: string, error = false) => {
     const id = uid();
     if (!error) {
@@ -318,7 +386,15 @@ export default function App() {
     );
   }, []);
   const reload = useCallback(async () => {
-    const value = normalizeConfig(await request<Config>("state_load"));
+    const stored = await request<Config & {libraries?: Record<string, unknown>}>("state_load");
+    await replaceLibraries(stored.libraries);
+    try {
+      await migrateLibraries(localStorage);
+    } catch (error) {
+      notify("Could not finish migrating saved items. Your original items are kept for the next startup. " + message(error), true);
+    }
+    const value = normalizeConfig(stored);
+    setTerminalLayout(readLayout(value.settings.restoreWorkspace));
     setConfig(value);
     if (!workspaceRestored.current) {
       workspaceRestored.current = true;
@@ -336,7 +412,7 @@ export default function App() {
         ? current
         : value.workspaces[0].id,
     );
-  }, []);
+  }, [notify]);
   useEffect(() => {
     if (!workspaceRestored.current || loading) return;
     try {
@@ -353,7 +429,7 @@ export default function App() {
   const refreshTransfers = useCallback(() => {
     const since = transferEvents.current;
     const seq = ++transferListRequest.current;
-    void request<Transfer[]>("transfer_list")
+    return request<Transfer[]>("transfer_list")
       .then((snapshot) => {
         if (seq !== transferListRequest.current) return;
         setTransfers((current) => {
@@ -476,6 +552,7 @@ export default function App() {
           : config.settings.theme;
       document.documentElement.dataset.theme = resolveAppTheme(theme, media.matches ? "dark" : "light");
       document.documentElement.dataset.appTheme = theme;
+      applyInterfacePreferences(document.documentElement, config.settings.uiDensity, config.settings.uiAccent);
       setAppearance(theme);
       if (desktop) {
         windowThemeSync.current = windowThemeSync.current
@@ -490,7 +567,7 @@ export default function App() {
       media.removeEventListener("change", apply);
       forcedColors.removeEventListener("change", apply);
     };
-  }, [config.settings.theme, loading]);
+  }, [config.settings.theme, config.settings.uiDensity, config.settings.uiAccent, loading]);
   useEffect(() => {
     if (!desktop || loading) return;
     let disposed = false;
@@ -558,10 +635,17 @@ export default function App() {
     let cleanup: (() => void) | undefined;
     let disposed = false;
     void getCurrentWindow()
-      .onCloseRequested((event) => {
-        if (!allowClose.current && needsCloseConfirmation.current) {
-          event.preventDefault();
+      .onCloseRequested(async (event) => {
+        event.preventDefault();
+        if (closingWindow.current) return;
+        if (needsCloseConfirmation.current) {
           setCloseApp(true);
+          return;
+        }
+        try {
+          await finishWindowClose();
+        } catch (error) {
+          notify("Could not close VEXSSH. " + message(error), true);
         }
       })
       .then((fn) => {
@@ -572,7 +656,7 @@ export default function App() {
       disposed = true;
       cleanup?.();
     };
-  }, []);
+  }, [finishWindowClose, notify]);
   function createFlow(host: Host, destination: ConnectionFlow["destination"], replacementId: string | null) {
     dismissConnect();
     if (replacementId) reconnecting.current.get(replacementId)?.abort();
@@ -781,7 +865,7 @@ export default function App() {
   const closeOtherTabs = (id: string, side: "all" | "right") => {
     const index = sessions.findIndex((session) => session.id === id);
     if (index < 0) return;
-    const targets = sessions.filter((session, position) => session.id !== id && (side === "all" || position > index));
+    const targets = sessions.filter((session, position) => !session.pinned && session.id !== id && (side === "all" || position > index));
     if (!targets.length) return;
     setBulkClose(targets.map((session) => session.id));
   };
@@ -1041,11 +1125,18 @@ export default function App() {
       method: h.authMethod === "key" ? "SSH key" : h.authMethod === "agent" ? "SSH agent" : "Password",
       run: () => showConnect(h),
     })),
-    ...(palette ? readProfiles(workspace) : []).map(profile => {
+    ...(config.rdpProfiles ?? []).filter(p => p.workspaceId === workspace).map(profile => ({
+      id: "rdp-" + profile.id, name: profile.name, group: "Hosts", kind: "rdp" as const, method: "RDP",
+      detail: serverAddress("", profile.hostname, profile.port), run: () => connectDesktop(profile),
+    })),
+    ...serialProfiles.map(profile => ({
+      id: "serial-" + profile.id, name: profile.name, group: "Hosts", kind: "serial" as const, method: "Serial",
+      detail: profile.port || "Choose port at connect", run: () => openSerial({action:"connect", profile:profile.id}),
+    })),
+    ...(palette ? databaseProfiles : []).map(profile => {
       const preset = presetFor(profile);
-      return { id: profile.id, name: profile.name, group: "Databases", kind: "database" as const, method: preset.title,
-        detail: preset.engine === "sqlite" ? profile.path : serverAddress(profile.username, profile.host, usesMongoSrv(profile) ? undefined : profile.port),
-        run: () => { setDbOpenRequest({ id: uid(), workspace, profile: profile.id }); setView("Databases"); } };
+      return { id: "database-" + profile.id, name: profile.name, group: "Databases", kind: "database" as const, method: preset.title,
+        detail: databaseAddress(profile), run: () => openDatabase({action:"connect", profile:profile.id}) };
     }),
 
     {id:"saved-layouts", name:"Saved layouts", group:"Sessions", detail:"Save or open a split workspace", run:() => setLayoutsOpen(true)},
@@ -1084,6 +1175,7 @@ export default function App() {
       run: () => setView("Databases"),
     },
     { id: "serial", name: "Open serial console", group: "Actions", detail: "Connect to a COM port", run: () => setView("Serial") },
+    { id: "rdp", name: "Open Remote Desktop", group: "Actions", detail: "Connect to a Windows desktop over RDP", run: () => setView("Remote Desktop") },
     {
       id: "files",
       name: "Open SFTP file manager",
@@ -1170,6 +1262,7 @@ export default function App() {
     })),
   ];
   return (
+    <>
     <WorkspaceBoundary
       onRestore={() => {
         setPalette(false);
@@ -1188,10 +1281,20 @@ export default function App() {
     >
       <div
         className={`app-shell ${windowFullscreen.active ? "window-fullscreen" : ""} ${immersive ? "immersive-session" : ""} ${collapsed ? "sidebar-collapsed" : ""} ${sessionWorkspace ? "terminal-layout" : ""} ${view === "Files" || sessionDatabase ? "session-files" : ""}`}
+        inert={closingDesktops}
       >
         <a className="skip-link" href="#workspace">
           Skip to workspace
         </a>
+        <WindowTitlebar workspace={config.workspaces.find(w => w.id === workspace)?.name}
+          view={view} fullscreen={windowFullscreen.active}
+          fullscreenButton={!sessionWorkspace && fullscreenButton}
+          sidebarButton={windowFullscreen.active && !sessionWorkspace && <Button variant="ghost" ref={drawer.trigger}
+            aria-label="Sidebar" aria-controls="workspace-sidebar" aria-expanded={drawer.visible} onClick={drawer.toggle}>
+            <PanelLeftOpen size={16}/>
+          </Button>}
+          sessionName={displayedSession?.name}
+          onSearch={() => setPalette("commands")} onTerminal={openTerminal} onError={text => notify(text, true)} />
         {drawer.overlay && <div className="session-sidebar-backdrop" aria-hidden="true"
           onPointerDown={e => e.preventDefault()} onClick={() => drawer.dismiss()} />}
         <aside id="workspace-sidebar" ref={drawer.sidebar} tabIndex={-1} className="sidebar" aria-label="Workspace sidebar"
@@ -1203,20 +1306,6 @@ export default function App() {
             if (launchesPalette && view === "Terminal" && activeSession?.status === "connected") pendingShellFocus.current = active;
             if (launchesPalette || event.target.closest('nav button, [aria-label="Settings"]')) drawer.dismiss(false);
           }}>
-          <div className="brand">
-            <img
-              className="brand-icon"
-              src="/vexssh.svg"
-              width={32}
-              height={32}
-              alt={collapsed ? "VEXSSH" : ""}
-            />
-            {!collapsed && (
-              <span>
-                VEXSSH
-              </span>
-            )}
-          </div>
           <div className="workspace-switcher">
             {!collapsed && (
               <>
@@ -1257,7 +1346,7 @@ export default function App() {
             aria-keyshortcuts="Control+Shift+T"
           >
             <Zap size={17} />
-            {!collapsed && "Quick connect"}
+            {!collapsed && <><span>Quick connect</span><kbd aria-hidden="true">Ctrl+Shift+T</kbd></>}
           </button>
           <nav aria-label="Main navigation">
             <div className="nav-section-label">{!collapsed && "Workspace"}</div>
@@ -1279,7 +1368,8 @@ export default function App() {
                         {
                           config.hosts.filter(
                             (h) => h.workspaceId === workspace,
-                          ).length
+                          ).length + (config.rdpProfiles ?? []).filter(p => p.workspaceId === workspace).length +
+                            serialProfiles.length + databaseProfiles.length
                         }
                       </small>
                     )}
@@ -1292,6 +1382,7 @@ export default function App() {
               { label: "Terminal", icon: TerminalSquare },
               { label: "Files", icon: Files },
               { label: "Serial", icon: Cable },
+              { label: "Remote Desktop", icon: Monitor },
               { label: "Databases", icon: Database },
               { label: "Transfers", icon: ArrowDownUp },
               { label: "Monitoring", icon: Activity },
@@ -1375,41 +1466,6 @@ export default function App() {
           </div>
         </aside>
         <div className="main-column">
-          <header className="topbar">
-            <div className="breadcrumb">
-              {windowFullscreen.active && !sessionWorkspace && <Button variant="ghost" ref={drawer.trigger}
-                aria-label="Sidebar" aria-controls="workspace-sidebar" aria-expanded={drawer.visible} onClick={drawer.toggle}>
-                <PanelLeftOpen size={16}/>
-              </Button>}
-              <span>
-                {config.workspaces.find((w) => w.id === workspace)?.name}
-              </span>
-              <span>/</span>
-              <strong>{view === "Recent" ? "Recent connections" : view}</strong>
-            </div>
-            <div className="toolbar">
-              {!sessionWorkspace && fullscreenButton}
-              {displayedSession && (
-                <button
-                  className="active-connection"
-                  title={`Open terminal for ${displayedSession.name}`}
-                  onClick={() => {
-                    setActive(displayedSession.id);
-                    setView("Terminal");
-                  }}
-                >
-                  <span className="status-dot online" />
-                  {displayedSession.name}
-                </button>
-              )}
-              <IconButton
-                label="Command palette (Ctrl+Shift+P)"
-                onClick={() => setPalette("commands")}
-              >
-                <Keyboard size={17} />
-              </IconButton>
-            </div>
-          </header>
           {!desktop && (
             <div className="preview-banner">
               <AlertCircle size={15} />
@@ -1438,7 +1494,15 @@ export default function App() {
               ) : (
                 <>
                   {(serialVisited || view === "Serial") && <SerialWorkspace visible={view === "Serial"} workspace={workspace} config={config}
+                    profileRequest={serialOpenRequest} onConsumed={consumeSerialOpen} notify={notify}
                     save={save} appearance={appearance} />}
+                  {config.workspaces.filter(w => desktopWorkspaces.includes(w.id) ||
+                    (view === "Remote Desktop" && w.id === workspace)).map(w =>
+                      <RemoteDesktopWorkspace key={w.id} workspace={w.id} visible={view === "Remote Desktop" && w.id === workspace}
+                        openNativeDesktop={openNativeDesktop}
+                        openRequest={rdpOpenRequest} onOpenConsumed={consumeRdpOpen}
+                        fullscreen={windowFullscreen.active} toggleFullscreen={windowFullscreen.toggle}
+                        config={config} save={save} notify={notify} />)}
                   {["Hosts", "Groups", "Favorites", "Recent"].includes(
                     view,
                   ) && (
@@ -1449,6 +1513,9 @@ export default function App() {
                       view={view}
                       save={save}
                       connect={showConnect}
+                      connectDesktop={connectDesktop}
+                      databaseProfiles={databaseProfiles} serialProfiles={serialProfiles}
+                      openDatabase={openDatabase} openSerial={openSerial}
                       notify={notify}
                       editRequest={newHost}
                       onEditRequestConsumed={() => setNewHost(0)}
@@ -1456,7 +1523,7 @@ export default function App() {
                       onOpenTransfers={openAllTransfers}
                     />
                   )}
-                  <TerminalViewBoundary visible={view === "Terminal" || (!!splitPair && sessionWorkspace)} onRetry={() => setTerminalAction(undefined)}>
+                  {(sessions.length > 0 || sessionWorkspace) && <TerminalViewBoundary visible={view === "Terminal" || (!!splitPair && sessionWorkspace)} onRetry={() => setTerminalAction(undefined)}>
                     <TerminalWorkspace
                       onSavedLayouts={() => setLayoutsOpen(true)}
                       immersive={immersive && sessionWorkspace} sidebarOpen={drawer.visible} sidebarTrigger={drawer.trigger} onSidebar={drawer.toggle}
@@ -1486,7 +1553,10 @@ export default function App() {
                         }
                       }}
                       onCloseOthers={closeOtherTabs}
-                      onUpdateSession={(id, patch) => setSessions((items) => items.map((session) => session.id === id ? { ...session, ...patch } : session))}
+                      onUpdateSession={(id, patch) => setSessions(items => {
+                        const updated = items.map(s => s.id === id ? {...s, ...patch} : s);
+                        return patch.pinned === undefined ? updated : updated.sort((a,b) => Number(!!b.pinned) - Number(!!a.pinned));
+                      })}
                       onNew={() => setPalette("quick")}
                       filesVisible={view === "Files"}
                       databaseVisible={sessionDatabase}
@@ -1513,7 +1583,7 @@ export default function App() {
                         )
                       }
                     />
-                  </TerminalViewBoundary>
+                  </TerminalViewBoundary>}
                   {fileSlots.map(({session, shown}, slot) => (
                     <PaneDock key={slot} sessionId={splitPair ? session?.id : undefined} visible={shown}
                       activate={() => { if (shown && session && session.id !== active) openPaneView(session.id, "Files"); }}>
@@ -1600,6 +1670,7 @@ export default function App() {
                   )}{" "}
                   {view === "Settings" && (
                     <SettingsView
+                      workspace={workspace}
                       appearance={appearance}
                       config={config}
                       save={save}
@@ -1625,20 +1696,20 @@ export default function App() {
                     <Monitoring session={activeSession?.status === "connected" ? activeSession : undefined} />
                   )}{" "}
                   {view === "Tunnels" && (
-                    <Tunnels sessions={sessions} session={activeSession?.status === "connected" ? activeSession : undefined} notify={notify} />
+                    <Tunnels sessions={sessions} savedRules={config.hosts.find(host => host.id === activeSession?.hostId)?.savedForwards} session={activeSession?.status === "connected" ? activeSession : undefined} notify={notify} />
                   )}
                 </>
               )}
             </Suspense>
           </main>
           <footer className="statusbar">
-            <span>
-              <ShieldCheck size={13} />
+            <span className="workspace-indicator">
+              <i aria-hidden="true" />
               Local workspace
             </span>
-            <span>
+            <button type="button" className="status-pill" onClick={openTerminal} title="Open SSH terminal sessions">
               {connectedCount} active SSH {connectedCount === 1 ? "session" : "sessions"}
-            </span>
+            </button>
             <div className="statusbar-spacer" />
             <span className="status-message" role="status" title={statusMessage?.text}>{statusMessage?.text}</span>
             {displayedSession && (
@@ -1647,7 +1718,7 @@ export default function App() {
                 <span>{Math.round(displayedSession.latencyMs)} ms</span>
               </>
             )}
-            <button onClick={openAllTransfers}>
+            <button type="button" className="status-pill" onClick={openAllTransfers} title="Open transfer queue">
               <ArrowDownUp size={13} />
               {runningTransfers} {runningTransfers === 1 ? "transfer" : "transfers"}
             </button>
@@ -1837,21 +1908,6 @@ export default function App() {
             if (pendingWorkspace.view) setView(pendingWorkspace.view);
           }}
         />
-        <Confirm
-          open={closeApp}
-          title="Close VEXSSH?"
-          description={[
-            editorDirty && "Unsaved file edits will be discarded.",
-            queriesDirty && "Unsaved query edits will be discarded.",
-            activeWork && "Active SSH sessions or transfers will be interrupted.",
-          ].filter(Boolean).join(" ")}
-          confirmLabel="Close application"
-          onClose={() => setCloseApp(false)}
-          onConfirm={async () => {
-            allowClose.current = true;
-            await getCurrentWindow().close();
-          }}
-        />
         <div className="toast-stack" aria-live="polite">
           {connecting && connectHost && <div className="toast ssh-connect-progress" role="status">
             <LoaderCircle className="spin" size={16} /><span>Connecting to {connectHost.name}…</span>
@@ -1877,6 +1933,22 @@ export default function App() {
         </div>
       </div>
     </WorkspaceBoundary>
+    <Confirm
+      open={closeApp}
+      title="Close VEXSSH?"
+      description={[
+        editorDirty && "Unsaved file edits will be discarded.",
+        queriesDirty && "Unsaved query edits will be discarded.",
+        activeWork && "Active SSH sessions or transfers will be interrupted.",
+      ].filter(Boolean).join(" ")}
+      confirmLabel="Close application"
+      onClose={() => setCloseApp(false)}
+      onConfirm={finishWindowClose}
+    />
+    {closingDesktops && <div className="toast-stack" role="status"><div className="toast">
+      <LoaderCircle className="spin" size={16}/>Closing Remote Desktop sessions…
+    </div></div>}
+    </>
   );
 }
 interface PaletteAction {
@@ -1884,7 +1956,7 @@ interface PaletteAction {
   name: string;
   group: string;
   detail: string;
-  kind?: "ssh" | "database";
+  kind?: "ssh" | "rdp" | "serial" | "database";
   method?: string;
   run: () => void;
 }
@@ -1906,7 +1978,7 @@ function CommandPalette({
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const ordered = quick || query ? actions : [...actions.filter(a => !a.kind), ...actions.filter(a => a.kind)];
   const filtered = ordered
-    .filter((a) => fuzzyMatch(query, `${a.name} ${a.detail} ${a.group}`))
+    .filter((a) => fuzzyMatch(query, `${a.name} ${a.detail} ${a.group} ${a.method ?? ""}`))
     .slice(0, 60);
   useEffect(() => {
     if (open) {
@@ -1979,7 +2051,8 @@ function CommandPalette({
               onClick={() => run(a)}
               onMouseMove={() => setSelected(index)}
             >
-              {a.kind && (a.kind === "ssh" ? <Server size={18}/> : <Database size={18}/>)}
+              {a.kind && (a.kind === "ssh" ? <Server size={18}/> : a.kind === "rdp" ? <Monitor size={18}/> :
+                a.kind === "serial" ? <Cable size={18}/> : <Database size={18}/>)}
               <span>
                 <strong>{a.name}</strong>
                 <small>{a.detail}</small>

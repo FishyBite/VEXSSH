@@ -9,10 +9,20 @@ use serde_json::{json, Value};
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn master_key() -> Result<Vec<u8>, String> {
+const MAX_CONFIG_BACKUP: usize = 64 * 1024 * 1024;
+
+fn check_backup_size(size: usize) -> Result<(), String> {
+    if size > MAX_CONFIG_BACKUP {
+        return Err("The configuration backup exceeds the 64 MiB restore limit. Reduce the saved configuration before exporting.".into());
+    }
+    Ok(())
+}
+
+fn master_key(state: &AppState) -> Result<Vec<u8>, String> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|e| e.to_string())?;
-    let entry = keyring::Entry::new("VEXSSH", "vault-master-key-v1").map_err(|e| e.to_string())?;
+    let service = if crate::profile_paths::legacy(&state.inner.directory) { "NEXSSH" } else { "VEXSSH" };
+    let entry = keyring::Entry::new(service, "vault-master-key-v1").map_err(|e| e.to_string())?;
     match entry.get_password() {
         Ok(encoded) => STANDARD.decode(encoded).map_err(|e| e.to_string()),
         Err(keyring::Error::NoEntry) => {
@@ -46,7 +56,7 @@ fn decrypt(key: &[u8], encrypted: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|_| "Unable to decrypt data. Check the password and backup file.".into())
 }
 pub fn save_secret(state: &AppState, id: &str, value: &Value) -> Result<(), String> {
-    let encrypted = encrypt(&master_key()?, value.to_string().as_bytes())?;
+    let encrypted = encrypt(&master_key(state)?, value.to_string().as_bytes())?;
     let db = state.db()?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, ciphertext BLOB NOT NULL)",
@@ -65,7 +75,7 @@ pub fn load_secret(state: &AppState, id: &str) -> Result<Option<Value>, String> 
         row.get::<_, Vec<u8>>(0)
     });
     match encrypted {
-        Ok(data) => serde_json::from_slice(&decrypt(&master_key()?, &data)?)
+        Ok(data) => serde_json::from_slice(&decrypt(&master_key(state)?, &data)?)
             .map(Some)
             .map_err(|e| e.to_string()),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -170,7 +180,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let private_key = key.to_openssh(LineEnding::LF).map_err(|e| e.to_string())?;
             let id = uuid::Uuid::new_v4().to_string();
             let encrypted = encrypt(
-                &master_key()?,
+                &master_key(state)?,
                 json!({"privateKey":private_key.as_str()})
                     .to_string()
                     .as_bytes(),
@@ -273,6 +283,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             crate::storage::strip_secrets(&mut config);
             let envelope = json!({"format":"vexssh-config","version":1,"config":config});
             let bytes = serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())?;
+            check_backup_size(bytes.len())?;
             let bytes = if let Some(password) =
                 payload["password"].as_str().filter(|s| !s.is_empty())
             {
@@ -286,15 +297,17 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             } else {
                 bytes
             };
+            // Include encryption and base64 envelope overhead in the restore limit.
+            check_backup_size(bytes.len())?;
             write_new(required(&payload, "path")?, &bytes)?;
             Ok(json!({"ok":true}))
         }
         "backup_import" => {
             let path = required(&payload, "path")?;
             let mut envelope: Value =
-                serde_json::from_slice(&read_limited(path, 16 * 1024 * 1024)?)
+                serde_json::from_slice(&read_limited(path, MAX_CONFIG_BACKUP as u64)?)
                     .map_err(|e| e.to_string())?;
-            if envelope["format"] == "vexssh-encrypted" {
+            if matches!(envelope["format"].as_str(), Some("vexssh-encrypted" | "nexssh-encrypted")) {
                 let password = required(&payload, "password")?;
                 let salt = STANDARD
                     .decode(required(&envelope, "salt")?)
@@ -312,10 +325,10 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
                 envelope =
                     serde_json::from_slice(&decrypt(&key, &data)?).map_err(|e| e.to_string())?;
             }
-            if envelope["format"] != "vexssh-config" || envelope["version"] != 1 {
+            if !matches!(envelope["format"].as_str(), Some("vexssh-config" | "nexssh-config")) || envelope["version"] != 1 {
                 return Err("Unsupported backup format".into());
             }
-            state.save_config(envelope["config"].clone())?;
+            state.restore_config(envelope["config"].clone())?;
             state.config()
         }
         "snippets_export" => {
@@ -331,7 +344,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let path = required(&payload, "path")?;
             let file: Value = serde_json::from_slice(&read_limited(path, 16 * 1024 * 1024)?)
                 .map_err(|e| e.to_string())?;
-            if file["format"] != "vexssh-snippets" || file["version"] != 1 {
+            if !matches!(file["format"].as_str(), Some("vexssh-snippets" | "nexssh-snippets")) || file["version"] != 1 {
                 return Err("Unsupported snippet file format".into());
             }
             let imported = file["snippets"].as_array().ok_or("Missing snippets")?;
@@ -419,6 +432,14 @@ fn write_new(path: &str, data: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn export_size_limit_matches_restore_envelope_limit() {
+        assert!(check_backup_size(MAX_CONFIG_BACKUP).is_ok());
+        assert!(check_backup_size(MAX_CONFIG_BACKUP + 1).is_err());
+        let plaintext = MAX_CONFIG_BACKUP * 3 / 4 + 1;
+        assert!(check_backup_size(plaintext).is_ok());
+        assert!(check_backup_size(base64::encoded_len(plaintext + 28, true).unwrap()).is_err());
+    }
     #[test]
     fn new_export_preserves_existing_file_and_removes_staging_files() {
         let directory = tempfile::tempdir().unwrap();

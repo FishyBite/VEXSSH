@@ -39,7 +39,7 @@ export async function exerciseRemoteDrawer({ page, expect, fixture }) {
   });
 
   await mode("Terminal").click();
-  await toggle.click();
+  await drawer.getByRole("button", {name:"Refresh remote folder", exact:true}).click();
   await expect(file).toBeVisible();
   await expect(follow).not.toBeChecked();
   await follow.check();

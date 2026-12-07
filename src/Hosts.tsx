@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactElement } from "react";
 import { DropdownMenu } from "radix-ui";
 import {
   Server,
+  Cable,
+  Database,
+  Monitor,
   Plus,
   Search,
   Star,
@@ -18,7 +21,9 @@ import {
   Upload,
   ArrowRightLeft,
 } from "lucide-react";
-import type { Config, Host, Session, KeyInfo, Transfer } from "./types";
+import type { Config, Host, Session, KeyInfo, Transfer, RdpProfile, ProfileAction } from "./types";
+import { presetFor, type DatabaseProfile } from "./databaseProfiles";
+import { serialFraming, type SerialProfile } from "./serialProfile";
 import { uid, message } from "./types";
 import {
   Button,
@@ -31,12 +36,17 @@ import {
   Confirm,
   clockDate,
 } from "./ui";
-import { ConnectionCard, serverAddress } from "./ConnectionCard";
+import { ConnectionCard, databaseAddress, serverAddress } from "./ConnectionCard";
 import { request } from "./api";
 import { AuthenticationFields } from "./AuthenticationFields";
+import { HostForwards } from "./HostForwards";
 import { authenticationChoice } from "./authentication";
 import { EnvironmentBadge, environmentNames } from "./EnvironmentBadge";
 import { HostMark } from "./HostIdentity";
+import { RdpCard, RdpProfileDialog } from "./RdpProfile";
+import { SshConfigImport } from "./SshConfigImportDialog";
+import "./host-filter.css";
+import { useHostActivity } from "./hostActivity";
 type Props = {
   config: Config;
   workspace: string;
@@ -44,6 +54,11 @@ type Props = {
   view: string;
   save: (c: Config) => Promise<void>;
   connect: (h: Host) => void;
+  connectDesktop: (profile: RdpProfile) => void;
+  databaseProfiles: DatabaseProfile[];
+  serialProfiles: SerialProfile[];
+  openDatabase: (action: ProfileAction) => void;
+  openSerial: (action: ProfileAction) => void;
   notify: (s: string, error?: boolean) => void;
   editRequest?: number;
   onEditRequestConsumed: () => void;
@@ -57,6 +72,11 @@ export function Hosts({
   view,
   save,
   connect,
+  connectDesktop,
+  databaseProfiles,
+  serialProfiles,
+  openDatabase,
+  openSerial,
   notify,
   editRequest = 0,
   onEditRequestConsumed,
@@ -64,8 +84,16 @@ export function Hosts({
   onOpenTransfers,
 }: Props) {
   const [search, setSearch] = useState("");
+  const [environmentFilter, setEnvironmentFilter] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [sort, setSort] = useState("saved");
+  const [grouped, setGrouped] = useState(false);
+  const activity = new Map(useHostActivity(workspace).map(entry => [entry.id, entry.at]));
+  const [closedGroups, setClosedGroups] = useState<string[]>([]);
   const [editor, setEditor] = useState<Host | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<Host | null>(null);
+  const [desktopEditor, setDesktopEditor] = useState<RdpProfile | null | undefined>(undefined);
+  const [deletingDesktop, setDeletingDesktop] = useState<RdpProfile | null>(null);
   const [group, setGroup] = useState("");
   const [groupOpen, setGroupOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
@@ -77,6 +105,7 @@ export function Hosts({
   const [bulkDelete, setBulkDelete] = useState(false);
   useEffect(() => {
     setGroup("");
+    setEnvironmentFilter(""); setTagFilter(""); setClosedGroups([]);
     setSelected([]);
   }, [workspace]);
   useEffect(() => {
@@ -85,7 +114,9 @@ export function Hosts({
       onEditRequestConsumed();
     }
   }, [editRequest]);
-  let hosts = config.hosts.filter((h) => h.workspaceId === workspace);
+  const workspaceHosts = config.hosts.filter((h) => h.workspaceId === workspace);
+  const tags = [...new Set(workspaceHosts.flatMap(h => h.tags).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  let hosts = workspaceHosts;
   if (view === "Favorites") hosts = hosts.filter((h) => h.favorite);
   if (view === "Recent")
     hosts = hosts
@@ -93,15 +124,23 @@ export function Hosts({
       .sort((a, b) =>
         (b.lastConnected || "").localeCompare(a.lastConnected || ""),
       );
+  const query = search.trim().toLowerCase();
+  const matches = (...fields: string[]) => fields.join(" ").toLowerCase().includes(query);
   hosts = hosts.filter(
     (h) =>
-      [h.name, h.hostname, h.username, ...h.tags]
-        .join(" ")
-        .toLowerCase()
-        .includes(search.toLowerCase()) &&
-      (!group || h.groupId === group),
+      matches(h.name, serverAddress(h.username, h.hostname, h.port), "SSH", ...h.tags) &&
+      (!group || h.groupId === group) && (!environmentFilter || h.environmentLabel === environmentFilter) &&
+      (!tagFilter || h.tags.includes(tagFilter)),
   );
   const groups = config.groups.filter((g) => g.workspaceId === workspace);
+  const showProfiles = view === "Hosts" && !group && !tagFilter;
+  const desktops = showProfiles && !environmentFilter ? (config.rdpProfiles ?? []).filter(profile =>
+    profile.workspaceId === workspace &&
+    matches(profile.name, serverAddress("", profile.hostname, profile.port), "Remote Desktop RDP")) : [];
+  const serial = showProfiles && !environmentFilter ? serialProfiles.filter(p => matches(p.name, p.port, "Serial COM", String(p.baud), serialFraming(p))) : [];
+  const databases = showProfiles ? databaseProfiles.filter(p => matches(p.name, databaseAddress(p), p.database, "Database DB", presetFor(p).title) &&
+    (!environmentFilter || (environmentFilter === "production" && p.production))) : [];
+  const hostCount = hosts.length + desktops.length + serial.length + databases.length;
   const update = async (h: Host) => {
     await save({
       ...config,
@@ -144,6 +183,7 @@ export function Hosts({
                 : view
         }
       >
+        {view === "Hosts" && <SshConfigImport config={config} workspace={workspace} save={save} notify={notify}/>}
         <Button
           onClick={() => {
             setEditingGroup(null);
@@ -154,10 +194,19 @@ export function Hosts({
           <FolderPlus size={16} />
           New group
         </Button>
-        <Button variant="primary" onClick={() => setEditor(null)}>
-          <Plus size={17} />
-          New host
-        </Button>
+        <div className="new-host-actions">
+          <Button variant="primary" onClick={() => setEditor(null)}><Plus size={17}/>New host</Button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button variant="primary" aria-label="Choose host type"
+              title="Choose host type"><ChevronDown size={15}/></Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content className="ui-menu" align="end" sideOffset={4}>
+              <DropdownMenu.Item onSelect={() => setEditor(null)}><Server size={15}/>SSH host</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => setDesktopEditor(null)}><Monitor size={15}/>Remote Desktop (RDP)</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openSerial({action:"new"})}><Cable size={15}/>Serial port</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openDatabase({action:"new"})}><Database size={15}/>Database</DropdownMenu.Item>
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </div>
       </PageHeader>
       {view === "Groups" && groups.length > 0 && (
         <div className="group-list">
@@ -223,9 +272,20 @@ export function Hosts({
             ))}
           </select>
         </label>
+        <select aria-label="Sort hosts" value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="saved">Saved order</option><option value="recent">Last connected</option>
+          <option value="name">Name A–Z</option><option value="added">Recently added</option>
+        </select>
+        <Button aria-pressed={grouped} onClick={() => setGrouped(!grouped)}><FolderTreeIcon size={14}/>Group sections</Button>
         <span className="result-count">
-          {hosts.length} {hosts.length === 1 ? "host" : "hosts"}
+          {hostCount} {hostCount === 1 ? "host" : "hosts"}
         </span>
+      </div>
+      <div className="host-chips" aria-label="Host filters">
+        {Object.entries(environmentNames).map(([id, label]) => <button type="button" key={id} aria-pressed={environmentFilter === id}
+          onClick={() => setEnvironmentFilter(environmentFilter === id ? "" : id)}>{label}</button>)}
+        {tags.map(tag => <button type="button" key={"tag-" + tag} aria-pressed={tagFilter === tag}
+          onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}>#{tag}</button>)}
       </div>
       {selected.length > 0 && (
         <div className="selection-bar">
@@ -236,11 +296,11 @@ export function Hosts({
           </Button>
         </div>
       )}
-      {hosts.length === 0 ? (
+      {hostCount === 0 ? (
         <Empty
           icon={<Server size={30} strokeWidth={1.4} />}
           title={
-            search || group
+            search || group || environmentFilter || tagFilter
               ? "No matching hosts"
               : view === "Favorites"
                 ? "Your favorites belong here"
@@ -249,7 +309,7 @@ export function Hosts({
                   : "Connect to your first server"
           }
           description={
-            search || group
+            search || group || environmentFilter || tagFilter
               ? "Try another name, address, or group."
               : view === "Favorites"
                 ? "Star a saved host to keep it within easy reach."
@@ -263,11 +323,12 @@ export function Hosts({
           }
         />
       ) : (
-        <div className="connections-grid" aria-label="Saved SSH hosts">
-          {hosts.map((h) => {
+        <div className="connections-grid" aria-label="Saved hosts">
+          {arrangeCards([
+          ...hosts.map((h) => {
             const connected = sessions.some(s => s.hostId === h.id && s.status === "connected");
             const groupName = groups.find(g => g.id === h.groupId)?.name;
-            return <ConnectionCard key={h.id} name={h.name} address={serverAddress(h.username, h.hostname, h.port)}
+            return { profile: h, card: <ConnectionCard key={h.id} name={h.name} address={serverAddress(h.username, h.hostname, h.port)}
               icon={<HostMark host={h} size={22} />} onOpen={() => connect(h)}
               status={connected ? "Connected" : undefined}
               method={h.authMethod === "password" ? <><LockKeyhole size={12} />Password</> :
@@ -301,6 +362,7 @@ export function Hosts({
                                 ...h,
                                 id: uid(),
                                 name: `${h.name} copy`,
+                                createdAt: new Date().toISOString(),
                                 lastConnected: undefined,
                               },
                             ],
@@ -324,10 +386,35 @@ export function Hosts({
                       <Trash2 size={15} />
                       Delete host
                     </DropdownMenu.Item>
-              </>} />;
-          })}
+              </>} /> };
+          }),
+          ...desktops.map(profile => ({profile: {...profile, lastConnected:activity.get("rdp:" + profile.id)}, card: <RdpCard key={"rdp-" + profile.id} profile={profile}
+            onConnect={() => connectDesktop(profile)} onEdit={() => setDesktopEditor(profile)}
+            onDelete={() => setDeletingDesktop(profile)}/> })),
+          ...serial.map(profile => ({profile: {...profile, lastConnected:activity.get("serial:" + profile.id)}, card: <ConnectionCard key={"serial-" + profile.id} name={profile.name}
+            label={"Connect to " + profile.name} address={profile.port || "Choose port at connect"}
+            icon={<Cable size={20}/>} method={`Serial · ${profile.baud} bps · ${serialFraming(profile)}`}
+            onOpen={() => openSerial({action:"connect", profile:profile.id})}
+            actions={<ProfileMenu profile={profile.id} onAction={openSerial}/>} /> })),
+          ...databases.map(profile => ({profile: {...profile, lastConnected:activity.get("db:" + profile.id)}, card: <ConnectionCard key={"db-" + profile.id} name={profile.name}
+            label={"Connect to " + profile.name} address={databaseAddress(profile)}
+            icon={<Database size={20}/>} method={presetFor(profile).title}
+            details={<>{profile.viaSsh && <span>SSH tunnel</span>}{profile.readOnly && <span>Read only</span>}
+              {profile.production && <span className="environment-badge env-production">Production</span>}</>}
+            onOpen={() => openDatabase({action:"connect", profile:profile.id})}
+            actions={<ProfileMenu profile={profile.id} onAction={openDatabase}/>} /> })),
+          ], sort, grouped, groups, closedGroups, id => setClosedGroups(current =>
+            current.includes(id) ? current.filter(item => item !== id) : [...current, id]))}
         </div>
       )}
+      {desktopEditor !== undefined && <RdpProfileDialog workspace={workspace} config={config} profile={desktopEditor}
+        save={save} onConnect={connectDesktop} onClose={() => setDesktopEditor(undefined)}/>}
+      <Confirm open={!!deletingDesktop} title="Delete Remote Desktop profile?"
+        description={`Remove ${deletingDesktop?.name || "this profile"} from your saved desktops?`}
+        danger confirmLabel="Delete" onClose={() => setDeletingDesktop(null)}
+        onConfirm={async () => {
+          if (deletingDesktop) await save({ ...config, rdpProfiles: (config.rdpProfiles ?? []).filter(p => p.id !== deletingDesktop.id) });
+        }}/>
       {editor !== undefined && (
         <HostEditor
           host={editor}
@@ -454,6 +541,34 @@ export function Hosts({
     </section>
   );
 }
+function arrangeCards(cards: {profile: {name: string; groupId?: string; lastConnected?: string; createdAt?: string}; card: ReactElement}[],
+  sort: string, grouped: boolean, groups: Config["groups"], closed: string[], toggle: (id: string) => void) {
+  if (sort === "added") cards.reverse();
+  if (sort === "name") cards.sort((a, b) => a.profile.name.localeCompare(b.profile.name, undefined, {numeric:true}));
+  if (sort === "recent" || sort === "added") {
+    const field = sort === "recent" ? "lastConnected" : "createdAt";
+    cards.sort((a, b) => (b.profile[field] || "").localeCompare(a.profile[field] || ""));
+  }
+  if (!grouped) return cards.map(c => c.card);
+  const sections = new Map<string, typeof cards>(groups.map(g => [g.id, []]));
+  sections.set("", []);
+  for (const card of cards) (sections.get(card.profile.groupId || "") ?? sections.get("")!).push(card);
+  return [...groups, { id: "", name: "Ungrouped" }].map(group => {
+    const items = sections.get(group.id)!;
+    if (!items.length) return null;
+    return <Fragment key={group.id}><button type="button" className="host-group-heading" aria-expanded={!closed.includes(group.id)}
+      onClick={() => toggle(group.id)}><ChevronDown size={15}/>{group.name} <small>{items.length}</small></button>
+      {!closed.includes(group.id) && items.map(c => c.card)}</Fragment>;
+  });
+}
+
+function ProfileMenu({profile, onAction}: {profile: string; onAction: (action: ProfileAction) => void}) {
+  return <>
+    <DropdownMenu.Item onSelect={() => onAction({action:"edit", profile})}><Pencil size={14}/>Edit profile</DropdownMenu.Item>
+    <DropdownMenu.Item className="danger-text" onSelect={() => onAction({action:"delete", profile})}><Trash2 size={14}/>Delete profile</DropdownMenu.Item>
+  </>;
+}
+
 export function HostEditor({
   host,
   config,
@@ -473,6 +588,7 @@ export function HostEditor({
       name: "",
       hostname: "",
       port: config.settings.defaultPort,
+      createdAt: new Date().toISOString(),
       username: "",
       authMethod: "password",
       workspaceId: workspace,
@@ -710,9 +826,13 @@ export function HostEditor({
                 />
                 Enable compression
               </label>
-              <p className="field-note span-2">
-                SSH agent forwarding is pending backend support.
-              </p>
+              <label className="checkbox-field" title="Allow this server to request authentication signatures from your local OpenSSH agent.">
+                <input type="checkbox" checked={!!form.agentForwarding} onChange={e => set("agentForwarding", e.target.checked)}/>Forward local SSH agent
+              </label>
+              <Field label="Startup command" hint="Runs once in each newly attached shell. Leave empty for a normal prompt.">
+                <input value={form.startupCommand || ""} maxLength={4096} onChange={e => set("startupCommand", e.target.value)} placeholder="Optional"/>
+              </Field>
+              <HostForwards rules={form.savedForwards || []} change={rules => set("savedForwards", rules)}/>
             </>
           )}
           <div className="span-2">

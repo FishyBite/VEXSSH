@@ -65,7 +65,6 @@ export async function exerciseFilesDrag({ page, expect }) {
   await dropFolders(pane("remote").getByRole("textbox", { name: "remote directory path" }),
     pane("remote").locator(".path-bar.file-drop-target"));
   await page.getByRole("group", {name: "Session view"}).getByRole("button", {name: "Terminal", exact: true}).click();
-  await page.getByRole("button", {name: "Remote files panel", exact: true}).click();
   const drawer = page.getByRole("complementary", {name: /^Remote files for /});
   await dropFolders(drawer.getByRole("textbox", { name: "Remote folder path" }),
     drawer.locator('.drawer-address[data-upload-hover="true"]'));

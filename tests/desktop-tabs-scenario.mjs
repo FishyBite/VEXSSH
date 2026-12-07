@@ -208,7 +208,8 @@ export async function exerciseTabReordering({ page, expect, fixture, paletteActi
   await rename.getByLabel("Terminal name").fill("Renamed QA terminal");
   await rename.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(rename).not.toBeVisible();
-  await expect(tab(initial[2])).toHaveText("Renamed QA terminal");
+  await expect(tab(initial[2])).toHaveAccessibleName("Renamed QA terminal");
+  await expect(tab(initial[2]).locator(".session-tab-name")).toHaveText("Renamed QA terminal");
   await unchangedConnections();
 
   const beforeOpenFiles = await page.evaluate(() => window.fixture.calls.length);

@@ -51,7 +51,8 @@ export function DatabaseConnection({ profile, sessions, active, isNew, reconnect
   }
   async function submit(connect: boolean) {
     if (pending.current) return;
-    const value = cleanProfile({ ...draft, sshHostId: selectedSsh?.hostId || draft.sshHostId });
+    const value = cleanProfile({ ...draft, createdAt: draft.createdAt ?? (isNew ? new Date().toISOString() : profile.createdAt),
+      sshHostId: selectedSsh?.hostId || draft.sshHostId });
     if (!value) return;
     const reason = validateProfile(value);
     if (reason) { setError(reason); return; }

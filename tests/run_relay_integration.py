@@ -11,10 +11,9 @@ import sys
 import tempfile
 import time
 
-import asyncssh
-
-
 async def serve(stack, directory, username):
+    import asyncssh
+
     password = secrets.token_urlsafe(24)
     key = asyncssh.generate_private_key("ssh-ed25519")
 

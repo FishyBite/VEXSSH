@@ -46,7 +46,7 @@ export async function exerciseMixedViews({ page, expect, fixture, nav }) {
   await page.mouse.move(panes.x + .69 * panes.width, start.y + start.height / 2, { steps: 10 });
   await page.mouse.up();
   await expect(divider).toHaveAttribute("aria-valuenow","69");
-  await expect.poll(() => page.evaluate(() => Math.round(JSON.parse(localStorage.getItem("vexssh.terminal.layout.v1")).ratio))).toBe(69);
+  await expect.poll(() => page.evaluate(() => Math.round(window.fixture.config.libraries?.["terminal.layout.v1"]?.ratio))).toBe(69);
   await divider.dblclick();
   await expect(divider).toHaveAttribute("aria-valuenow","50");
   await mode(b, "Files");
@@ -76,7 +76,7 @@ export async function exerciseMixedViews({ page, expect, fixture, nav }) {
   await mode(b,"Terminal");
   await expect(shell(b)).toBeFocused();
   await mode(b,"Database");
-  await expect(query).toHaveValue("SELECT 'preserved'");
+  await expect(query).toHaveText("SELECT 'preserved'");
   assert.deepEqual(await page.evaluate(() => window.fixture.dbRoutes), [b]);
   await mode(a, "Database");
   await pane(a).getByRole("button", { name:"New connection", exact:true }).first().click();
@@ -86,11 +86,11 @@ export async function exerciseMixedViews({ page, expect, fixture, nav }) {
   const otherQuery = pane(a).getByRole("textbox", {name:"SQL query"});
   await otherQuery.fill("SELECT 'left'");
   await expect(pane(b).getByRole("region",{name:"Saved database connections"}).getByText("Shared direct profile", {exact:true})).toBeVisible();
-  await expect(query).toHaveValue("SELECT 'preserved'");
+  await expect(query).toHaveText("SELECT 'preserved'");
   await mode(a, "Terminal");
   await expect(shell(a)).toBeFocused();
   await mode(a, "Database");
-  await expect(otherQuery).toHaveValue("SELECT 'left'");
-  await expect(query).toHaveValue("SELECT 'preserved'");
+  await expect(otherQuery).toHaveText("SELECT 'left'");
+  await expect(query).toHaveText("SELECT 'preserved'");
   assert.deepEqual(await page.evaluate(() => [...window.fixture.sessions.keys()]), [a,b]);
 }

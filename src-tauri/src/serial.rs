@@ -12,8 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
-mod recording;
-use recording::Recording;
+use crate::recording::Recording;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

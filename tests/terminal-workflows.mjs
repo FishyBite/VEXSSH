@@ -14,10 +14,11 @@ const built = await build({
     import React, {useState} from 'react';
     import {createRoot} from 'react-dom/client';
     import {TerminalWorkspace} from './src/TerminalWorkspace';
+    import {defaultTerminalLayout} from './src/terminalLayout';
     import {numberSessionTabs} from './src/terminalCommands';
     import {emptyConfig} from './src/types';
     import '@xterm/xterm/css/xterm.css';
-    const host={id:'openshift',name:'OpenShift',username:'core',hostname:'server.invalid',workspaceId:'lab',port:22};
+    const host={id:'openshift',name:'OpenShift',username:'core',hostname:'server.invalid',workspaceId:'lab',port:22,environmentLabel:'production'};
     const config={...emptyConfig,hosts:[host],snippets:[
       {id:'p',name:'Pods',command:'oc get pods',scope:'host',hostId:host.id,favorite:true},
       {id:'ns',name:'Namespace',command:'oc get pods -n {{namespace}}',scope:'workspace',workspaceId:'lab'},
@@ -25,9 +26,10 @@ const built = await build({
       {id:'wrong',name:'Wrong',command:'oc get inaccessible',scope:'host',hostId:'wrong'},
       {id:'other',name:'Other',command:'oc get elsewhere',scope:'workspace',workspaceId:'foreign'}]};
     const initial=numberSessionTabs(['a','b'].map(id=>({id,hostId:host.id,name:host.name,status:'connected',latencyMs:1})),config.hosts);
-    const fixture=window.fixture={writes:[],notices:[],listeners:new Set()};
+    const fixture=window.fixture={writes:[],tools:[],notices:[],listeners:new Set()};
     fixture.output=(id,bytes)=>fixture.listeners.forEach(fn=>fn({sessionId:id,data:btoa(bytes)}));
     function Harness(){
+      const [layout,setLayout]=useState(defaultTerminalLayout);
       const [sessions,setSessions]=useState(initial),[active,setActive]=useState('a'),
       [action,setAction]=useState(),[visible,setVisible]=useState(true),[mount,setMount]=useState(0);
       fixture.mountWrite=(id, options={})=>{
@@ -39,7 +41,8 @@ const built = await build({
       fixture.useFolder=(id,path)=>{setActive(id);setVisible(true);setAction({kind:'useFolder',sessionId:id,id:Date.now(),data:path});};
       fixture.drawerFolder=(id,path)=>{setAction({kind:'useFolder',sessionId:id,id:Date.now(),data:path,drawerSignal:new AbortController().signal});};
       fixture.sendInactive=(id,path)=>setAction({kind:'insertPath',sessionId:id,id:Date.now(),data:path});
-      return <TerminalWorkspace key={mount} sessions={sessions} active={active} setActive={setActive} config={config}
+      return <TerminalWorkspace key={mount} sessions={sessions} active={active} setActive={setActive} config={config} layout={layout} setLayout={setLayout}
+        transfers={[]} openPaneView={()=>{}} onPreviewDirtyChange={()=>{}} onUpdateSession={(id,patch)=>setSessions(items=>items.map(s=>s.id===id?{...s,...patch}:s))}
         visible={visible} action={action} onTerminalActionConsumed={a=>setAction(v=>v===a?undefined:v)}
         notify={text=>fixture.notices.push(text)} rename={(id,name)=>setSessions(items=>items.map(s=>s.id===id?{...s,name}:s))}/>;
     }
@@ -67,6 +70,8 @@ const built = await build({
         return ()=>window.fixture.listeners.delete(fn);
       }
       export async function request(action,payload) {
+        if(action==='file_list')return {path:'/home/core',entries:[]};
+        if(['ssh_record_start','ssh_record_stop','ssh_scrollback_export'].includes(action))window.fixture.tools.push({action,payload});
         if(action==='ssh_write')window.fixture.writes.push(payload);
         if(action==='ssh_check_path_target' && window.fixture.holdCheck)
           await new Promise(resolve=>{window.fixture.finishCheck=resolve;});
@@ -87,7 +92,11 @@ try {
     viewport: { width: 1200, height: 750 },
   });
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => { errors.push(e.message); console.error(e.message); });
+  await page.addInitScript(()=>{
+    window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},invoke:async action=>action === "plugin:dialog|save" ? "test-session.log" : null, transformCallback:()=>1, unregisterCallback:()=>{}};
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
+  });
   await page.goto("http://127.0.0.1:" + server.address().port);
   const css = await readFile(
     new URL("../src/styles.css", import.meta.url),
@@ -101,6 +110,18 @@ try {
   });
   const second = page.getByRole("tab", { name: "OpenShift · 2", exact: true });
   await expect(second).toHaveAttribute("title", /core@server\.invalid/);
+  const firstPane = page.locator('.terminal-pane[data-session-id="a"]');
+  await expect(firstPane.locator(".xterm-screen")).toBeVisible();
+  const lostGpu = await firstPane.evaluate(pane => {
+    for (const canvas of pane.querySelectorAll(".xterm-screen canvas")) {
+      const gl = canvas.getContext("webgl2");
+      const loss = gl?.getExtension("WEBGL_lose_context");
+      if (loss) { loss.loseContext(); return true; }
+    }
+    return false;
+  });
+  await expect(firstPane.locator(".xterm-rows")).toBeAttached({timeout:8000});
+  console.log(lostGpu ? "PASS: context loss restored the default terminal renderer." : "PASS: terminal rendered with the default renderer when WebGL was unavailable.");
   await second.dblclick();
   await page.getByRole("textbox", { name: "Terminal name" }).fill("Deploy");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
@@ -198,9 +219,41 @@ try {
   }
   await page.evaluate(()=>window.fixture.mountWrite("b"));
   await expect.poll(writes).toEqual([...priorWrites,deliberateWrite,deliberateWrite]);
+  await page.getByRole("button",{name:"More terminal actions",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Broadcast input…"}).click();
+  const broadcast = page.getByRole("dialog",{name:"Broadcast input"});
+  for (const box of (await broadcast.getByRole("checkbox").all()).slice(0,2)) await box.check();
+  const start = broadcast.getByRole("button",{name:"Start broadcasting"});
+  await expect(start).toBeDisabled();
+  await broadcast.getByLabel("I confirm that my input will be sent to production.").check();
+  await start.click();
+  await expect(page.getByRole("button",{name:"Stop broadcast"})).toBeVisible();
+  await bInput.focus();
+  await page.keyboard.type("z");
+  await expect.poll(async()=>(await writes()).slice(-2).map(w=>w.sessionId+":"+w.data).sort()).toEqual(["a:z","b:z"]);
+  await page.getByRole("button",{name:"Stop broadcast"}).click();
+  await bInput.focus();
+  await page.keyboard.type("y");
+  await expect.poll(async()=>(await writes()).at(-1)).toEqual({sessionId:"b",data:"y"});
+  await page.getByRole("button",{name:"Session menu for Deploy"}).click();
+  await page.getByRole("menuitem",{name:"Pin tab",exact:true}).click();
+  await expect(page.getByRole("tab",{name:"Deploy",exact:true}).getByLabel("Pinned")).toBeVisible();
+  const more = page.getByRole("button",{name:"More terminal actions"});
+  await more.click();
+  await page.getByRole("menuitem",{name:"Record timestamped log…"}).click();
+  await page.getByRole("button",{name:"Stop recording"}).click();
+  await page.evaluate(()=>window.fixture.output("b","\r\ntranscript sample\r\n"));
+  await more.click();
+  await page.getByRole("menuitem",{name:"Export terminal scrollback…"}).click();
+  const actions = () => page.evaluate(()=>window.fixture.tools);
+  await expect.poll(async()=>(await actions()).map(c=>c.action)).toEqual(["ssh_record_start","ssh_record_stop","ssh_scrollback_export"]);
+  const [started, stopped, transcript] = await actions();
+  assert.equal(started.payload.sessionId, "b");
+  assert.equal(started.payload.recordingId, stopped.payload.recordingId);
+  assert.ok(transcript.payload.text.includes("transcript sample"));
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: tab workflows, quoted path and immediate typing, retained PTY input on cancel, explicit folder insertion, clean prompt verification race.",
+    "PASS: pinned tabs, production-confirmed broadcast, tab workflows, quoted paths, retained input and clean prompt verification.",
   );
 } finally {
   await browser.close();

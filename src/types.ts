@@ -3,6 +3,7 @@ import { validAppTheme, type AppTheme } from "./appThemes";
 import { validTerminalForeground, validTerminalPalette, type TerminalPaletteId } from "./terminalThemes";
 
 export interface Host {
+  createdAt?: string;
   id: string;
   name: string;
   hostname: string;
@@ -24,10 +25,21 @@ export interface Host {
   compression?: boolean;
   jumpHostId?: string;
   agentForwarding?: boolean;
+  startupCommand?: string;
+  savedForwards?: SavedForward[];
   identityFile?: string;
   terminalProfileId?: string;
   environmentLabel?: "production" | "staging" | "development" | "lab";
   icon?: "server" | "database" | "globe" | "cloud" | "terminal";
+}
+export interface SavedForward {
+  id: string;
+  type: "local" | "remote" | "dynamic";
+  bindHost: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+  autoStart: boolean;
 }
 export interface TerminalProfile {
   id: string;
@@ -51,6 +63,8 @@ export interface Snippet {
   favorite: boolean;
 }
 export interface Settings {
+  uiDensity?: "comfortable" | "compact";
+  uiAccent?: string;
   sessionViewShortcut?: ViewShortcut;
   theme: AppTheme;
   terminalTheme: TerminalPaletteId;
@@ -72,7 +86,22 @@ export interface Settings {
   reconnectDelay: number;
   restoreWorkspace: boolean;
 }
+export interface RdpProfile {
+  createdAt?: string;
+  id: string;
+  workspaceId: string;
+  name: string;
+  hostname: string;
+  port: number;
+  fullscreen: boolean;
+  redirectClipboard?: boolean;
+}
+
+export type ProfileAction = {action: "new"} | {action: "connect" | "edit" | "delete"; profile: string};
+export type ProfileRequest = ProfileAction & {id: string; workspace: string};
+
 export interface Config {
+  rdpProfiles?: RdpProfile[];
   serialProfiles?: import("./serialProfile").SerialProfile[];
   hosts: Host[];
   workspaces: { id: string; name: string }[];
@@ -82,6 +111,7 @@ export interface Config {
   settings: Settings;
 }
 export interface Session {
+  pinned?: boolean;
   id: string;
   routeToken?: string;
   tabId?: string;
@@ -159,7 +189,15 @@ export interface Metrics {
   ram: { used: number; total: number };
   disk: { used: number; total: number };
   network: { rx: number; tx: number };
-  processes: string;
+  processes: ProcessSample[];
+}
+export interface ProcessSample {
+  pid: number;
+  user: string;
+  cpu: number;
+  mem: number;
+  command: string;
+  started: string;
 }
 export const defaultSettings: Settings = {
   sessionViewShortcut: "Ctrl+Shift+E",
@@ -234,6 +272,8 @@ export function normalizeConfig(value: Partial<Config>): Config {
       : emptyConfig.workspaces,
     settings: {
       ...defaultSettings, ...value.settings,
+      uiDensity: value.settings?.uiDensity === "compact" ? "compact" : "comfortable",
+      uiAccent: /^#[0-9a-f]{6}$/i.test(value.settings?.uiAccent ?? "") ? value.settings!.uiAccent : undefined,
       sftpUploadLimitKiB: validSftpLimit(value.settings?.sftpUploadLimitKiB) ? value.settings.sftpUploadLimitKiB : 0,
       sftpDownloadLimitKiB: validSftpLimit(value.settings?.sftpDownloadLimitKiB) ? value.settings.sftpDownloadLimitKiB : 0,
       theme,

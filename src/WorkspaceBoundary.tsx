@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from "react";
 import { reportDisplayError } from "./diagnostics";
 import { Button } from "./ui";
+import { WindowControls } from "./WindowTitlebar";
 
 export class WorkspaceBoundary extends Component<
   { children: ReactNode; onRestore: () => void },
@@ -20,6 +21,9 @@ export class WorkspaceBoundary extends Component<
     if (!this.state.failed) return this.props.children;
     return (
       <main className="workspace-recovery" role="alert">
+        <div className="recovery-titlebar" data-tauri-drag-region>
+          <span data-tauri-drag-region>VEXSSH</span><WindowControls onError={error => reportDisplayError("react", new Error(error))} />
+        </div>
         <img src="/vexssh.svg" alt="" width={48} height={48} />
         <h1>Workspace display interrupted</h1>
         <p>

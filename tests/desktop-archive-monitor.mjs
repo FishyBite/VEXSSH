@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+
+export async function exerciseArchiveAndMonitor({page, expect, nav, paletteAction}) {
+  const button = (name, scope = page) => scope.getByRole("button", {name, exact:true});
+  const calls = action => page.evaluate(name => window.fixture.calls.filter(call => call.args?.action === name)
+    .map(call => call.args.payload), action);
+  await paletteAction("Open SFTP file manager");
+  const remote = page.locator('[data-file-side="remote"]');
+  await remote.locator('[data-file-path$="/.profile"]').click({button:"right"});
+  await page.getByRole("menuitem", {name:"Compress…"}).click();
+  const compress = page.getByRole("dialog", {name:"Compress selection"});
+  await compress.getByLabel("Archive format").selectOption("zip");
+  await compress.getByLabel("Archive name").fill("Documents.zip");
+  await button("Compress", compress).click();
+  const [job] = await calls("file_archive");
+  assert.ok(job.sessionId);
+  assert.deepEqual({...job, sessionId:undefined}, {sessionId:undefined, mode:"zip", entries:[".profile"], folder:"/var/home/test-user", output:"Documents.zip"});
+  await remote.locator('[data-file-path$="/Documents.zip"]').click({button:"right"});
+  await page.getByRole("menuitem", {name:"Extract…"}).click();
+  const extract = page.getByRole("dialog", {name:"Extract archive"});
+  await extract.getByLabel("New destination folder").fill("Unpacked");
+  await button("Extract", extract).click();
+  await expect.poll(async () => (await calls("file_archive")).at(-1)).toEqual({...job, mode:"extract", entries:["Documents.zip"], output:"Unpacked"});
+  if (!await nav("Monitoring").isVisible()) await button("Sidebar").click();
+  await nav("Monitoring").click();
+  await expect(page.getByRole("cell", {name:"job",exact:true})).toBeVisible();
+  await button("Refresh metrics").click();
+  await expect(page.locator(".network-strip")).toContainText("KB/s");
+  const search = page.getByRole("textbox", {name:"Search processes"});
+  await search.fill("missing");
+  await expect(page.getByText("No matching processes.")).toBeVisible();
+  await search.fill("51");
+  await button("Terminate process 51").click();
+  const dialog = page.getByRole("dialog", {name:"Terminate process?"});
+  await button("Cancel", dialog).click();
+  assert.deepEqual(await calls("monitor_terminate"), []);
+  await button("Terminate process 51").click();
+  await button("Send SIGTERM", dialog).click();
+  await expect.poll(async () => await calls("monitor_terminate")).toEqual([{sessionId:job.sessionId, pid:51, started:"719"}]);
+}

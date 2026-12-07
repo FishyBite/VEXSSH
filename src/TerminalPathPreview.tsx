@@ -131,31 +131,23 @@ export default function TerminalPathPreview({ preview, sessionName, connected, o
     }
   }
 
-  // Capture before the dialog Close tooltip and global shell shortcuts.
-  useLayoutEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.isComposing) return;
-      const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
-      const owner = view.current?.dom.closest('[role="dialog"]');
-      if (!owner || dialogs[dialogs.length - 1] !== owner || owner.getAttribute("aria-hidden") === "true") return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (discard) setDiscard(false); else close();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (editing && !conflict) void save();
-      }
+  function shortcut(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (discard) setDiscard(false); else close();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (editing && !conflict) void save();
     }
-    window.addEventListener("keydown", shortcut, true);
-    return () => window.removeEventListener("keydown", shortcut, true);
-  });
+  }
 
   const line = Math.min(requested, draft.doc.lines);
   return (
     <Modal open title={editing ? "Edit file" : "File preview"}
       description={sessionName + " · " + preview.path} wide
+      onDialogShortcut={shortcut}
       onOpenChange={(open) => { if (!open) close(); }}
       onCloseAutoFocus={(event) => event.preventDefault()}>
       <div hidden={!!conflict && !discard}>

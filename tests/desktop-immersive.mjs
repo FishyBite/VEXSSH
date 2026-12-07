@@ -34,7 +34,9 @@ export async function exerciseImmersive({page, expect, fixture}) {
   const pane = page.locator(".terminal-pane.focused");
   const id = await pane.getAttribute("data-session-id");
   const box = await pane.boundingBox();
-  assert(box.width >= page.viewportSize().width - 4);
+  const files = await page.getByRole("complementary", {name:/^Remote files for /}).boundingBox();
+  assert.ok(files && files.x < box.x && files.x + files.width <= box.x + 1);
+  assert.ok(files.x <= 2 && box.x + box.width >= page.viewportSize().width - 4);
   if (process.env.VEXSSH_IMMERSIVE_CAPTURE) {
     const directory = process.env.VEXSSH_IMMERSIVE_CAPTURE;
     await page.screenshot({path:resolve(directory,"vexssh-ssh-focus.png")});

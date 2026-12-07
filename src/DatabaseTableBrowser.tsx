@@ -14,6 +14,7 @@ interface Props {
   readOnly: boolean;
   disabled?: boolean;
   connectionLabel?: string;
+  onColumns?: (object: DbObject, columns: string[]) => void;
 }
 
 interface PageResponse {
@@ -28,7 +29,7 @@ export function DatabaseTableBrowser(props: Props) {
   return <TableBrowser key={JSON.stringify([id, object.schema, object.name, object.kind])} {...props} />;
 }
 
-function TableBrowser({ id, object, readOnly, disabled = false, connectionLabel }: Props) {
+function TableBrowser({ id, object, readOnly, disabled = false, connectionLabel, onColumns }: Props) {
   const { name, schema, kind } = object;
   const caption = [schema, name].filter(Boolean).join(".");
   const [criteria, setCriteria] = useState<TableRequest>({ offset: 0, limit: 50 });
@@ -57,12 +58,13 @@ function TableBrowser({ id, object, readOnly, disabled = false, connectionLabel 
         if (!active) return;
         setResponse({ request: criteria, revision, page: result });
         setMetadata(result.metadata);
+        onColumns?.(object, result.metadata.map(column => column.name));
       })
       .catch(error => {
         if (active) setResponse({ request: criteria, revision, error: message(error) });
       });
     return () => { active = false; };
-  }, [id, schema, name, kind, criteria, revision, disabled]);
+  }, [id, schema, name, kind, criteria, revision, disabled, onColumns, object]);
 
   function changeCriteria(next: TableRequest) {
     setPreviousOffsets([]);

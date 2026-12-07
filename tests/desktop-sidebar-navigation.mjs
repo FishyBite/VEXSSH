@@ -33,7 +33,7 @@ export async function exerciseSidebarNavigation({ page, expect, nav }) {
     Array.from(nav.children, item => item.getAttribute("aria-label") || item.textContent.trim()));
   assert.deepEqual(sectionOrder, [
     "Workspace", "Hosts", "Favorites", "Recent", "Groups", "SSH keys", "Snippets",
-    "Tools", "Terminal", "Files", "Serial", "Databases", "Transfers", "Monitoring", "Tunnels",
+    "Tools", "Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Transfers", "Monitoring", "Tunnels",
   ]);
 
   const viewports = [1380, 760, 680];

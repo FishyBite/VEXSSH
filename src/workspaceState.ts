@@ -20,7 +20,7 @@ export function serializeWorkspace(
     tabs: sessions.slice(0, MAX_TABS).map((session) => ({
       tabId: tabId(session), hostId: session.hostId,
       name: cleanName(session.name), groupId: session.groupId,
-      terminalProfileId: session.terminalProfileId, fontSize: session.fontSize,
+      terminalProfileId: session.terminalProfileId, fontSize: session.fontSize, pinned: session.pinned || undefined,
     })),
   });
 }
@@ -46,6 +46,7 @@ export function restoreWorkspace(raw: string | null, config: Config) {
         groupId: entry.groupId === "" ? "" : config.groups.some((group) => group.id === entry.groupId) ? entry.groupId : undefined,
         terminalProfileId: entry.terminalProfileId === "" ? "" : config.terminalProfiles.some((profile) => profile.id === entry.terminalProfileId) ? entry.terminalProfileId : undefined,
         fontSize: Number.isInteger(entry.fontSize) && entry.fontSize >= 8 && entry.fontSize <= 32 ? entry.fontSize : undefined,
+        pinned: entry.pinned === true || undefined,
       });
     }
     const active = sessions.find((session) => session.tabId === data.activeTabId)?.id || sessions[0]?.id || "";

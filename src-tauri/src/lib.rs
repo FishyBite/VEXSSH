@@ -1,14 +1,22 @@
 mod clipboard;
+mod profile_paths;
+mod agent_forward;
+mod terminal_tools;
+#[path = "serial/recording.rs"]
+mod recording;
 mod database;
 mod diagnostics;
 mod files;
 mod file_checksum;
 mod log_tail;
 mod monitor;
+mod remote_archive;
+mod rdp;
 mod security;
 mod serial;
 mod ssh;
 mod ssh_attempt;
+mod ssh_config_import;
 mod storage;
 mod transfers;
 mod tunnels;
@@ -36,6 +44,7 @@ pub fn dispatch(
     payload: Value,
 ) -> Result<Value, String> {
     match action {
+        action if action.starts_with("rdp_") => rdp::dispatch(app, action, payload),
         action if action.starts_with("serial_") => serial::dispatch(app, action, payload),
         "clipboard_read_text" => clipboard::read_text().map(Value::String),
         "clipboard_write_text" => {
@@ -54,12 +63,17 @@ pub fn dispatch(
         "diagnostics_report" => Ok(diagnostics::report(state, app, payload)),
         action if action.starts_with("db_") => database::dispatch(state, action, payload),
         action if action.starts_with("updates_") => updates::dispatch(state, action, payload),
+        "ssh_config_preview" => ssh_config_import::preview(app, payload["browse"].as_bool() == Some(true)),
         "state_load" => state.config(),
+        "state_library_edit" => state.edit_library(payload),
         "state_save" => {
             state.save_config(payload.get("config").cloned().ok_or("Missing config")?)?;
             Ok(json!({"ok":true}))
         }
         "ssh_connect" => ssh::connect(state, app, payload),
+        "open_web_url" => terminal_tools::open_url(required(&payload, "url")?),
+        "ssh_scrollback_export" => terminal_tools::save_transcript(&payload),
+        "ssh_record_start" | "ssh_record_stop" => terminal_tools::record(state, action, &payload),
         "ssh_begin_connect" => ssh_attempt::begin(state, required(&payload, "attemptId")?),
         "ssh_cancel_connect" => ssh_attempt::cancel(state, required(&payload, "attemptId")?),
         "ssh_open_here" => ssh::open_here(state, app, payload),
@@ -72,11 +86,13 @@ pub fn dispatch(
             Ok(Value::Null)
         }
         "file_tail" | "file_tail_close" => log_tail::dispatch(state, action, &payload),
+        "file_archive" => remote_archive::dispatch(state, &payload),
         "ssh_attach" | "ssh_write" | "ssh_resize" | "ssh_disconnect" => {
             ssh::control(state, action, payload)
         }
         "sessions_list" => state.sessions_list(),
         "monitor" => monitor::read(state, payload),
+        "monitor_terminate" => monitor::terminate(state, payload),
         action
             if action.starts_with("keys_")
                 || action.starts_with("known_hosts_")
@@ -122,12 +138,15 @@ pub fn run() {
         .on_page_load(|webview, event| {
             if webview.label() == "main" && matches!(event.event(), tauri::webview::PageLoadEvent::Started) {
                 webview.state::<serial::SerialSessions>().close_all();
+                let app = webview.app_handle().clone();
+                let _ = webview.app_handle().run_on_main_thread(move || rdp::close_all(&app));
             }
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let state = app.path().app_data_dir().map_err(|error| error.to_string())
                 .and_then(|directory| {
+                    let directory = profile_paths::existing_profile(directory, std::env::current_exe().ok().as_deref());
                     #[cfg(debug_assertions)]
                     let directory = std::env::var_os("VEXSSH_TEST_DATA_DIR")
                         .map(std::path::PathBuf::from)

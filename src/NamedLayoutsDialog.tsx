@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Columns2, Rows2, Trash2 } from "lucide-react";
 import { Button, ErrorBox, Field, IconButton, Modal } from "./ui";
-import { layoutStorageKey, readNamedLayouts, type LayoutSnapshot, type NamedLayout } from "./namedLayouts";
+import { layoutStorageKey, type LayoutSnapshot, type NamedLayout } from "./namedLayouts";
+import { editLibrary, useLibraryList } from "./configLibraries";
 import { message, uid, type Host } from "./types";
 import "./namedLayouts.css";
 
@@ -15,18 +16,11 @@ type Props = {
 };
 export function NamedLayoutsDialog({workspace, hosts, snapshot, verifySnapshot, onOpen, onClose}: Props) {
   const key = layoutStorageKey(workspace);
-  const [layouts, setLayouts] = useState(() => {
-    try { return readNamedLayouts(localStorage.getItem(key)); } catch { return []; }
-  });
+  const layouts = useLibraryList<NamedLayout>(key);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
-  function write(next: NamedLayout[]) {
-    localStorage.setItem(key, JSON.stringify(next));
-    setLayouts(next);
-    setError("");
-  }
   return <Modal open onOpenChange={open => { if (!open) onClose(); }} title="Saved layouts">
     <div className="modal-body named-layouts">
       {snapshot && <form className="named-layout-save" onSubmit={async event => {
@@ -38,7 +32,14 @@ export function NamedLayoutsDialog({workspace, hosts, snapshot, verifySnapshot, 
         setBusy(true);
         try {
           await verifySnapshot(snapshot);
-          write([...layouts, { ...snapshot, name:name.trim(), id:uid() }]);
+          const item = { ...snapshot, name: name.trim(), id: uid() };
+          await editLibrary<NamedLayout[]>(key, current => {
+            if (current?.some(layout => layout.name.toLocaleLowerCase() === item.name.toLocaleLowerCase())) {
+              throw new Error("Choose a different name for this layout.");
+            }
+            return [...(current ?? []), item];
+          });
+          setError("");
           setName("");
         } catch (e) { setError(message(e)); } finally { setBusy(false); }
       }}>
@@ -61,8 +62,12 @@ export function NamedLayoutsDialog({workspace, hosts, snapshot, verifySnapshot, 
           <div className="named-layout-label"><strong>{layout.name}</strong><small title={details.join(" / ")}>{details.join(" / ")}</small></div>
           {removing === layout.id ? <>
             <Button variant="ghost" onClick={() => setRemoving("")}>Cancel</Button>
-            <Button variant="danger" onClick={() => {
-              try {write(layouts.filter(item => item.id !== layout.id)); setRemoving("");} catch(e) {setError(message(e));}
+            <Button variant="danger" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try {
+                await editLibrary<NamedLayout[]>(key, current => current?.filter(item => item.id !== layout.id) ?? []);
+                setRemoving(""); setError("");
+              } catch(e) {setError(message(e));} finally {setBusy(false);}
             }}>Remove</Button>
           </> : <>
             <Button disabled={!hasHosts || busy} onClick={() => onOpen(layout)} aria-label={`Open layout ${layout.name}`}>Open</Button>

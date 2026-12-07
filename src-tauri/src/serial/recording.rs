@@ -137,27 +137,27 @@ impl Recording {
         {
             let mut state = self.0.lock().map_err(|_| "Recording state unavailable.")?;
             if state.closed {
-                return Err("The serial session has ended.".into());
+                return Err("The session has ended.".into());
             }
             if state
                 .writer
                 .as_ref()
                 .is_some_and(|w| !w.thread.is_finished())
             {
-                return Err("This serial session is already recording.".into());
+                return Err("This session is already recording.".into());
             }
-            // An 8 KiB device read fits in one slot. Never block serial input on disk I/O.
+            // Keep transport input independent from disk throughput.
             let (sender, chunks) = mpsc::sync_channel::<Chunk>(128);
             let overflow = Arc::new(AtomicBool::new(false));
             let overflowed = Arc::clone(&overflow);
             let path = PathBuf::from(path);
-            let thread = thread::Builder::new().name("serial-log".into()).spawn(move || {
+            let thread = thread::Builder::new().name("session-log".into()).spawn(move || {
                 let file = match File::create_new(path) {
                     Ok(file) => file,
                     Err(e) => {
                         let reason = if e.kind() == io::ErrorKind::AlreadyExists {
                             "This file already exists. Choose a new log file.".into()
-                        } else { format!("Could not create the serial log: {e}") };
+                        } else { format!("Could not create the session log: {e}") };
                         let _ = ready.send(Err(reason));
                         return Ok(());
                     }
@@ -168,13 +168,13 @@ impl Recording {
                     for chunk in chunks { log.received(chunk.at, &chunk.data)?; }
                     log.finish()?;
                     log.output.get_ref().sync_data()
-                })().map_err(|e: io::Error| format!("Serial recording stopped. The log may be incomplete: {e}"));
+                })().map_err(|e: io::Error| format!("Recording stopped. The log may be incomplete: {e}"));
                 let result = result.and_then(|()| if overflowed.load(Ordering::Acquire) {
-                    Err("Serial recording stopped because storage could not keep up. The log is incomplete.".into())
+                    Err("Recording stopped because storage could not keep up. The log is incomplete.".into())
                 } else { Ok(()) });
                 if let Err(error) = &result { report(error.clone()); }
                 result
-            }).map_err(|e| format!("Could not start serial recording: {e}"))?;
+            }).map_err(|e| format!("Could not start recording: {e}"))?;
             state.writer = Some(Writer {
                 id,
                 sender: Some(sender),

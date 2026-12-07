@@ -2,11 +2,17 @@ import type { ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import { MoreHorizontal } from "lucide-react";
 import { IconButton } from "./ui";
+import { presetFor, usesMongoSrv, type DatabaseProfile } from "./databaseProfiles";
 import "./connection-cards.css";
 
 export function serverAddress(user: string, host: string, port?: number) {
   const address = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return (user ? user + "@" : "") + address + (port ? ":" + port : "");
+}
+
+export function databaseAddress(profile: DatabaseProfile) {
+  return presetFor(profile).engine === "sqlite" ? profile.path :
+    serverAddress(profile.username, profile.host, usesMongoSrv(profile) ? undefined : profile.port);
 }
 
 type Props = {

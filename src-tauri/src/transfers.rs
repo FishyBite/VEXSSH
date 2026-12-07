@@ -18,6 +18,7 @@ use std::{
 use tauri::Emitter;
 pub(crate) mod bandwidth;
 mod conflict;
+mod history;
 #[cfg(test)]
 mod integration;
 mod resume;
@@ -126,9 +127,10 @@ fn initialize(state: &AppState) -> Result<(), String> {
     }
     let db = state.db()?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS transfer_conflict_policies(batch TEXT PRIMARY KEY, policy TEXT NOT NULL)").map_err(|e|e.to_string())?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS vexssh_transfers (id TEXT PRIMARY KEY, record TEXT NOT NULL, updated_at INTEGER NOT NULL);").map_err(|e|e.to_string())?;
+    let table = history_table(state);
+    db.execute_batch(&format!("CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, record TEXT NOT NULL, updated_at INTEGER NOT NULL);")).map_err(|e|e.to_string())?;
     let mut query = db
-        .prepare("SELECT record FROM vexssh_transfers")
+        .prepare(&format!("SELECT record FROM {table}"))
         .map_err(|e| e.to_string())?;
     let records = query
         .query_map([], |row| row.get::<_, String>(0))
@@ -143,7 +145,7 @@ fn initialize(state: &AppState) -> Result<(), String> {
             record.error = Some("Application closed before the transfer completed.".into());
             record.finished_at = Some(now());
             db.execute(
-                "UPDATE vexssh_transfers SET record=?1,updated_at=?2 WHERE id=?3",
+                &format!("UPDATE {table} SET record=?1,updated_at=?2 WHERE id=?3"),
                 params![
                     serde_json::to_string(&record).map_err(|e| e.to_string())?,
                     now(),
@@ -157,8 +159,13 @@ fn initialize(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+fn history_table(state: &AppState) -> &'static str {
+    if crate::profile_paths::legacy(&state.inner.directory) { "nexssh_transfers" } else { "vexssh_transfers" }
+}
+
 fn persist(state: &AppState, transfer: &Transfer) -> Result<(), String> {
-    state.db()?.execute("INSERT INTO vexssh_transfers(id,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at",params![transfer.id,serde_json::to_string(transfer).map_err(|e|e.to_string())?,now()]).map_err(|e|e.to_string())?;
+    let table = history_table(state);
+    state.db()?.execute(&format!("INSERT INTO {table}(id,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at"),params![transfer.id,serde_json::to_string(transfer).map_err(|e|e.to_string())?,now()]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -166,7 +173,7 @@ fn get_transfer(state: &AppState, id: &str) -> Result<Transfer, String> {
     let record: String = state
         .db()?
         .query_row(
-            "SELECT record FROM vexssh_transfers WHERE id=?1",
+            &format!("SELECT record FROM {} WHERE id=?1", history_table(state)),
             [id],
             |row| row.get(0),
         )
@@ -859,10 +866,14 @@ fn enqueue(
     state: &AppState,
     app: &tauri::AppHandle,
     mut transfer: Transfer,
+    retry_existing: bool,
 ) -> Result<Value, String> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let (lock, condition) = queue();
     let mut queue_state = lock.lock().map_err(|e| e.to_string())?;
+    if retry_existing && !matches!(get_transfer(state, &transfer.id)?.status.as_str(), "failed" | "cancelled") {
+        return Err("This transfer is no longer available to retry".into());
+    }
     if queue_state.jobs.len() >= 256 {
         return Err("Transfer queue is full. Wait for active transfers to finish".into());
     }
@@ -997,7 +1008,7 @@ pub fn dispatch(
     match action {
         "transfer_list" => {
             let db = state.db()?;
-            let mut statement=db.prepare("SELECT record FROM vexssh_transfers ORDER BY updated_at DESC, rowid DESC LIMIT 1000").map_err(|e|e.to_string())?;
+            let mut statement=db.prepare(&format!("SELECT record FROM {} ORDER BY updated_at DESC, rowid DESC LIMIT 1000", history_table(state))).map_err(|e|e.to_string())?;
             let rows = statement
                 .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|e| e.to_string())?;
@@ -1020,6 +1031,12 @@ pub fn dispatch(
             show_in_explorer(downloaded_file(&transfer)?)?;
             Ok(json!(true))
         }
+        "transfer_open_folder" => {
+            let transfer = get_transfer(state, files::text(&payload, "id")?)?;
+            history::open_folder(history::local_folder(&transfer)?)?;
+            Ok(json!(true))
+        }
+        "transfer_clear_completed" | "transfer_remove" => history::remove(state, action, &payload),
         "transfer_start" => {
             let direction = files::text(&payload, "direction")?;
             let protocol = files::text(&payload, "protocol")?;
@@ -1095,6 +1112,7 @@ pub fn dispatch(
                     skipped_paths: Default::default(),
                     renamed_paths: HashMap::new(),
                 },
+                false,
             )
         }
         "transfer_cancel" => {
@@ -1110,9 +1128,12 @@ pub fn dispatch(
             Ok(json!(true))
         }
         "transfer_resolve" => conflict::resolve(state, &payload),
-        "transfer_retry" | "transfer_resume" => {
+        "transfer_retry" | "transfer_resume" | "transfer_retransfer" => {
             let mut transfer = get_transfer(state, files::text(&payload, "id")?)?;
-            if transfer.status != "failed" && transfer.status != "cancelled" {
+            let repeat = action == "transfer_retransfer";
+            if repeat {
+                history::prepare_repeat(state, &mut transfer)?;
+            } else if transfer.status != "failed" && transfer.status != "cancelled" {
                 return Err("Only failed or cancelled transfers can be retried".into());
             }
             if action == "transfer_resume"
@@ -1138,6 +1159,9 @@ pub fn dispatch(
                     .as_ref()
                     .is_some_and(|binding| Some(binding) == transfer.binding.as_ref())
                 {
+                    if repeat && transfer.session_id != preferred {
+                        transfer.tab_id = None;
+                    }
                     transfer.session_id = preferred.into();
                 }
             }
@@ -1152,7 +1176,7 @@ pub fn dispatch(
             transfer.started_at = now();
             transfer.finished_at = None;
             transfer.duration_seconds = None;
-            enqueue(state, app, transfer)
+            enqueue(state, app, transfer, !repeat)
         }
         _ => Err("Unknown transfer action".into()),
     }

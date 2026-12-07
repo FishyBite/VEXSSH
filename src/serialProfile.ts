@@ -1,4 +1,5 @@
 export interface SerialProfile {
+  createdAt?: string;
   id: string;
   workspaceId: string;
   name: string;
@@ -15,6 +16,7 @@ export interface SerialProfile {
 export function newSerialProfile(workspaceId: string): SerialProfile {
   return {
     id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
     workspaceId,
     name: "",
     port: "",

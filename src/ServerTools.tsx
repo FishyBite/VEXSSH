@@ -15,7 +15,9 @@ import {
   Download,
   Upload,
 } from "lucide-react";
-import type { Session, Metrics } from "./types";
+import type { Session, Metrics, ProcessSample } from "./types";
+import { networkRates, sortedProcesses, type ProcessColumn } from "./serverMetrics";
+import "./server-monitor.css";
 import { formatBytes, message } from "./types";
 import { request } from "./api";
 import {
@@ -26,6 +28,7 @@ import {
   Empty,
   ErrorBox,
   PageHeader,
+  Confirm,
 } from "./ui";
 export function Monitoring({ session }: { session?: Session }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
@@ -34,6 +37,9 @@ export function Monitoring({ session }: { session?: Session }) {
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
   const [interval, setIntervalValue] = useState(5);
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<{column: ProcessColumn; ascending: boolean}>({column: "cpu", ascending: false});
+  const [termination, setTermination] = useState<{sessionId: string; process: ProcessSample} | null>(null);
   const inflight = useRef<{ id: string } | null>(null);
   const current = useRef(session?.id);
   current.current = session?.id;
@@ -61,6 +67,7 @@ export function Monitoring({ session }: { session?: Session }) {
   useEffect(() => {
     setMetrics(null);
     setHistory([]);
+    setTermination(null);
     setError("");
     setBusy(false);
     void refresh();
@@ -71,13 +78,15 @@ export function Monitoring({ session }: { session?: Session }) {
     const timer = window.setInterval(() => void refresh(), interval * 1000);
     return () => window.clearInterval(timer);
   }, [session?.id, session?.status, paused, interval]);
+  const rates = metrics ? networkRates(history.at(-2), metrics) : null;
+  const rows = sortedProcesses(metrics?.processes ?? [], filter, sort.column, sort.ascending);
   return (
     <section className="page">
       <PageHeader
         title="Server monitoring"
         description={
           session
-            ? `Read-only system metrics from ${session.name}`
+            ? `System metrics from ${session.name}`
             : "Connect a Linux host to inspect its resources."
         }
       >
@@ -175,27 +184,48 @@ export function Monitoring({ session }: { session?: Session }) {
           </div>
           <div className="network-strip">
             <Network size={20} />
-            <strong>Network totals</strong>
+            <strong>Network</strong>
             <span>
               <Download size={15} />
-              {formatBytes(metrics.network.rx)} received
+              RX {rates ? `${formatBytes(rates.rx)}/s` : "…"} · {formatBytes(metrics.network.rx)} received
             </span>
             <span>
               <Upload size={15} />
-              {formatBytes(metrics.network.tx)} sent
+              TX {rates ? `${formatBytes(rates.tx)}/s` : "…"} · {formatBytes(metrics.network.tx)} sent
             </span>
           </div>
           <section className="process-panel">
             <header>
-              <h2>Running processes</h2>
+              <h2 title="Up to 512 processes sampled by CPU usage">Running processes</h2>
               <span>
                 {paused ? "Monitoring paused" : `Updating every ${interval}s`}
               </span>
             </header>
-            <pre>{metrics.processes}</pre>
+            <input className="process-search" aria-label="Search processes" placeholder="Find PID, user, or command…" value={filter} onChange={event => setFilter(event.target.value)}/>
+            <div className="process-scroll"><table>
+              <thead><tr>{([["pid","PID"],["user","User"],["cpu","CPU %"],["mem","MEM %"],["command","Command"]] as const).map(([column,label]) =>
+                <th key={column} aria-sort={sort.column === column ? sort.ascending ? "ascending" : "descending" : "none"}>
+                  <button type="button" onClick={() => setSort({column, ascending: sort.column === column ? !sort.ascending : column !== "cpu" && column !== "mem"})}>
+                    {label} {sort.column === column ? sort.ascending ? "↑" : "↓" : ""}
+                  </button>
+                </th>)}<th aria-label="Actions"/></tr></thead>
+              <tbody>{rows.map(proc => <tr key={`${proc.pid}:${proc.started}`}><td>{proc.pid}</td><td>{proc.user}</td>
+                <td>{proc.cpu.toFixed(1)}</td><td>{proc.mem.toFixed(1)}</td><td>{proc.command}</td><td>
+                  <IconButton label={`Terminate process ${proc.pid}`} disabled={proc.pid <= 1 || session.status !== "connected"}
+                    onClick={() => setTermination({sessionId: session.id, process: proc})}><Square size={13}/></IconButton>
+                </td></tr>)}</tbody>
+            </table>{!rows.length && <p role="status">No matching processes.</p>}</div>
           </section>
         </>
       )}
+      <Confirm open={!!termination && termination.sessionId === session?.id}
+        title="Terminate process?" danger confirmLabel="Send SIGTERM"
+        description={`Send SIGTERM to ${termination?.process.command} (PID ${termination?.process.pid}) on ${session?.name}?`}
+        onClose={() => setTermination(null)} onConfirm={async () => {
+          if (!termination || termination.sessionId !== current.current) throw new Error("The SSH session changed.");
+          await request("monitor_terminate", {sessionId: termination.sessionId, pid: termination.process.pid, started: termination.process.started});
+          await refresh();
+        }}/>
     </section>
   );
 }
@@ -246,10 +276,12 @@ const newTunnel = { type: "local", bindHost: "127.0.0.1", bindPort: 8080, target
 export function Tunnels({
   session,
   sessions,
+  savedRules = [],
   notify,
 }: {
   session?: Session;
   sessions: Session[];
+  savedRules?: import("./types").SavedForward[];
   notify: (s: string, error?: boolean) => void;
 }) {
   const [tunnels, setTunnels] = useState<Tunnel[]>([]);
@@ -327,6 +359,14 @@ export function Tunnels({
         </Button>
       </PageHeader>
       <ErrorBox error={!targetId ? error : ""} />
+      {!!savedRules.length && session && <section className="saved-tunnel-list" aria-label="Saved forwarding rules"><h3>Saved on {session.name}</h3>
+        {savedRules.map(rule => <div key={rule.id}><span>{rule.type === "dynamic" ? "SOCKS5" : rule.type} · {rule.bindHost}:{rule.bindPort}{rule.type !== "dynamic" && ` → ${rule.targetHost}:${rule.targetPort}`}</span>
+          <Button disabled={busy || tunnels.some(t => t.sessionId === session.id && t.type === rule.type && t.bindHost === rule.bindHost && t.bindPort === rule.bindPort && t.status === "active")} onClick={async () => {
+            setBusy(true);
+            try { await request("tunnels_start", {...rule, sessionId:session.id}); await refresh(); }
+            catch(e) { setError(message(e)); } finally { setBusy(false); }
+          }}><Play size={14}/>Start</Button>
+        </div>)}</section>}
       {!tunnels.length ? (
         <Empty
           icon={<Network size={30} />}

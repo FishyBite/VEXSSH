@@ -1,8 +1,8 @@
 # Code signing policy
 
-VEXSSH is preparing to apply for free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Existing Windows releases are unsigned.
+VEXSSH 1.3.0 for Windows is distributed as an unsigned Online Setup and an unsigned Portable executable. GitHub Releases lists the SHA-256 digest for each download in `SHA256SUMS.txt`.
 
-The proposed signing scope is the Windows x64 Online Setup and Portable executables built from this repository. GitHub Actions will build the artifacts from reviewed source. Each signing request will require manual approval before signed artifacts are published. Microsoft’s WebView2 bootstrapper carries its own signature. The project will disclose its inclusion for SignPath’s review.
+If a future release is signed, its release notes will identify the publisher. The maintainer will review and approve the artifacts before publication. The Microsoft WebView2 bootstrapper included with Online Setup carries Microsoft's own signature.
 
 - Committer, reviewer, and signing approver: [Jason Sariwating, repository maintainer](https://github.com/FishyBite).
 
