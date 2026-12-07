@@ -189,6 +189,24 @@ fn present(app: &tauri::AppHandle, fallback: bool) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+fn workspace_url(url: &tauri::Url, development: Option<&tauri::Url>) -> bool {
+    let bundled = match (url.scheme(), url.host_str()) {
+        ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost")) => {
+            url.port().is_none()
+        }
+        _ => false,
+    };
+    let dev = development.is_some_and(|expected| {
+        url.scheme() == expected.scheme()
+            && url.host_str() == expected.host_str()
+            && url.port_or_known_default() == expected.port_or_known_default()
+    });
+    (bundled || dev)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "/" | "/index.html")
+}
+
 pub fn initialize(app: &tauri::AppHandle) -> tauri::Result<()> {
     let config = app.state::<crate::AppState>().config().ok();
     let mode = config.as_ref().and_then(|config| config.pointer("/settings/theme")).and_then(Value::as_str);
@@ -218,7 +236,14 @@ pub fn initialize(app: &tauri::AppHandle) -> tauri::Result<()> {
         }
         _ => builder,
     };
+    let development = if tauri::is_dev() {
+        app.config().build.dev_url.clone()
+    } else {
+        None
+    };
     let window = builder
+        .on_navigation(move |url| workspace_url(url, development.as_ref()))
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .background_color(background(theme))
         .initialization_script(initialize_theme)
         .build()?;
@@ -246,6 +271,30 @@ pub fn set_theme(app: &tauri::AppHandle, payload: Value) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_is_limited_to_the_workspace_document() {
+        let dev = tauri::Url::parse("http://localhost:1420/").unwrap();
+        for address in [
+            "http://tauri.localhost/",
+            "https://tauri.localhost/index.html#terminal",
+            "tauri://localhost/",
+            "http://localhost:1420/",
+        ] {
+            assert!(workspace_url(&tauri::Url::parse(address).unwrap(), Some(&dev)));
+        }
+        for address in [
+            "https://example.invalid/",
+            "https://tauri.localhost.example.invalid/",
+            "http://tauri.localhost:1420/",
+            "http://localhost:1421/",
+            "http://tauri.localhost/user-data.html",
+            "about:blank",
+        ] {
+            assert!(!workspace_url(&tauri::Url::parse(address).unwrap(), Some(&dev)));
+        }
+        assert!(!workspace_url(&dev, None));
+    }
 
     #[test]
     fn accepts_only_resolved_themes_without_native_parameters() {

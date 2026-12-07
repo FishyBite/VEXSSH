@@ -40,5 +40,7 @@ fn main() {
         .status()
         .expect("Install Go to build the embedded VEXSSH database drivers");
     assert!(status.success(), "Failed to build the database drivers");
-    tauri_build::build()
+    let manifest = tauri_build::AppManifest::new().commands(&["request"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("Could not prepare the VEXSSH desktop application");
 }
