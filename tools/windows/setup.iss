@@ -61,6 +61,8 @@ RestartApplications=no
 Source: "{#WebViewInstaller}"; DestName: "{#RuntimeFile}"; Flags: dontcopy nocompression
 Source: "{#AppBinary}"; DestDir: "{app}"; DestName: "NEXSSH.exe"; Flags: replacesameversion {#AppSignatureFlag}
 Source: "..\dbbridge\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userdesktop}\VEXSSH"; Filename: "{app}\NEXSSH.exe"; WorkingDir: "{app}"; AppUserModelID: "com.nexssh.desktop"

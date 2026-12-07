@@ -10,6 +10,8 @@
     "tauri": "tauri",
     "desktop": "tauri dev",
     "package": "tauri build",
+    "lint": "eslint src",
+    "typecheck": "tsc -b",
     "test": "vitest run"
   },
   "dependencies": {
@@ -50,7 +52,9 @@
     "@tauri-apps/cli": "^2.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@typescript-eslint/parser": "8.74.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "eslint": "10.16.0",
     "tailwindcss": "^4.1.0",
     "typescript": "~5.9.3",
     "vite": "^7.1.0",

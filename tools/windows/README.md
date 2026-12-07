@@ -1,4 +1,24 @@
-# Signing a Windows release
+# Building and signing a Windows release
+
+## GitHub Actions
+
+Branch pushes and pull requests run frontend lint, type-check, build and tests, Rust formatting, Clippy and tests, Go tests, and the Python test suite. The RustSec and npm audit reports are non-blocking. CI uses Rust 1.99.1 with Node.js 24, Go 1.26 and the Windows Server 2025 runner.
+
+Push a protected version tag such as `v1.3.1` only when it is ready for publication. The tag must match the npm, Cargo and Tauri versions and their lockfiles. The tag workflow reruns CI, then builds the Windows x64 Online Setup and Portable executables. It publishes both with the license files and `SHA256SUMS.txt`, and refreshes the Windows download index. A tag such as `v1.3.2-rc.1` creates a prerelease. Stable versions are marked Latest.
+
+Build locally from an x64 Developer PowerShell after installing the prerequisites from [the project README](../../README.md#build-from-source) and Rust 1.99.1. Pass a fresh output directory outside the checkout.
+
+```powershell
+rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
+./tools/windows/package-release.ps1 -Tag v1.3.1 -OutputDirectory "$env:TEMP/vexssh-1.3.1"
+./tools/windows/publish-release.ps1 -Tag v1.3.1 -Commit (git rev-parse HEAD) -ArtifactDirectory "$env:TEMP/vexssh-1.3.1" -ValidateOnly
+```
+
+The packaging command builds and stages the package without publishing. For installer testing, `-ExistingBinary` can package an existing executable whose version matches the manifests. GitHub Actions always builds from the tag. `-ValidateOnly` on the packaging script checks version alignment alone. `-ValidateOnly` on the publishing script checks all staged digests locally. The build verifies the pinned Inno Setup installer and Microsoft's WebView2 bootstrapper before using them.
+
+## Publisher signing
+
+GitHub Actions currently produces unsigned VEXSSH binaries. It uses the built-in `GITHUB_TOKEN` to publish and requires no repository secrets. The signing placeholder is documented in the packaging script. To enable signing, choose a trusted publisher certificate or signing service. Store its private key, access token or cloud credentials in a protected GitHub release environment using the names required by that provider. Configure the certificate identifier and timestamp URL as environment variables or secrets according to the provider. Approval and signature verification belong before upload. Use the order below to sign the application, installer and uninstaller before generating SHA-256 digests.
 
 Run this from the release checkout after building the Windows executable. Put the Windows SDK's `signtool.exe` and Inno Setup 7's `ISCC.exe` on the signing machine's PATH. Use a publisher code-signing certificate trusted by the target Windows machines, with its private key available through the current user's Personal certificate store or its hardware provider. [Microsoft SignTool reference](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 
@@ -55,4 +75,4 @@ For each new full release, leave **Set as latest release** enabled when publishi
 
 Start the GitHub release description with `## What's changed` and a short list of changes users will notice. Under `## Windows downloads`, link **Installer** and **Portable** directly to the Windows executables attached to that tag. The repository's download button opens GitHub Releases.
 
-The **Update Windows downloads** workflow puts a version-sorted list in the first public release on GitHub. It refreshes on release changes and keeps the same download link when a new version appears. If a publishing workflow uses the repository's `GITHUB_TOKEN`, dispatch **Update Windows downloads** after publishing so the list refreshes in that workflow too.
+The **Update Windows downloads** workflow puts a version-sorted list in the first public release on GitHub. The tag workflow calls it directly after publishing. It also runs when a maintainer changes a release in GitHub or invokes it manually.
