@@ -97,11 +97,16 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
     await paneA.getByRole("button",{name:"Export "+format,exact:true}).click();
     await expect.poll(() => page.evaluate(() => window.fixture.resultExport?.format)).toBe(format.toLowerCase());
   }
+  await paneA.getByRole("button",{name:"New query tab"}).click();
+  await editor.fill("SELECT 1");
+  await paneA.getByRole("button",{name:"Run",exact:true}).click();
   await paneA.getByRole("button",{name:"History",exact:true}).click();
-  await page.getByRole("dialog",{name:"Query history"}).getByRole("button",{name:/success.*SELECT 'chosen'/}).click();
-  await expect(editor).toHaveText("SELECT 'chosen'");
+  const history = page.getByRole("dialog",{name:"Query history"});
+  await expect(history.getByText("SELECT 'chosen'", {exact:true})).toHaveCount(0);
+  await history.getByRole("button",{name:/success.*SELECT 1/}).first().click();
+  await expect(editor).toHaveText("SELECT 1");
   await paneA.getByRole("button",{name:"Explain",exact:true}).click();
-  await expect.poll(() => page.evaluate(() => window.fixture.dbCalls.filter(c => c.action === "db_explain").at(-1)?.query)).toBe("SELECT 'chosen'");
+  await expect.poll(() => page.evaluate(() => window.fixture.dbCalls.filter(c => c.action === "db_explain").at(-1)?.query)).toBe("SELECT 1");
   await editor.fill("select name from accounts where id=1");
   await paneA.getByRole("button",{name:"Format SQL",exact:true}).click();
   await expect.poll(() => editor.locator(".cm-line").count()).toBeGreaterThan(1);

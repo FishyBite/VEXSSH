@@ -3,7 +3,7 @@ import { BookOpen, Play, Plus, Save, Square, X } from "lucide-react";
 import { request } from "./api";
 import { Button, Confirm, ErrorBox, Field, IconButton, Modal } from "./ui";
 import { message, uid } from "./types";
-import { deleteNamedQuery, executionText, historyKey, initialQuery, libraryKey, queryRun, saveNamedQuery, type DatabaseFileRequest, type QueryRun, type SavedQuery } from "./databaseQueries";
+import { deleteNamedQuery, executionText, historyKey, initialQuery, libraryKey, queryRun, saveNamedQuery, visibleQueryRun, type DatabaseFileRequest, type QueryRun, type SavedQuery } from "./databaseQueries";
 import { editLibrary, useLibraryList } from "./configLibraries";
 import type { DbGrid, DbObject, Engine } from "./databaseProfiles";
 import type { EditorView } from "@uiw/react-codemirror";
@@ -189,7 +189,8 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
         <footer className="modal-footer"><Button onClick={() => openDialog(null)}>Cancel</Button><Button type="submit" variant="primary">Save query</Button></footer>
       </form> : dialog === "history" ? <div className="modal-body db-query-history">
         {!history.length && <p className="db-note">No queries have been run for this profile.</p>}
-        {history.map(item => <button key={item.id} type="button" disabled={item.redacted} title={item.redacted ? "Sensitive query omitted from history" : "Load into a new query tab"}
+        {!!history.length && <p className="db-note">Simple SELECT statements can be reloaded. Other runs show timing and status.</p>}
+        {history.map(visibleQueryRun).map(item => <button key={item.id} type="button" disabled={item.redacted} title={item.redacted ? "Query text omitted from history" : "Load into a new query tab"}
           onClick={() => {add(draft("History · " + new Date(item.at).toLocaleTimeString(), item.snippet)); openDialog(null);}}>
           <small>{new Date(item.at).toLocaleString()} · {item.ms} ms · {item.status}</small><code>{item.snippet}</code>
           {item.error && <small>{item.error}</small>}</button>)}
