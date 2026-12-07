@@ -148,7 +148,7 @@ fn initialize(state: &AppState) -> Result<(), String> {
                 &format!("UPDATE {table} SET record=?1,updated_at=?2 WHERE id=?3"),
                 params![
                     serde_json::to_string(&record).map_err(|e| e.to_string())?,
-                    now(),
+                    i64::try_from(now()).map_err(|e| e.to_string())?,
                     record.id
                 ],
             )
@@ -165,7 +165,8 @@ fn history_table(state: &AppState) -> &'static str {
 
 fn persist(state: &AppState, transfer: &Transfer) -> Result<(), String> {
     let table = history_table(state);
-    state.db()?.execute(&format!("INSERT INTO {table}(id,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at"),params![transfer.id,serde_json::to_string(transfer).map_err(|e|e.to_string())?,now()]).map_err(|e|e.to_string())?;
+    let timestamp = i64::try_from(now()).map_err(|e| e.to_string())?;
+    state.db()?.execute(&format!("INSERT INTO {table}(id,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at"),params![transfer.id,serde_json::to_string(transfer).map_err(|e|e.to_string())?,timestamp]).map_err(|e|e.to_string())?;
     Ok(())
 }
 

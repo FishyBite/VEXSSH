@@ -3,7 +3,7 @@ mod table;
 #[path = "database_credentials.rs"]
 mod credentials;
 use crate::{required, tunnels, AppState};
-use rusqlite::{types::ValueRef, Connection, OpenFlags};
+use rusqlite::{fallible_iterator::FallibleIterator, types::ValueRef, Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -229,7 +229,7 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
                 );
             }
             let path = required(&profile, "path")?;
-            let conn = if path == ":memory:" {
+            let mut conn = if path == ":memory:" {
                 Connection::open_in_memory()
             } else if read_only {
                 Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -241,7 +241,7 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
             }
             .map_err(ioerr)?;
             // SQLite can also silently downgrade OPEN_READ_WRITE when the file is read-only.
-            read_only |= conn.is_readonly(rusqlite::DatabaseName::Main).map_err(ioerr)?;
+            read_only |= conn.is_readonly("main").map_err(ioerr)?;
             conn.busy_timeout(Duration::from_secs(5)).map_err(ioerr)?;
             conn.query_row("PRAGMA schema_version", [], |_| Ok(()))
                 .map_err(ioerr)?;
@@ -249,7 +249,7 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
                 sqlite_path = Some(std::fs::canonicalize(path).map_err(ioerr)?);
             }
             if read_only {
-                table::restrict_sqlite(&conn)?;
+                table::restrict_sqlite(&mut conn)?;
             }
             Backend::Sqlite(conn)
         }
@@ -467,14 +467,14 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
     if stopped.load(Ordering::Acquire) {
         return Err("Query cancelled.".into());
     }
-    if let Backend::Sqlite(db) = &*backend {
+    if let Backend::Sqlite(db) = &mut *backend {
         let deadline = std::time::Instant::now()
             + Duration::from_secs(if export.is_some() { 300 } else { 30 });
         let stop = stopped.clone();
         db.progress_handler(
             1000,
             Some(move || stop.load(Ordering::Acquire) || std::time::Instant::now() >= deadline),
-        );
+        ).map_err(ioerr)?;
     }
     let result = match &mut *backend {
         Backend::Driver(worker) if _job.is_some() => {
@@ -540,7 +540,7 @@ fn sqlite_query(db: &Connection, query: &str) -> Result<Value, String> {
     if batch.next().map_err(ioerr)?.is_some() {
         return Err("Run one SQL statement at a time.".into());
     }
-    let columns: Vec<_> = stmt.column_names().into_iter().map(str::to_owned).collect();
+    let columns: Vec<_> = stmt.column_names().map(str::to_owned).collect();
     if columns.is_empty() {
         let before = db.total_changes();
         stmt.execute([]).map_err(ioerr)?;

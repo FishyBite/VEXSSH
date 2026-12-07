@@ -14,7 +14,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, String>;
 
-pub(super) fn restrict_sqlite(db: &Connection) -> Result<()> {
+pub(super) fn restrict_sqlite(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF")
         .map_err(ioerr)?;
     db.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
@@ -43,8 +43,7 @@ pub(super) fn restrict_sqlite(db: &Connection) -> Result<()> {
             Authorization::Allow
         }
         _ => Authorization::Deny,
-    }));
-    Ok(())
+    })).map_err(ioerr)
 }
 pub(super) fn csv_target(path: &Path, dbs: &[PathBuf]) -> Result<tempfile::NamedTempFile> {
     export_target(path, dbs, "csv")
