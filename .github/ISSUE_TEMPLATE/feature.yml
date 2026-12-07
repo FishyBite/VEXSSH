@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a change to VEXSSH
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your workflow and the difficulty you face.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Desired behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: VEXSSH, Windows and server versions
+      description: Include only the versions relevant to your proposal. Omit private addresses and credentials.
