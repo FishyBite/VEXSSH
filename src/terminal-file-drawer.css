@@ -119,6 +119,7 @@
 }
 .drawer-entry-row {
   position: relative;
+  user-select: none;
 }
 .drawer-entry-row:has(.drawer-select-file) .drawer-entry {
   padding-inline-end: 30px;
