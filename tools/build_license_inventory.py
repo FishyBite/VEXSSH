@@ -10,6 +10,11 @@ from pathlib import Path
 def load_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
+def notice_text(path):
+    # Preserve line indentation and wording. Upstream archives sometimes pad
+    # line endings, which do not carry a notice or copyright statement.
+    return "\n".join(line.rstrip() for line in path.read_text(encoding="utf-8-sig").splitlines()).strip()
+
 
 def texts_in(folder, declared_file=None):
     marker = re.compile(r"^(license|licence|copying|copyright|notice|unlicense|ofl)(?:[.\-_]|$)", re.I)
@@ -19,7 +24,7 @@ def texts_in(folder, declared_file=None):
         if explicit.is_file() and explicit not in files:
             files.append(explicit)
     return [
-        (file.name, file.read_text(encoding="utf-8-sig", errors="replace").strip())
+        (file.name, notice_text(file))
         for file in sorted(files, key=lambda p: p.name.lower())
     ]
 
@@ -35,7 +40,7 @@ def native_notices(metadata):
         if not package:
             continue
         for entry in paths:
-            text = (Path(package["manifest_path"]).parent / entry).read_text(encoding="utf-8-sig").strip()
+            text = notice_text(Path(package["manifest_path"]).parent / entry)
             yield f"{name} {package['version']} {entry}", text
 
 
@@ -131,7 +136,7 @@ def build_report(repo, metadata_path, lock_path, supplemental):
                 hash_prefix = notice_id(notice, notices, f"{name} {version} {filename}")
                 refs.append(f"`{hash_prefix}`")
             for url, file in supplemental.get(f"{ecosystem}:{name}@{version}", []):
-                text = (repo / file).read_text(encoding="utf-8-sig").strip()
+                text = notice_text(repo / file)
                 hash_prefix = notice_id(text, notices, f"{name} {version} {Path(file).name}")
                 refs.append(f"`{hash_prefix}` · [upstream]({url})")
             if not refs:
@@ -149,9 +154,9 @@ def build_report(repo, metadata_path, lock_path, supplemental):
         notice_lines.extend([description, text, ""])
     notice_lines.extend(["Bundled fonts", "=" * 68])
     for name in ("Inter.txt", "IBM-Plex-Mono.txt", "JetBrains-Mono.txt"):
-        notice_lines.extend([name, (repo / "public" / "licenses" / name).read_text(encoding="utf-8-sig").strip(), ""])
+        notice_lines.extend([name, notice_text(repo / "public" / "licenses" / name), ""])
     notice_lines.extend(["Go database bridge", "=" * 68,
-                         (repo / "tools" / "dbbridge" / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8-sig").strip(), ""])
+                         notice_text(repo / "tools" / "dbbridge" / "THIRD-PARTY-NOTICES.txt"), ""])
     print(f"{len(rust)} Cargo packages, {len(npm)} npm packages, {len(notices)} distinct texts")
     if missing:
         print("UNVERIFIED archive omissions: " + ", ".join(missing))

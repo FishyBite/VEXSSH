@@ -78,11 +78,11 @@ python tools/build_license_inventory.py --repo . --cargo-metadata $licenseMetada
 | [crossbeam-utils](https://crates.io/crates/crossbeam-utils/0.8.23) | 0.8.23 | MIT OR Apache-2.0 | `954f335b8baf5e1a`, `5a7d13c6710cdec2` |
 | [crypto-bigint](https://crates.io/crates/crypto-bigint/0.5.5) | 0.5.5 | Apache-2.0 OR MIT | `e8541ea93f027a6c`, `053bd85296345c1a` |
 | [crypto-common](https://crates.io/crates/crypto-common/0.1.7) | 0.1.7 | MIT OR Apache-2.0 | `e8541ea93f027a6c`, `692b1604961dd580` |
-| [cssparser](https://crates.io/crates/cssparser/0.37.0) | 0.37.0 | MPL-2.0 | `c76f740d1521b9be` |
-| [cssparser-macros](https://crates.io/crates/cssparser-macros/0.7.1) | 0.7.1 | MPL-2.0 | `c76f740d1521b9be` |
+| [cssparser](https://crates.io/crates/cssparser/0.37.0) | 0.37.0 | MPL-2.0 | `4b89d4518bd135ab` |
+| [cssparser-macros](https://crates.io/crates/cssparser-macros/0.7.1) | 0.7.1 | MPL-2.0 | `4b89d4518bd135ab` |
 | [ctor](https://crates.io/crates/ctor/1.0.13) | 1.0.13 | Apache-2.0 OR MIT | `6dc0e068dcf3a5bc`, `bccaa8b6c09f94e8` |
 | [ctr](https://crates.io/crates/ctr/0.9.2) | 0.9.2 | MIT OR Apache-2.0 | `e8541ea93f027a6c`, `f3bd9e2e7745e49d` |
-| [curve25519-dalek](https://crates.io/crates/curve25519-dalek/4.1.3) | 4.1.3 | BSD-3-Clause | `82771e440a2341f4` |
+| [curve25519-dalek](https://crates.io/crates/curve25519-dalek/4.1.3) | 4.1.3 | BSD-3-Clause | `098f838962168b9d` |
 | [curve25519-dalek-derive](https://crates.io/crates/curve25519-dalek-derive/0.1.1) | 0.1.1 | MIT/Apache-2.0 | `954f335b8baf5e1a`, `30fefc3a7d6a0041` |
 | [darling](https://crates.io/crates/darling/0.24.1) | 0.24.1 | MIT | `cc8f3c8ab396de7f` |
 | [darling_core](https://crates.io/crates/darling_core/0.24.1) | 0.24.1 | MIT | `cc8f3c8ab396de7f` |
@@ -95,7 +95,7 @@ python tools/build_license_inventory.py --repo . --cargo-metadata $licenseMetada
 | [dirs](https://crates.io/crates/dirs/7.0.0) | 7.0.0 | MIT OR Apache-2.0 | `74f1c9127a52df2c`, `f25a5b606859d4fa` |
 | [dirs-sys](https://crates.io/crates/dirs-sys/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | `74f1c9127a52df2c`, `f25a5b606859d4fa` |
 | [displaydoc](https://crates.io/crates/displaydoc/0.2.7) | 0.2.7 | MIT OR Apache-2.0 | `954f335b8baf5e1a`, `30fefc3a7d6a0041` |
-| [dom_query](https://crates.io/crates/dom_query/0.28.0) | 0.28.0 | MIT | `7554701d1e74fc43` |
+| [dom_query](https://crates.io/crates/dom_query/0.28.0) | 0.28.0 | MIT | `8f8eade124ab46b2` |
 | [dpi](https://crates.io/crates/dpi/0.1.2) | 0.1.2 | Apache-2.0 AND MIT | `6dc0e068dcf3a5bc`, `e07664cb9e316442` |
 | [dtoa](https://crates.io/crates/dtoa/1.0.11) | 1.0.11 | MIT OR Apache-2.0 | `85ad950cce8752f7`, `30fefc3a7d6a0041` |
 | [dtoa-short](https://crates.io/crates/dtoa-short/0.3.5) | 0.3.5 | MPL-2.0 | `4b89d4518bd135ab` |
@@ -181,7 +181,7 @@ python tools/build_license_inventory.py --repo . --cargo-metadata $licenseMetada
 | [once_cell](https://crates.io/crates/once_cell/1.21.4) | 1.21.4 | MIT OR Apache-2.0 | `954f335b8baf5e1a`, `30fefc3a7d6a0041` |
 | [opaque-debug](https://crates.io/crates/opaque-debug/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | `e8541ea93f027a6c`, `7873dbb4b8660923` |
 | [openssl-sys](https://crates.io/crates/openssl-sys/0.9.118) | 0.9.118 | MIT | `84e1bbfebd74e419` |
-| [option-ext](https://crates.io/crates/option-ext/0.2.0) | 0.2.0 | MPL-2.0 | `fb72181dd02473b6` |
+| [option-ext](https://crates.io/crates/option-ext/0.2.0) | 0.2.0 | MPL-2.0 | `86cf9656479f1edb` |
 | [p256](https://crates.io/crates/p256/0.13.2) | 0.13.2 | Apache-2.0 OR MIT | `e8541ea93f027a6c`, `8a87674755cec4fe` |
 | [p384](https://crates.io/crates/p384/0.13.1) | 0.13.1 | Apache-2.0 OR MIT | `e8541ea93f027a6c`, `ee25a6da6cea276f` |
 | [p521](https://crates.io/crates/p521/0.13.3) | 0.13.3 | Apache-2.0 OR MIT | `e8541ea93f027a6c`, `ea3358adfd416b24` |
@@ -231,7 +231,7 @@ python tools/build_license_inventory.py --repo . --cargo-metadata $licenseMetada
 | [schemars_derive](https://crates.io/crates/schemars_derive/0.8.22) | 0.8.22 | MIT | `1ddb39b2b497012f` |
 | [scopeguard](https://crates.io/crates/scopeguard/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | `954f335b8baf5e1a`, `1a6aa2616e740569` |
 | [sec1](https://crates.io/crates/sec1/0.7.3) | 0.7.3 | Apache-2.0 OR MIT | `e8541ea93f027a6c`, `aaf07745e8e4cbe1` |
-| [selectors](https://crates.io/crates/selectors/0.38.0) | 0.38.0 | MPL-2.0 | `c76f740d1521b9be` · [upstream](https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt) |
+| [selectors](https://crates.io/crates/selectors/0.38.0) | 0.38.0 | MPL-2.0 | `4b89d4518bd135ab` · [upstream](https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt) |
 | [semver](https://crates.io/crates/semver/1.0.28) | 1.0.28 | MIT OR Apache-2.0 | `85ad950cce8752f7`, `30fefc3a7d6a0041` |
 | [serde](https://crates.io/crates/serde/1.0.229) | 1.0.229 | MIT OR Apache-2.0 | `85ad950cce8752f7`, `30fefc3a7d6a0041` |
 | [serde-untagged](https://crates.io/crates/serde-untagged/0.1.9) | 0.1.9 | MIT OR Apache-2.0 | `85ad950cce8752f7`, `30fefc3a7d6a0041` |
@@ -345,7 +345,7 @@ python tools/build_license_inventory.py --repo . --cargo-metadata $licenseMetada
 | [zerovec](https://crates.io/crates/zerovec/0.11.9) | 0.11.9 | Unicode-3.0 | `cde87abe221f413f` |
 | [zerovec-derive](https://crates.io/crates/zerovec-derive/0.11.7) | 0.11.7 | Unicode-3.0 | `cde87abe221f413f` |
 | [zip](https://crates.io/crates/zip/9.5.1) | 9.5.1 | MIT | `6ac8711fb340c62c` |
-| [zlib-rs](https://crates.io/crates/zlib-rs/0.6.8) | 0.6.8 | Zlib | `1a7d409d51427f4f` |
+| [zlib-rs](https://crates.io/crates/zlib-rs/0.6.8) | 0.6.8 | Zlib | `6ddf0fba55d4ce67` |
 | [zmij](https://crates.io/crates/zmij/1.0.23) | 1.0.23 | MIT | `30fefc3a7d6a0041` |
 
 ### JavaScript
