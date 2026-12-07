@@ -18,31 +18,32 @@ VEXSSH project code is available under the [MIT License](LICENSE). Third-party c
 
 ## Preview
 
-Screenshots from RC8 with sample connections.
+Screenshots from the VEXSSH 1.3.1 development workspace using demo data.
 
 ### Saved hosts
 
-![VEXSSH Hosts view in dark mode, showing five sample connections and the workspace sidebar](docs/vexssh-workspace.png)
+![VEXSSH Hosts with saved SSH and SQLite profiles, environment tags, and recent transfers](docs/vexssh-workspace.png)
 
-*Hosts view with sample connections for Ubuntu Server, Debian Server, Raspberry Pi, Proxmox, and Home Assistant.*
+<details>
+<summary>Terminal, SFTP, Databases and Serial screenshots</summary>
 
 ### SSH terminal
 
-![VEXSSH terminal connected to a sample Ubuntu server](docs/vexssh-terminal.png)
+![VEXSSH SSH terminal with the Remote files panel open alongside a sample shell](docs/vexssh-terminal.png)
 
 ### SFTP file manager
 
-![VEXSSH file manager with local files on the left and files on the Ubuntu server on the right](docs/vexssh-sftp.png)
+![VEXSSH file manager showing local and remote directories side by side](docs/vexssh-sftp.png)
 
 ### Databases
 
-![VEXSSH Databases view showing a SQLite connection, three tables, a SQL query, and four result rows](docs/vexssh-databases.png)
-
-*Database workspace with a sample SQLite inventory.*
+![VEXSSH Database editor with a SQLite inventory, schema browser, SQL query, and five results](docs/vexssh-databases.png)
 
 ### Serial console
 
 ![VEXSSH serial console displaying demo router output on COM7 at 115200 bps](docs/vexssh-serial.png)
+
+</details>
 
 ## What it does
 
