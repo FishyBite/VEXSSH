@@ -86,3 +86,16 @@ Case-insensitive old-name matches in tracked text at audit time. The installer A
 - `gitleaks git --redact=100 --log-opts='--all'` scanned 56 commits and surfaced six private-key pattern matches at `security.rs:392,447,465` in `a0c2f823` and `a2711375`. Reviewed as key-format detection or malformed test input. No live key material was confirmed. An absence of matches is not proof that history contains no secrets.
 - `npm audit --json` returned zero advisories for the baseline lockfile on this run. `cargo audit --version` reported the tool missing initially. Results of a later RustSec check must be distinguished from this baseline.
 - Baseline `cargo fmt -- --check` failed with 154 formatting locations. Existing test files include browser fixtures, native Windows and localhost integrations, and Rust, TypeScript, Go and Python unit tests. `SECURITY.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, issue templates, Dependabot, regular build CI, and an automatic executable release workflow were absent.
+
+### RustSec follow-up
+
+`cargo audit --file src-tauri/Cargo.lock --json` found seven package advisories in the baseline lockfile. Applicability to Windows VEXSSH was assessed separately from package presence. No attempt was made to reproduce a vulnerability.
+
+| Severity for triage | Advisory | Proposed remediation |
+| --- | --- | --- |
+| High | `RUSTSEC-2026-0459`, bundled SQLite | Upgrade `rusqlite` to a line with patched `libsqlite3-sys` and verify reopening older database files. |
+| Medium | `RUSTSEC-2026-0649` and `RUSTSEC-2026-0592`, JSON and URL parsing | Apply compatible patches and re-run the desktop boundary and profile tests. |
+| Medium | `RUSTSEC-2026-0594`, cookie crypto | Check whether a compatible patch is available. The advisory involves process forking, which is UNVERIFIED for this Windows application path. |
+| Medium | `RUSTSEC-2026-0387`, `RUSTSEC-2026-0620`, and `RUSTSEC-2023-0071`, crypto dependencies | Evaluate compatible upgrades without changing identity formats. Runtime reachability of the affected arithmetic/operations is UNVERIFIED. |
+
+Additional warnings cover unmaintained `chrono` and `proc-macro-error`, an unsoundness advisory for `glib` in the cross-platform lockfile, and a yanked `pin-project-lite` patch. The strict Clippy baseline reports four lints across `updates.rs` and `ssh_config_import.rs`. TypeScript, production Vite and the 144 frontend tests passed.
