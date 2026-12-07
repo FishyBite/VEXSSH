@@ -89,7 +89,8 @@ try {
     Copy-Item -LiteralPath $program.FullName -Destination $portable
     & $InnoCompiler /Q "/O$stage" /DOnlineSetup=1 "/DAppBinary=$portable" "/DWebViewInstaller=$WebViewBootstrapper" tools/windows/setup.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
-    Assert-Version (Get-Item -LiteralPath $installer).VersionInfo.ProductVersion 'Online Setup'
+    # The Inno version resource right-pads its version text.
+    Assert-Version (Get-Item -LiteralPath $installer).VersionInfo.ProductVersion.TrimEnd() 'Online Setup'
     $licenses = @('THIRD_PARTY_LICENSES.md', 'THIRD_PARTY_NOTICES.txt')
     Copy-Item -LiteralPath $licenses -Destination $stage
     $files = @($installer, $portable) + @($licenses | ForEach-Object { Join-Path $stage $_ })
