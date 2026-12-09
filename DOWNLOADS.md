@@ -4,7 +4,22 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.3.1 · Latest download
+## 1.3.2 · Latest download
+
+09 December 2026
+
+**Fixed**
+
+- When GitHub limits update checks, VEXSSH reads the project's public stable release index and waits before querying the API again. Settings also provides a direct link to GitHub Releases.
+- Stable and release-candidate publication can resume a partially uploaded draft and verify each Windows download before publishing.
+
+**Security**
+
+- Update the Rust libraries used to read and generate OpenSSH keys and verify update signatures. This resolves the RSA, curve25519-dalek and crypto-bigint advisories reported for the 1.3.1 lockfile.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.2/VEXSSH-1.3.2-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.2/VEXSSH-1.3.2-Windows-x64-Portable.exe) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.2/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.2)
+
+## 1.3.1
 
 09 December 2026
 
