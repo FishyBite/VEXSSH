@@ -17,7 +17,7 @@ function measure(handle: HTMLDivElement) {
   return { area, axis, vertical, min: Math.ceil(min), max: Math.max(Math.ceil(min), Math.floor(max)), size: Math.round(panel.getBoundingClientRect()[dimension]) };
 }
 
-export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> }) {
+export function DrawerResizeHandle({ sizes, onCommit }: { sizes: RefObject<DrawerSizes>; onCommit?: (value: DrawerSizes) => void }) {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; axis: Axis; start: number; size: number } | null>(null);
   const [value, setValue] = useState({ vertical: true, min: 0, max: 100, size: 50 });
@@ -58,6 +58,7 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
   function finish(node: HTMLDivElement, id: number) {
     if (drag.current?.id !== id) return;
     drag.current = null;
+    onCommit?.({...sizes.current});
     delete node.dataset.dragging;
     if (node.hasPointerCapture(id)) node.releasePointerCapture(id);
   }
@@ -67,7 +68,7 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
       aria-orientation={value.vertical ? "vertical" : "horizontal"}
       aria-valuemin={value.min} aria-valuemax={value.max} aria-valuenow={value.size} aria-valuetext={value.size + " pixels"}
       title="Drag to resize · Double-click to reset"
-      onDoubleClick={() => setSize()}
+      onDoubleClick={() => { setSize(); onCommit?.({...sizes.current}); }}
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary) return;
         event.preventDefault();
@@ -95,6 +96,7 @@ export function DrawerResizeHandle({ sizes }: { sizes: RefObject<DrawerSizes> })
         if (!["Home", wider, narrower].includes(event.key)) return;
         event.preventDefault();
         setSize(event.key === "Home" ? undefined : size + (event.key === wider ? 16 : -16));
+        onCommit?.({...sizes.current});
       }}
     />
   );

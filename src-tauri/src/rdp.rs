@@ -82,6 +82,7 @@ mod native {
             server: *const u16,
             port: i32,
             clipboard: i32,
+            drive: u16,
             clipboard_enabled: *mut i32,
             worker: *mut *mut c_void,
         ) -> i32;
@@ -175,6 +176,16 @@ mod native {
             None => -1,
             Some(value) => i32::from(value.as_bool().ok_or("Invalid clipboard setting.")?),
         };
+        let drive = match payload.get("sharedDrive") {
+            None | Some(Value::Null) => 0u16,
+            Some(value) => {
+                let letter = value.as_str().ok_or("Invalid shared drive.")?.as_bytes();
+                if letter.len() != 1 || !letter[0].is_ascii_uppercase() {
+                    return Err("Choose one Windows drive letter.".into());
+                }
+                u16::from(letter[0])
+            }
+        };
         let shell = app.clone();
         let session = Arc::new(Mutex::new(Session::default()));
         let mut state = session.lock().map_err(|e| e.to_string())?;
@@ -209,6 +220,7 @@ mod native {
                         server.as_ptr(),
                         i32::from(port),
                         clipboard,
+                        drive,
                         &mut clipboard_enabled,
                         &mut worker,
                     )
@@ -271,6 +283,13 @@ mod native {
                 close(app, id, session)?;
             }
             return Ok(Value::Null);
+        }
+        if action == "rdp_drives" {
+            let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+            return Ok(json!((b'A'..=b'Z')
+                .filter(|c| mask & (1u32 << (c - b'A')) != 0)
+                .map(|c| char::from(c).to_string())
+                .collect::<Vec<_>>()));
         }
         let id = Uuid::parse_str(crate::required(&payload, "id")?)
             .map_err(|_| "Invalid Remote Desktop tab ID.")?;

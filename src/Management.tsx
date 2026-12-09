@@ -35,9 +35,10 @@ import type { IdentityInspection } from "./authentication";
 import { request } from "./api";
 import { flushLibraryEdits } from "./configLibraries";
 import { writeClipboardText } from "./clipboard";
-import { filteredShortcuts, shortcutMatches, viewShortcut, viewShortcuts } from "./sessionShortcuts";
+import { bindingKeys, shortcutChoices, shortcutDefaults, type ShortcutAction, filteredShortcuts, shortcutMatches, viewShortcut, viewShortcuts } from "./sessionShortcuts";
 import { snippetAvailable } from "./snippetScope";
 import { version as appVersion } from "../package.json";
+import { ProfileExchange } from "./ProfileExchange";
 import { UpdatesPanel } from "./UpdatesPanel";
 import {
   Button,
@@ -1066,7 +1067,8 @@ export function SettingsView({
   const terminalCategory = useRef<HTMLButtonElement>(null);
   const [changes, setChanges] = useState<Partial<Settings>>({});
   const draft = { ...config.settings, ...changes };
-  const matchingShortcuts = filteredShortcuts(shortcutFilter);
+  const matchingShortcuts = filteredShortcuts(shortcutFilter, draft.shortcuts);
+  const shortcutKeys = bindingKeys(draft.shortcuts);
   const showSessionShortcut = shortcutMatches("Switch Terminal / SFTP", viewShortcut(draft.sessionViewShortcut), shortcutFilter);
   let previewPalette = draft.terminalTheme;
   if (draft.followAppTheme) {
@@ -1078,7 +1080,7 @@ export function SettingsView({
     }
   }
   const palette = getTerminalTheme(previewPalette);
-  const previewColors = getTerminalTheme(previewPalette, draft.terminalForeground);
+  const previewColors = getTerminalTheme(previewPalette, draft.terminalForeground, draft.terminalCursorColor, draft.terminalSelectionColor);
   const invalidForeground = !!draft.terminalForeground && !validTerminalForeground(draft.terminalForeground);
   const invalidTransferLimit = !validSftpLimit(draft.sftpUploadLimitKiB) || !validSftpLimit(draft.sftpDownloadLimitKiB);
   const [busy, setBusy] = useState(false);
@@ -1220,7 +1222,14 @@ export function SettingsView({
                   </button>
                 ))}
               </div>
+              <div className="workspace-color-preview theme-swatch" data-app-theme={draft.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : draft.theme}
+                role="img" aria-label="Workspace preview with sidebar, terminal tab and remote files">
+                <span className="sample-sidebar">Hosts<br/>Files</span>
+                <div><strong>Terminal</strong><code style={{ background: previewColors.background, color: previewColors.foreground, fontFamily: draft.fontFamily }}>$ ls /srv</code></div>
+                <div><strong>SFTP</strong><code>logs/</code></div>
+              </div>
               <div className="appearance-controls">
+                <label className="checkbox-field"><input type="checkbox" checked={!!draft.reduceMotion} onChange={event => set("reduceMotion", event.target.checked)} />Reduce interface motion</label>
                 <Field label="Interface density"><select value={draft.uiDensity || "comfortable"} onChange={e => set("uiDensity", e.target.value === "compact" ? "compact" : "comfortable")}>
                   <option value="comfortable">Comfortable</option><option value="compact">Compact</option>
                 </select></Field>
@@ -1316,6 +1325,10 @@ export function SettingsView({
               <TerminalTextColor value={draft.terminalForeground}
                 fallback={palette.foreground!} background={palette.background!} resetLabel="Reset to theme color"
                 onChange={color => set("terminalForeground", color)} />
+              {([["terminalCursorColor", "Cursor color", palette.cursor], ["terminalSelectionColor", "Selection color", palette.selectionBackground]] as const).map(([key, label, fallback]) =>
+                <Field label={label} key={key}><div className="toolbar"><input type="color" aria-label={label}
+                  value={draft[key] || fallback} onChange={event => set(key, event.target.value)}/>
+                  <Button disabled={!draft[key]} onClick={() => set(key, undefined)}>Use palette</Button></div></Field>)}
               <TerminalPreview colors={previewColors} fontFamily={draft.fontFamily}
                 fontSize={draft.fontSize} cursorStyle={draft.cursorStyle} />
               <p className="field-note span-2">
@@ -1485,6 +1498,11 @@ export function SettingsView({
                 <input type="search" placeholder="Filter by action or key…" value={shortcutFilter}
                   onChange={event => setShortcutFilter(event.target.value)} />
               </Field>
+              {(Object.keys(shortcutDefaults) as ShortcutAction[]).filter(action => shortcutMatches(shortcutDefaults[action][0], "Ctrl+Shift+" + shortcutKeys[action], shortcutFilter)).map(action =>
+                <Field key={action} label={shortcutDefaults[action][0]}><select value={shortcutKeys[action]}
+                  onChange={e => set("shortcuts", {...shortcutKeys, [action]: e.target.value})}>
+                  {shortcutChoices.map(k => <option key={k} disabled={Object.entries(shortcutKeys).some(([other, used]) => other !== action && used === k)} value={k}>Ctrl+Shift+{k}</option>)}
+                </select></Field>)}
               {showSessionShortcut && <Field label="Switch Terminal / SFTP">
                 <select value={viewShortcut(draft.sessionViewShortcut)}
                   onChange={(event) => set("sessionViewShortcut", viewShortcut(event.target.value))}>
@@ -1492,7 +1510,7 @@ export function SettingsView({
                 </select>
               </Field>}
               <div className="shortcut-list">
-              {matchingShortcuts.map(([label, key]) => (
+              {matchingShortcuts.filter(([label]) => !Object.values(shortcutDefaults).some(([name]) => name === label)).map(([label, key]) => (
                 <div key={label}>
                   <span>{label}</span>
                   <kbd>{key}</kbd>
@@ -1510,6 +1528,7 @@ export function SettingsView({
                 Restore tabs and layout when VEXSSH opens
               </label>
               <p>Restored tabs wait for you to connect. Credentials, terminal output, and commands are not saved with the layout.</p>
+              <ProfileExchange config={config} workspace={workspace} reload={reload} notify={notify}/>
               <h3>Configuration backup</h3>
               <p>
                 Export hosts, groups, snippets, workspace settings, and terminal

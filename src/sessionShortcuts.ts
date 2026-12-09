@@ -12,6 +12,21 @@ export function shouldPasteOnRightClick(
     !event.metaKey && event.shiftKey === (preference === "menu");
 }
 
+export const shortcutDefaults = {
+  palette: ["Command palette", "P"],
+  quick: ["Quick connect / new terminal", "T"],
+  close: ["Close terminal", "W"],
+  search: ["Search terminal output", "F"],
+} as const;
+export type ShortcutAction = keyof typeof shortcutDefaults;
+export type ShortcutMap = Partial<Record<ShortcutAction, string>>;
+export const shortcutChoices = ["P", "T", "W", "F", "G", "I", "L", "M", "N", "O", "R", "U", "Z"] as const;
+export function bindingKeys(saved?: ShortcutMap): Record<ShortcutAction, string> {
+  const actions = Object.keys(shortcutDefaults) as ShortcutAction[];
+  const keys = actions.map(action => saved?.[action] ?? shortcutDefaults[action][1]);
+  const valid = new Set(keys).size === keys.length && keys.every(k => shortcutChoices.some(c => c === k));
+  return Object.fromEntries(actions.map((action, i) => [action, valid ? keys[i] : shortcutDefaults[action][1]])) as Record<ShortcutAction, string>;
+}
 const shortcuts = [
   ["Quick connect / new terminal", "Ctrl+Shift+T"],
   ["Close terminal", "Ctrl+Shift+W"],
@@ -48,8 +63,12 @@ export function shortcutMatches(label: string, keys: string, filter: string) {
   return normalize(label + " " + keys).includes(normalize(filter));
 }
 
-export function filteredShortcuts(filter: string) {
-  return shortcuts.filter(([label, keys]) => shortcutMatches(label, keys, filter));
+export function filteredShortcuts(filter: string, bindings?: ShortcutMap) {
+  const keys = bindingKeys(bindings);
+  return shortcuts.map(([label, original]) => {
+    const action = (Object.keys(shortcutDefaults) as ShortcutAction[]).find(a => shortcutDefaults[a][0] === label);
+    return [label, action ? "Ctrl+Shift+" + keys[action] : original] as const;
+  }).filter(([label, chord]) => shortcutMatches(label, chord, filter));
 }
 
 export function viewShortcut(value: unknown): ViewShortcut {

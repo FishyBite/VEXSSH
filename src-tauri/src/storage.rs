@@ -104,7 +104,7 @@ impl AppState {
     pub fn config(&self) -> Result<Value, String> {
         Self::load_config(&self.db()?)
     }
-    fn load_config(db: &Connection) -> Result<Value, String> {
+    pub(crate) fn load_config(db: &Connection) -> Result<Value, String> {
         let value = db.query_row("SELECT data FROM configuration WHERE id=1", [], |row| {
             row.get::<_, String>(0)
         });
@@ -331,7 +331,7 @@ impl AppState {
     }
 }
 
-fn validate_library(key: &str, value: &Value) -> Result<(), String> {
+pub(crate) fn validate_library(key: &str, value: &Value) -> Result<(), String> {
     if key.len() > 2048 || key.chars().any(char::is_control) {
         return Err("Invalid library key".into());
     }
@@ -344,6 +344,7 @@ fn validate_library(key: &str, value: &Value) -> Result<(), String> {
             "db.history.v1.",
             "db.profiles.v1.",
             "hosts.activity.v1.",
+            "workspace.projects.v1.",
         ]
         .iter()
         .any(|prefix| key.starts_with(prefix))
@@ -374,6 +375,32 @@ fn validate_library(key: &str, value: &Value) -> Result<(), String> {
                     || chrono::DateTime::parse_from_rfc3339(crate::required(entry, "at")?).is_err())
             {
                 return Err("Invalid profile activity record".into());
+            }
+            if key.starts_with("workspace.projects.v1.") {
+                let items = entry["items"]
+                    .as_array()
+                    .filter(|items| !items.is_empty() && items.len() <= 24)
+                    .ok_or("A launch set must have between one and 24 connections")?;
+                let mut seen = std::collections::HashSet::new();
+                if entry.as_object().is_none_or(|fields| fields.len() != 3)
+                    || entries.len() > 500
+                    || crate::required(entry, "name")?.chars().count() > 60
+                {
+                    return Err("Invalid workspace project".into());
+                }
+                for item in items {
+                    let kind = crate::required(item, "kind")?;
+                    let profile = crate::required(item, "profile")?;
+                    if !matches!(kind, "ssh" | "sftp" | "rdp" | "db" | "serial" | "local")
+                        || profile.len() > 160
+                        || profile.chars().any(char::is_control)
+                        || (kind == "local" && !matches!(profile, "powershell" | "cmd" | "wsl"))
+                        || item.as_object().is_none_or(|fields| fields.len() != 2)
+                        || !seen.insert((kind, profile))
+                    {
+                        return Err("Invalid project connection".into());
+                    }
+                }
             }
             if key.starts_with("db.history.v1.") {
                 crate::required(entry, "at")?;
@@ -423,7 +450,7 @@ fn validate_library(key: &str, value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_config(value: &mut Value) -> Result<(), String> {
+pub(crate) fn validate_config(value: &mut Value) -> Result<(), String> {
     if let Some(hosts) = value["hosts"].as_array() {
         for host in hosts {
             crate::terminal_tools::validate_profile(host)?;

@@ -118,7 +118,7 @@ pub fn remote_regular(sftp: &Sftp, path: &Path) -> Result<FileStat, String> {
     Ok(stat)
 }
 
-fn read_bytes(mut reader: impl Read) -> Result<Vec<u8>, String> {
+fn bounded_bytes(mut reader: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     (&mut reader)
         .take(EDIT_LIMIT + 1)
@@ -127,13 +127,18 @@ fn read_bytes(mut reader: impl Read) -> Result<Vec<u8>, String> {
     if bytes.len() as u64 > EDIT_LIMIT {
         return Err("Text editor supports files up to 4 MiB".into());
     }
+    Ok(bytes)
+}
+
+fn read_bytes(reader: impl Read) -> Result<Vec<u8>, String> {
+    let bytes = bounded_bytes(reader)?;
     if bytes.contains(&0) {
         return Err("This file contains binary data".into());
     }
     Ok(bytes)
 }
 
-pub fn local_bytes(path: &Path) -> Result<Vec<u8>, String> {
+fn local_file(path: &Path) -> Result<fs::File, String> {
     if !fs::symlink_metadata(path)
         .map_err(|e| e.to_string())?
         .file_type()
@@ -141,15 +146,23 @@ pub fn local_bytes(path: &Path) -> Result<Vec<u8>, String> {
     {
         return Err("Choose a regular file".into());
     }
-    read_bytes(fs::File::open(path).map_err(|e| e.to_string())?)
+    fs::File::open(path).map_err(|e| e.to_string())
 }
 
-pub fn remote_bytes(sftp: &Sftp, path: &Path) -> Result<Vec<u8>, String> {
+pub fn local_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    read_bytes(local_file(path)?)
+}
+
+fn remote_file(sftp: &Sftp, path: &Path) -> Result<ssh2::File, String> {
     let stat = remote_regular(sftp, path)?;
     if stat.size.unwrap_or(0) > EDIT_LIMIT {
         return Err("Text editor supports files up to 4 MiB".into());
     }
-    read_bytes(sftp.open(path).map_err(|e| e.to_string())?)
+    sftp.open(path).map_err(|e| e.to_string())
+}
+
+pub fn remote_bytes(sftp: &Sftp, path: &Path) -> Result<Vec<u8>, String> {
+    read_bytes(remote_file(sftp, path)?)
 }
 
 pub(crate) fn preview_remote_path(sftp: &Sftp, path: &str) -> Result<Value, String> {
@@ -333,7 +346,7 @@ fn replace_remote_revision(
             .map_err(|e| e.to_string())?;
         file.write_all(bytes).map_err(|e| e.to_string())?;
         file.close().map_err(|e| e.to_string())?;
-        ensure_revision(&remote_bytes(sftp, path)?, expected)?;
+        ensure_revision(&bounded_bytes(remote_file(sftp, path)?)?, expected)?;
         atomic_remote_rename(session, &temp, path)
     })();
     if result.is_err() {
@@ -353,7 +366,7 @@ pub fn save_remote(
     if content.len() as u64 > EDIT_LIMIT {
         return Err("Text editor supports files up to 4 MiB".into());
     }
-    let original = remote_bytes(sftp, path)?;
+    let original = bounded_bytes(remote_file(sftp, path)?)?;
     ensure_revision(&original, expected)?;
     let mode = (remote_regular(sftp, path)?.perm.unwrap_or(0o600) & 0o777) as i32;
     let backup_path = format!(
@@ -375,6 +388,24 @@ pub fn save_remote(
     }
     replace_remote_revision(session, sftp, path, content, mode, expected)?;
     Ok(json!({"revision":revision(content),"backupPath":if backup{Some(backup_path)}else{None}}))
+}
+
+pub(crate) fn upload_local_save(
+    session: &Session,
+    sftp: &Sftp,
+    path: &Path,
+    payload: &Value,
+) -> Result<Value, String> {
+    let bytes = bounded_bytes(local_file(Path::new(text(payload, "localPath")?))?)?;
+    ensure_revision(&bytes, text(payload, "localRevision")?)?;
+    save_remote(
+        session,
+        sftp,
+        path,
+        &bytes,
+        text(payload, "remoteRevision")?,
+        true,
+    )
 }
 
 fn save_local(path: &Path, content: &[u8], expected: &str, backup: bool) -> Result<Value, String> {
@@ -457,6 +488,7 @@ fn local_action(action: &str, payload: &Value, path: &Path) -> Result<Value, Str
     match action {
         "file_list" => list_local(path),
         "file_read" => editor_result(&path.to_string_lossy(), local_bytes(path)?),
+        "file_watch_revision" => Ok(json!(revision(&bounded_bytes(local_file(path)?)?))),
         "file_preview_image" => {
             let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
             if !meta.is_file() {
@@ -541,6 +573,8 @@ pub fn dispatch(
     let sftp = session.sftp().map_err(|e| e.to_string())?;
     match action {
         "file_preview_path" => preview_remote_path(&sftp, path_text),
+        "file_watch_revision" => Ok(json!(revision(&bounded_bytes(remote_file(&sftp, path)?)?))),
+        "file_watch_upload" => upload_local_save(&session, &sftp, path, &payload),
         "file_list" => {
             let canonical = sftp.realpath(path).map_err(|error| -> String {
                 match error.code() {

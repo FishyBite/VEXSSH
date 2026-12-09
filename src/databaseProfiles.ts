@@ -32,6 +32,7 @@ export const presets: Preset[] = [
 export const presetGroups = [...new Set(presets.map(preset => preset.group))];
 
 export interface DatabaseProfile {
+  importedFromId?: string;
   createdAt?: string;
   id: string;
   name: string;
@@ -66,6 +67,7 @@ export function cleanProfile(input: unknown): DatabaseProfile | null {
   const preset = presets.find(candidate => candidate.id === entry.presetId);
   if (!preset || typeof entry.id !== "string" || !/^[\w-]{1,100}$/.test(entry.id)) return null;
   const result = newProfile(preset, entry.id);
+  if (typeof entry.importedFromId === "string" && /^[\w-]{1,100}$/.test(entry.importedFromId)) result.importedFromId = entry.importedFromId;
   if (typeof entry.createdAt === "string" && Number.isFinite(Date.parse(entry.createdAt))) result.createdAt = entry.createdAt;
   for (const key of ["name", "host", "username", "database", "path", "authSource", "sshHostId"] as const) {
     if (typeof entry[key] === "string") result[key] = entry[key].trim();

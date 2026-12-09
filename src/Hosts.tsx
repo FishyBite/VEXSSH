@@ -37,6 +37,8 @@ import {
   Confirm,
   clockDate,
 } from "./ui";
+import { MachineCards, WorkspaceLaunchpad } from "./WorkspaceLaunchpad";
+import { projectTargets, type ProjectItem } from "./workspaceProjects";
 import { ConnectionCard, databaseAddress, serverAddress } from "./ConnectionCard";
 import { request } from "./api";
 import { AuthenticationFields } from "./AuthenticationFields";
@@ -44,6 +46,7 @@ import { HostForwards } from "./HostForwards";
 import { authenticationChoice } from "./authentication";
 import { EnvironmentBadge, environmentNames } from "./EnvironmentBadge";
 import { HostMark } from "./HostIdentity";
+import { DiagnosticAction, HostDiagnostics, type DiagnosticHost } from "./HostDiagnostics";
 import { RdpCard, RdpProfileDialog } from "./RdpProfile";
 import { SshConfigImport } from "./SshConfigImportDialog";
 import "./host-filter.css";
@@ -66,6 +69,7 @@ type Props = {
   onEditRequestConsumed: () => void;
   transfers: Transfer[];
   onOpenTransfers: () => void;
+  launchProject: (items:ProjectItem[], name:string) => void;
 };
 export function Hosts({
   config,
@@ -84,15 +88,18 @@ export function Hosts({
   onEditRequestConsumed,
   transfers,
   onOpenTransfers,
+  launchProject,
 }: Props) {
   const [search, setSearch] = useState("");
   const [environmentFilter, setEnvironmentFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [machines, setMachines] = useState(false);
   const [sort, setSort] = useState("saved");
   const [grouped, setGrouped] = useState(false);
   const activity = new Map(useHostActivity(workspace).map(entry => [entry.id, entry.at]));
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
   const [editor, setEditor] = useState<Host | null | undefined>(undefined);
+  const [checking, setChecking] = useState<DiagnosticHost|null>(null);
   const [deleting, setDeleting] = useState<Host | null>(null);
   const [desktopEditor, setDesktopEditor] = useState<RdpProfile | null | undefined>(undefined);
   const [deletingDesktop, setDeletingDesktop] = useState<RdpProfile | null>(null);
@@ -115,7 +122,7 @@ export function Hosts({
     <IconButton label={`Edit ${name}`} onClick={edit}><Pencil size={14}/></IconButton>;
   const [bulkDelete, setBulkDelete] = useState(false);
   useEffect(() => {
-    setGroup("");
+    setGroup(""); setMachines(false);
     setEnvironmentFilter(""); setTagFilter(""); setClosedGroups([]);
     setSelected([]); setBulkAction(null);
   }, [workspace, view]);
@@ -154,6 +161,14 @@ export function Hosts({
   const databases = showProfiles ? databaseProfiles.filter(p => matches(p.name, databaseAddress(p), p.database, "Database DB", presetFor(p).title) &&
     (!environmentFilter || (environmentFilter === "production" && p.production))) : [];
   const hostCount = hosts.length + desktops.length + serial.length + databases.length;
+  const targets = projectTargets(workspace, config.hosts, config.rdpProfiles ?? [], databaseProfiles, serialProfiles);
+  const machineTargets = targets.filter(t => {
+    if (t.kind === "local") return !tagFilter && !group && !environmentFilter;
+    if (t.kind === "db") return databases.some(p => p.id === t.profile);
+    if (t.kind === "rdp") return desktops.some(p => p.id === t.profile);
+    if (t.kind === "serial") return serial.some(p => p.id === t.profile);
+    return visibleIds.has(t.profile);
+  });
   const update = async (h: Host) => {
     await save({
       ...config,
@@ -196,6 +211,7 @@ export function Hosts({
                 : view
         }
       >
+        {view === "Hosts" && <WorkspaceLaunchpad key={workspace} workspace={workspace} targets={targets} launch={launchProject} notify={notify}/>}
         {view === "Hosts" && <SshConfigImport config={config} workspace={workspace} save={save} notify={notify}/>}
         <Button
           onClick={() => {
@@ -291,10 +307,11 @@ export function Hosts({
         </select>
         <Button aria-pressed={grouped} onClick={() => setGrouped(!grouped)}><FolderTreeIcon size={14}/>Group sections</Button>
         <div className="host-view-switch" role="group" aria-label="Hosts view">
-          {(["cards", "list"] as const).map(mode => <Button key={mode} aria-pressed={list === (mode === "list")}
-            onClick={() => void save({...config, settings: {...config.settings, hostView: mode}}).catch(e => notify(message(e), true))}>
+          {(["cards", "list"] as const).map(mode => <Button key={mode} aria-pressed={!machines && list === (mode === "list")}
+            onClick={() => {setMachines(false);void save({...config, settings: {...config.settings, hostView: mode}}).catch(e => notify(message(e), true));}}>
             {mode === "list" ? <List size={15}/> : <LayoutGrid size={15}/>} {mode === "list" ? "List" : "Cards"}
           </Button>)}
+          {view === "Hosts" && <Button aria-pressed={machines} onClick={() => {setMachines(true); setSelected([]);}}><Monitor size={15}/>Machines</Button>}
         </div>
         <span className="result-count">
           {hostCount} {hostCount === 1 ? "host" : "hosts"}
@@ -318,7 +335,7 @@ export function Hosts({
           </Button>
         </div>
       )}
-      {hostCount === 0 ? (
+      {view === "Hosts" && machines ? <MachineCards targets={machineTargets} search={search} launch={launchProject}/> : hostCount === 0 ? (
         <Empty
           icon={<Server size={30} strokeWidth={1.4} />}
           title={
@@ -373,6 +390,7 @@ export function Hosts({
                     <DropdownMenu.Item onSelect={() => setSelected(ids => ids.includes(h.id) ? ids.filter(id => id !== h.id) : [...ids, h.id])}>
                       <CheckSquare size={15} />{selected.includes(h.id) ? "Unselect host" : "Select host"}
                     </DropdownMenu.Item>
+                    <DiagnosticAction onSelect={() => setChecking({...h, kind:"ssh"})}/>
                     <DropdownMenu.Item onSelect={() => setEditor(h)}>
                       <Pencil size={15} />
                       Edit host
@@ -439,6 +457,7 @@ export function Hosts({
       )}
       {desktopEditor !== undefined && <RdpProfileDialog workspace={workspace} config={config} profile={desktopEditor}
         save={save} onConnect={connectDesktop} onClose={() => setDesktopEditor(undefined)}/>}
+      {checking && <HostDiagnostics host={checking} onClose={() => setChecking(null)}/>}
       <Confirm open={!!deletingDesktop} title="Delete Remote Desktop profile?"
         description={`Remove ${deletingDesktop?.name || "this profile"} from your saved desktops?`}
         danger confirmLabel="Delete" onClose={() => setDeletingDesktop(null)}

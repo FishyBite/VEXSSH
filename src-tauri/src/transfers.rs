@@ -25,10 +25,21 @@ mod resume;
 use conflict::{Choice, Conflict, Destination};
 use resume::Partial;
 
+#[derive(Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transfer {
     id: String,
+    #[serde(default)]
+    priority: Priority,
     session_id: String,
     #[serde(default)]
     tab_id: Option<String>,
@@ -95,6 +106,7 @@ struct JobControl {
 #[derive(Default)]
 struct Queue {
     running: usize,
+    waiting: Vec<(String, Priority)>,
     jobs: HashMap<String, JobControl>,
 }
 static QUEUE: OnceLock<(Mutex<Queue>, Condvar)> = OnceLock::new();
@@ -120,6 +132,15 @@ pub(crate) fn cancel_for_hosts(hosts: &std::collections::HashSet<String>) {
 }
 
 impl Queue {
+    fn next_waiting(&self) -> Option<&str> {
+        // Reverse first so equal priorities retain admission order.
+        self.waiting
+            .iter()
+            .rev()
+            .max_by_key(|(_, p)| p)
+            .map(|(id, _)| id.as_str())
+    }
+
     fn cancel_for_hosts(&self, hosts: &std::collections::HashSet<String>) {
         for job in self.jobs.values() {
             if job.route_hosts.iter().any(|host| hosts.contains(host)) {
@@ -973,6 +994,9 @@ fn enqueue(
         return Err("A transfer to this destination is already queued".into());
     }
     persist(state, &transfer)?;
+    queue_state
+        .waiting
+        .push((transfer.id.clone(), transfer.priority));
     queue_state.jobs.insert(
         transfer.id.clone(),
         JobControl {
@@ -997,15 +1021,26 @@ fn enqueue(
         .spawn(move || {
             let (lock, condition) = queue();
             let mut queue_state = lock.lock().unwrap_or_else(|p| p.into_inner());
-            while queue_state.running >= limit && !cancelled.load(Ordering::Acquire) {
+            while (queue_state.running >= limit
+                || queue_state.next_waiting() != Some(transfer.id.as_str()))
+                && !cancelled.load(Ordering::Acquire)
+            {
                 queue_state = condition
                     .wait(queue_state)
                     .unwrap_or_else(|p| p.into_inner());
+            }
+            if let Some(index) = queue_state
+                .waiting
+                .iter()
+                .position(|(id, _)| id == &transfer.id)
+            {
+                transfer.priority = queue_state.waiting.remove(index).1;
             }
             let active = !cancelled.load(Ordering::Acquire);
             if active {
                 queue_state.running += 1;
             }
+            condition.notify_all();
             drop(queue_state);
             let started = Instant::now();
             transfer.status = if active { "running" } else { "cancelled" }.into();
@@ -1040,6 +1075,7 @@ fn enqueue(
         });
     if let Err(error) = spawn {
         let mut queue_state = lock.lock().map_err(|e| e.to_string())?;
+        queue_state.waiting.retain(|(id, _)| id != &failed_id);
         queue_state.jobs.remove(&failed_id);
         condition.notify_all();
         let mut record = get_transfer(state, &failed_id)?;
@@ -1186,6 +1222,7 @@ pub fn dispatch(
                 app,
                 Transfer {
                     id: uuid::Uuid::new_v4().to_string(),
+                    priority: Priority::Normal,
                     session_id: session_id.into(),
                     tab_id: payload["tabId"].as_str().map(str::to_owned),
                     route_token: Some(binding.route_token()?),
@@ -1229,6 +1266,26 @@ pub fn dispatch(
                 },
                 false,
             )
+        }
+        "transfer_set_priority" => {
+            let id = files::text(&payload, "id")?;
+            let priority: Priority = serde_json::from_value(payload["priority"].clone())
+                .map_err(|_| "Choose Low, Normal, or High priority")?;
+            let (lock, condition) = queue();
+            let mut queue_state = lock.lock().map_err(|e| e.to_string())?;
+            let entry = queue_state
+                .waiting
+                .iter_mut()
+                .find(|(job, _)| job == id)
+                .ok_or("Only queued transfers can change priority")?;
+            let mut transfer = get_transfer(state, id)?;
+            transfer.priority = priority;
+            persist(state, &transfer)?;
+            entry.1 = priority;
+            condition.notify_all();
+            app.emit("transfer-progress", &transfer)
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
         }
         "transfer_cancel" => {
             let id = files::text(&payload, "id")?;
@@ -1307,6 +1364,24 @@ pub fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn waiting_priority_is_stable_and_applies_only_to_pending_jobs() {
+        let mut queue = Queue::default();
+        for (id, priority) in [
+            ("low", Priority::Low),
+            ("first", Priority::High),
+            ("normal", Priority::Normal),
+            ("second", Priority::High),
+        ] {
+            queue.waiting.push((id.into(), priority));
+        }
+        assert_eq!(queue.next_waiting(), Some("first"));
+        queue.waiting.remove(1);
+        assert_eq!(queue.next_waiting(), Some("second"));
+        queue.waiting[0].1 = Priority::High;
+        assert_eq!(queue.next_waiting(), Some("low"));
+    }
+
     #[test]
     fn workspace_removal_cancels_matching_transfer_routes_only() {
         let affected = uuid::Uuid::new_v4().to_string();

@@ -1,12 +1,15 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Monitor, Pencil, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
+import { request } from "./api";
+import { DiagnosticAction, HostDiagnostics } from "./HostDiagnostics";
 import { ConnectionCard, type ConnectionRow, serverAddress } from "./ConnectionCard";
 import { Button, IconButton, ErrorBox, Field, Modal } from "./ui";
 import { message, type Config, type RdpProfile } from "./types";
 
 export interface RdpOpenRequest {
   id: string;
+  onResult?: (error?: string) => void;
   profile: RdpProfile;
 }
 
@@ -18,14 +21,16 @@ export function RdpCard({ profile, onConnect, onEdit, onDelete, disabled, row }:
   disabled?: boolean;
   row?: ConnectionRow;
 }) {
-  return <ConnectionCard name={profile.name} address={serverAddress("", profile.hostname, profile.port)}
+  const [checking, setChecking] = useState(false);
+  return <><ConnectionCard name={profile.name} address={serverAddress("", profile.hostname, profile.port)}
     icon={<Monitor size={20}/>} method="RDP" label={`Connect to ${profile.name}`}
     row={row} disabled={disabled} onOpen={onConnect}
     quickActions={<IconButton label={`Edit ${profile.name}`} onClick={onEdit}><Pencil size={15}/></IconButton>}
     actions={<>
+      <DiagnosticAction onSelect={() => setChecking(true)}/>
       <DropdownMenu.Item onSelect={onEdit}><Pencil size={14}/>Edit profile</DropdownMenu.Item>
       <DropdownMenu.Item onSelect={onDelete}><Trash2 size={14}/>Delete profile</DropdownMenu.Item>
-    </>}/>;
+    </>}/>{checking && <HostDiagnostics host={{...profile,kind:"rdp"}} onClose={() => setChecking(false)}/>}</>;
 }
 
 export function RdpProfileDialog({ profile, workspace, config, save, onConnect, onClose }: {
@@ -40,6 +45,11 @@ export function RdpProfileDialog({ profile, workspace, config, save, onConnect, 
     createdAt: new Date().toISOString(),
     id: crypto.randomUUID(), workspaceId: workspace, name: "", hostname: "", port: 3389, fullscreen: true,
   });
+  const [drives, setDrives] = useState<string[]>([]);
+  useEffect(() => { let current = true;
+    void request<string[]>("rdp_drives").then(list => { if(current) setDrives(list); }).catch(() => {});
+    return () => {current=false;};
+  }, []);
   const [saveOnConnect, setSaveOnConnect] = useState(true);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -92,6 +102,12 @@ export function RdpProfileDialog({ profile, workspace, config, save, onConnect, 
           onChange={e => setDraft({...draft, redirectClipboard: e.target.value === "default" ? undefined : e.target.value === "true"})}>
           <option value="default">Windows default</option><option value="true">On</option><option value="false">Off</option>
         </select></Field>
+        <Field label="Share local drive"><select value={draft.sharedDrive || ""}
+          onChange={e=>setDraft({...draft,sharedDrive:e.target.value || undefined})}>
+          <option value="">Off</option>{Array.from(new Set([...drives,...(draft.sharedDrive?[draft.sharedDrive]:[])])).sort().map(drive=>
+            <option key={drive} value={drive}>{drive}: — entire drive</option>)}</select>
+          {draft.sharedDrive && <small>The remote desktop can read and write files on {draft.sharedDrive}: using your Windows permissions.</small>}
+        </Field>
         {!profile && <label className="checkbox-field span-2"><input type="checkbox" checked={saveOnConnect}
           onChange={e => setSaveOnConnect(e.target.checked)}/>Save to Hosts when connecting</label>}
         {error && <div className="span-2"><ErrorBox error={error}/></div>}

@@ -617,7 +617,12 @@ fn status(paths: &Paths) -> Result<Value, String> {
     )
 }
 
-pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value, String> {
+pub fn dispatch(
+    state: &AppState,
+    app: Option<&tauri::AppHandle>,
+    action: &str,
+    payload: Value,
+) -> Result<Value, String> {
     let paths = paths(state)?;
     if action == "updates_download_and_schedule" {
         let request: DownloadRequest = serde_json::from_value(payload)
@@ -635,7 +640,16 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
                 .map_err(|_| error("Update management is unavailable"))?;
             replaceable_stage(&paths, &parent)?
         };
-        let file = download::fetch(&version)?;
+        use tauri::Emitter;
+        let file = download::fetch(&version, |received, total| {
+            let Some(app) = app else {
+                return;
+            };
+            let _ = app.emit(
+                "update-download-progress",
+                json!({"tag": request.tag, "received": received, "total": total}),
+            );
+        })?;
         let package = read_package_file(file, current, &public_key()?)?;
         let _guard = UPDATE_LOCK
             .lock()
@@ -1498,15 +1512,16 @@ mod tests {
         assert!(!result.to_string().contains("FAKE-CREDENTIAL"));
         assert!(stage_path(&fixture.paths, "../../outside").is_err());
         let state = AppState::new(fixture.paths.root.parent().unwrap().to_path_buf()).unwrap();
-        dispatch(&state, "updates_cancel", json!({})).unwrap();
+        dispatch(&state, None, "updates_cancel", json!({})).unwrap();
         assert!(!fixture.paths.root.join("pending.json").exists());
         assert!(dispatch(
             &state,
+            None,
             "updates_prepare",
             json!({"path":"x", "target":"outside"})
         )
         .is_err());
-        assert!(dispatch(&state, "updates_install_on_exit", json!({})).is_err());
+        assert!(dispatch(&state, None, "updates_install_on_exit", json!({})).is_err());
         assert!(require_installed(&fixture.paths).is_err());
     }
 

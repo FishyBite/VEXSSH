@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CheckCircle2, PackageOpen, RefreshCw } from "lucide-react";
 import { version } from "../package.json";
-import { request } from "./api";
+import { request, subscribe } from "./api";
 import { message, formatBytes } from "./types";
 import { Button, ErrorBox } from "./ui";
 
@@ -17,10 +17,30 @@ interface UpdateStatus {
   pending: null | { version: string; size: number; sha256: string; installOnExit: boolean };
   lastResult?: { state: "installed" | "failed"; version: string; code: string; at: number } | null;
 }
+function ReleaseNotes({ notes }: { notes: string }) {
+  const blocks: { type: "heading" | "list" | "paragraph"; lines: string[] }[] = [];
+  for (const raw of notes.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const heading = /^#{1,6} +(.+)$/.exec(line);
+    const bullet = /^[-*+] +(.+)$/.exec(line);
+    const previous = blocks.at(-1);
+    if (bullet && previous?.type === "list") previous.lines.push(bullet[1]);
+    else blocks.push({ type: heading ? "heading" : bullet ? "list" : "paragraph", lines: [heading?.[1] ?? bullet?.[1] ?? line] });
+  }
+  const label = (line: string) => line.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*(.+?)\*\*|`([^`]+)`/g, "$1$2");
+  return <div className="release-notes">
+    {blocks.map(({ type, lines }, index) => type === "heading" ? <h4 key={index}>{label(lines[0])}</h4>
+      : type === "list" ? <ul key={index}>{lines.map((line, i) => <li key={i}>{label(line)}</li>)}</ul>
+      : <p key={index}>{label(lines[0])}</p>)}
+  </div>;
+}
+
 export function UpdatesPanel() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [progress, setProgress] = useState<{received: number; total: number | null} | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [release, setRelease] = useState<Awaited<ReturnType<typeof checkRelease>>>();
   const [onlineError, setOnlineError] = useState("");
@@ -30,6 +50,8 @@ export function UpdatesPanel() {
     if (controller.current || busy) return;
     const run = new AbortController();
     controller.current = run; setChecking(true); setOnlineError(""); setRelease(undefined);
+    setProgress(null);
+    let unsubscribe: (() => void) | undefined;
     const timer = window.setTimeout(() => run.abort(), 15000);
     try {
       const installation = status || await request<UpdateStatus>("updates_status");
@@ -39,12 +61,16 @@ export function UpdatesPanel() {
       setRelease(info);
       if (info.newer && installation.canInstall && !installation.canCancel && !installation.pending && !installation.pendingError) {
         setDownloading(true);
+        unsubscribe = await subscribe<{tag: string; received: number; total: number | null}>("update-download-progress", event => {
+          if (controller.current === run && event.tag === info.tag) setProgress(event);
+        }).catch(() => undefined);
+        if (controller.current !== run) return;
         const next = await request<UpdateStatus>("updates_download_and_schedule", {tag: info.tag});
         if (controller.current === run) setStatus(next);
       }
     }
     catch (e) { if (controller.current === run) setOnlineError(run.signal.aborted ? "GitHub did not respond in time." : message(e)); }
-    finally { window.clearTimeout(timer); if (controller.current === run) { controller.current = null; setChecking(false); setDownloading(false); } }
+    finally { unsubscribe?.(); window.clearTimeout(timer); if (controller.current === run) { controller.current = null; setChecking(false); setDownloading(false); } }
   };
   const [error, setError] = useState("");
   useEffect(() => {
@@ -80,9 +106,11 @@ export function UpdatesPanel() {
       </div><p aria-live="polite">{downloading ? "Downloading and verifying the signed Windows update…" : status?.canInstall === false
         ? "Check for a new portable build, then download it from GitHub Releases."
         : "Checking downloads any newer stable version. It installs when you close VEXSSH."}</p>
+      {downloading && <div className="update-bytes"><progress aria-label="Update download" max={progress?.total || undefined}
+        value={progress?.total ? progress.received : undefined}/><small>{progress ? formatBytes(progress.received) + (progress.total ? " / " + formatBytes(progress.total) : "") : "Connecting…"}</small></div>}
       <ErrorBox error={onlineError}/>
       {release && <section aria-live="polite"><h3>{release.newer ? "Update available" : "You’re up to date"} · {release.tag}</h3>
-        {release.notes && <pre className="release-notes">{release.notes}</pre>}
+        {release.notes && <ReleaseNotes notes={release.notes} />}
         <Button onClick={() => { void request("open_web_url", {url: release.url}).catch(e => setOnlineError(message(e))); }}>Open release on GitHub</Button>
       </section>}
     </div>

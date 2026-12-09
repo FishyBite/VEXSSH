@@ -37,6 +37,10 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
   const [statuses, setStatuses] = useState<Record<string, DesktopStatus>>({});
   const [surfaceError, setSurfaceError] = useState("");
   const owned = useRef(new Set<string>());
+  const launchResults = useRef(new Map<string, (error?:string) => void>());
+  function finishLaunch(id:string, error?:string) {
+    launchResults.current.get(id)?.(error); launchResults.current.delete(id);
+  }
   const recorded = useRef(new Set<string>());
   const alive = useRef(true);
   const visibleRef = useRef(visible);
@@ -68,6 +72,8 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
       try {
         const result = await request<DesktopStatus>("rdp_status", {id});
         if (stopped) return;
+        if (result.state === "connected") finishLaunch(id);
+        if (result.state === "disconnected") finishLaunch(id, result.description || "Remote desktop disconnected.");
         if (result.state === "connected" && current && !recorded.current.has(id)) {
           recorded.current.add(id);
           void recordHostActivity(workspace, "rdp", current.profile.id).catch(e => notify(message(e), true));
@@ -77,7 +83,7 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
         if (result.state === "disconnected") return;
         timer = setTimeout(() => void poll(id), result.state === "connecting" ? 600 : 2000);
       } catch (err) {
-        if (!stopped) setSurfaceError(message(err));
+        if (!stopped) { finishLaunch(id, message(err)); setSurfaceError(message(err)); }
       }
     }
     void poll(currentId);
@@ -93,6 +99,7 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
   async function disconnect(id: string) {
     try {
       await request("rdp_close", {id});
+      finishLaunch(id, "Remote desktop closed.");
       owned.current.delete(id);
       recorded.current.delete(id);
       setTabs(all => all.filter(tab => tab.id !== id));
@@ -106,17 +113,18 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
     }
   }
 
-  async function openDesktop(profile: RdpProfile) {
+  async function openDesktop(profile: RdpProfile, onResult?: (error?:string) => void) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     try {
       const id = crypto.randomUUID();
-      if (!await openNativeDesktop(id, profile)) return;
+      if (!await openNativeDesktop(id, profile)) { onResult?.("Remote desktop cancelled."); return; }
       if (!alive.current) {
         await request("rdp_close", {id});
         return;
       }
+      if (onResult) launchResults.current.set(id, onResult);
       owned.current.add(id);
       if (visibleRef.current && profile.fullscreen && !fullscreen) await toggleFullscreen();
       if (!alive.current) return;
@@ -167,7 +175,9 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
         openRequest.id === consumedRequest.current) return;
     consumedRequest.current = openRequest.id;
     onOpenConsumed(openRequest.id);
-    connect(openRequest.profile);
+    void openDesktop(openRequest.profile, openRequest.onResult).catch(reason => {
+      openRequest.onResult?.(message(reason)); notify(message(reason), true);
+    });
   }, [visible, busy, openRequest, onOpenConsumed, workspace]);
 
   return <section hidden={!visible} className={current ? "rdp-live" : "page rdp-profiles"} data-full-desktop={fullDesktop || undefined}>

@@ -2,7 +2,12 @@ use super::{AppState, Value};
 use std::collections::HashSet;
 
 fn owned_library(key: &str, workspace: &str) -> bool {
-    for prefix in ["db.profiles.v1.", "hosts.activity.v1.", "layouts.v1."] {
+    for prefix in [
+        "db.profiles.v1.",
+        "hosts.activity.v1.",
+        "layouts.v1.",
+        "workspace.projects.v1.",
+    ] {
         if key.strip_prefix(prefix) == Some(workspace) {
             return true;
         }

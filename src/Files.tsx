@@ -91,6 +91,9 @@ import {
 import { useFileDrag, useNativeFileDrop, type NativeDropPreview } from "./useFileDrag";
 import { queueFileTransfers } from "./queueFileTransfers";
 import { checksumFiles } from "./fileChecksums";
+import { FolderSyncDialog, type SyncPair } from "./FolderSyncDialog";
+import { AdjacentFilePreview } from "./AdjacentFilePreview";
+import { LocalSaveUpload } from "./LocalSaveUpload";
 import { FileChecksum } from "./FileChecksum";
 import { FileImagePreview, type ImageTarget } from "./FileImagePreview";
 import { RemoteArchiveDialog, type ArchiveSelection } from "./RemoteArchiveDialog";
@@ -241,6 +244,9 @@ export function FilesView({
     remote: "",
   });
   const [protocol, setProtocol] = useState("sftp");
+  const [showPreview, setShowPreview] = useState(false);
+  const [previewSide, setPreviewSide] = useState<Side>("remote");
+  const [syncPair, setSyncPair] = useState<SyncPair>();
   const [comparisonEnabled, setComparisonEnabled] = useState(false);
   const [folderStore, setFolderStore] = useState(() => {
     try {
@@ -849,7 +855,7 @@ export function FilesView({
       !insert &&
       !form &&
       !deleting &&
-      !editor && !previewImage,
+      !editor && !previewImage && !syncPair,
     () => onTransfer(false),
   );
   const queueTransfers = async (
@@ -1029,6 +1035,13 @@ export function FilesView({
     !busy.remote &&
     !errors.local &&
     !errors.remote;
+  const syncIdentity = JSON.stringify([session?.id, remoteBinding, peer?.id, peer?.binding, local.path, remoteDirectory.path]);
+  const openSync = () => {
+    if (!readyToCompare || !session) return;
+    setSyncPair({left: {...local, name: peer?.name || "This computer", sessionId: peer?.id},
+      right: {...remoteDirectory, name: session.name, sessionId: session.id}, identity: syncIdentity});
+  };
+  useEffect(() => { if (!visible || syncPair?.identity !== syncIdentity) setSyncPair(undefined); }, [visible, syncIdentity, syncPair?.identity]);
   const comparing = comparisonEnabled && readyToCompare;
   const checksumPair = readyToCompare && !peer ? checksumFiles(local.entries, remoteDirectory.entries, selected) : undefined;
   const comparisons = {
@@ -1072,6 +1085,7 @@ export function FilesView({
             <option value="scp">SCP</option>
           </select>
         </label>
+        <Button aria-pressed={showPreview} onClick={() => setShowPreview(value => !value)}>Preview pane</Button>
         <Button onClick={() => onTransfer()}>Transfer queue</Button>
         <Button disabled={!!peer} title={peer ? "Folder pairs use This computer and one host" : undefined} onClick={() => setPairsOpen(true)}>
           <FolderHeart size={16} />
@@ -1085,6 +1099,7 @@ export function FilesView({
           <GitCompare size={16} /> Compare folders
         </Button>
       </PageHeader>
+      <div className={showPreview ? "file-browser-inspecting" : undefined} style={showPreview ? undefined : {display:"contents"}}>
       <div className="file-panes">
         {(["local", "remote"] as Side[]).map((side) => {
           const paneHost = side === "remote" ? displayHost : peer?.host;
@@ -1189,6 +1204,7 @@ export function FilesView({
               if (id) setArchive({ sessionId: id, folder: data(side).path, side, entries: entries.map(entry => entry.name), extract });
             } : undefined}
             setSelected={(ids) => {
+              setPreviewSide(side);
               position[side].selected = ids;
               setSelected((p) => ({ ...p, [side]: ids }));
             }}
@@ -1266,13 +1282,29 @@ export function FilesView({
           );
         })}
       </div>
+      {showPreview && visible && <AdjacentFilePreview key={session?.id + ":" + (peer?.id || "") + previewSide} sessionId={endpointId(previewSide)}
+        entry={!busy[previewSide] && !errors[previewSide] && selected[previewSide].length === 1 ? data(previewSide).entries.find(entry => entry.path === selected[previewSide][0]) : undefined}
+        close={() => setShowPreview(false)}/>}
+      </div>
       {(comparisonEnabled || checksumPair) && (
         <div className="file-compare-note checksum-actions">
           <span>{comparisonEnabled && (!comparing ? "Waiting for both folders to load. " : "Comparing names, types and sizes. ")}
             {checksumPair ? `Compare contents of ${checksumPair.local.name}${checksumPair.remote.name !== checksumPair.local.name ? ` and ${checksumPair.remote.name}` : ""}.` : !peer && "Select one file per pane or one file with the same name on both sides."}</span>
+          {comparisonEnabled && <Button disabled={!readyToCompare || !!local.skipped || !!remoteDirectory.skipped} onClick={openSync}>Synchronize folders…</Button>}
           {!peer && visible && session && <FileChecksum key={JSON.stringify([session.id, checksumPair?.local.path, checksumPair?.remote.path])} sessionId={session.id} pair={checksumPair} />}
         </div>
       )}
+      {syncPair && visible && syncPair.identity === syncIdentity && <FolderSyncDialog pair={syncPair} close={() => setSyncPair(undefined)}
+        queue={async plan => {
+          const origin = sessions.find(item => item.id === plan.requests[0]?.sessionId && item.status === "connected");
+          if (!origin || !readyToCompare) throw Error("Reconnect the original sessions and preview the folders again.");
+          const done = await queueFileTransfers(plan, sessionTabId(origin), notify);
+          if (done) onTransfer(false);
+          return done;
+        }}/>}
+      {!!session && remoteAvailable && !peer && <LocalSaveUpload key={session.id} sessionId={session.id}
+        selected={selected.remote.length === 1 ? remoteDirectory.entries.find(entry => entry.path === selected.remote[0]) : undefined}
+        host={session.name} notify={notify}/>}
       {fileDrag.drag &&
         createPortal(
           <div

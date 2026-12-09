@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { bindingKeys } from "./sessionShortcuts";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -7,6 +8,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import type { WebglAddon } from "@xterm/addon-webgl";
 import { BroadcastPicker, resolveBroadcast, type BroadcastTarget } from "./terminalBroadcast";
+import { TerminalTabGroupDialog } from "./TerminalTabGroupDialog";
+import { tabColors, assignTab, orderGroupedTabs, type TabGroup, type HostLayout } from "./terminalPreferences";
+import { TerminalHistoryDialog } from "./TerminalHistoryDialog";
+import { observeCommands, type TerminalReader } from "./terminalNotebook";
 import { exportScrollback, scrollback, useTerminalRecording } from "./terminalCapture";
 import {
   PanelLeft, SlidersHorizontal, Radio, Pin, Circle, Download,
@@ -69,6 +74,7 @@ import { Button, IconButton, Empty, Field, Modal } from "./ui";
 import { EnvironmentBadge } from "./EnvironmentBadge";
 import { HostMark, sessionHostLabel } from "./HostIdentity";
 import { ResumeTransferButton } from "./ResumeTransferButton";
+import { useTransferRecovery } from "./useTransferRecovery";
 import { resumableOnTab } from "./transferRecovery";
 import { stableSessionOrder, type TabPlacement } from "./sessionOrder";
 import { useTabReorder } from "./useTabReorder";
@@ -211,7 +217,20 @@ export function TerminalWorkspace({
   onCloseOthers,
   onUpdateSession,
 }: Props) {
-  const { split, primaryTabId, secondaryTabId, fullscreen, composerVisible } = layout;
+  const { split, primaryTabId, secondaryTabId, fullscreen } = layout;
+  const focused = sessions.find(session => session.id === active);
+  const hostId = focused?.hostId;
+  const hostLayout = hostId ? layout.hostLayouts?.[hostId] : undefined;
+  const composerVisible = hostLayout?.composer ?? layout.composerVisible;
+  const drawerOpen = hostLayout?.drawer ?? true;
+  const updateHostLayout = useCallback((patch: Partial<HostLayout>) => {
+    if (!hostId) return;
+    setLayout(previous => ({
+      ...previous, hostLayouts: { ...previous.hostLayouts,
+        [hostId]: { drawer: true, composer: previous.composerVisible, ...previous.hostLayouts?.[hostId], ...patch },
+      },
+    }));
+  }, [hostId, setLayout]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [pickingBroadcast,setPickingBroadcast] = useState(false);
   const [broadcast,setBroadcast] = useState<BroadcastTarget[]>([]);
@@ -219,26 +238,54 @@ export function TerminalWorkspace({
   useEffect(() => {
     if (broadcast.length && !targets.length) setBroadcast([]);
   }, [broadcast.length, targets.length]);
+  useTransferRecovery(sessions, transfers, notify);
   const capture = useTerminalRecording(sessions, notify);
   const topline = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [name, setName] = useState("");
   const [localAction, setLocalAction] = useState<TerminalAction>();
   const [group, setGroup] = useState("");
+  const [editingTabGroup, setEditingTabGroup] = useState<string | null>(null);
+  const editingSession = sessions.find(s => sessionTabId(s) === editingTabGroup);
+  const tabGroups = layout.groups ?? [];
+  const groupOf = (session: Session) => tabGroups.find(g => g.tabs.includes(sessionTabId(session)));
+  const updateTabGroups = (edit: (groups: TabGroup[]) => TabGroup[]) =>
+    setLayout(previous => ({...previous, groups:edit(previous.groups ?? [])}));
+  const priorTabIds = useRef<string[]>([]);
+  useEffect(() => {
+    const ids = sessions.map(sessionTabId);
+    const closed = priorTabIds.current.filter(id => !ids.includes(id));
+    priorTabIds.current = ids;
+    if (closed.length && tabGroups.some(g => g.tabs.some(id => closed.includes(id)))) {
+      updateTabGroups(groups => groups.map(g => ({...g, tabs:g.tabs.filter(id => !closed.includes(id))})).filter(g => g.tabs.length));
+    }
+  }, [sessions]);
+  const readers = useRef(new Map<string, TerminalReader>());
+  const [historyMode, setHistoryMode] = useState<"commands" | "search" | null>(null);
+  const jumpAfterClose = useRef<{ id: string; go: () => boolean } | null>(null);
+  useEffect(() => {
+    if (historyMode || !jumpAfterClose.current || !visible) return;
+    const jump = jumpAfterClose.current;
+    if (active !== jump.id) return;
+    const frame = requestAnimationFrame(() => {
+      jumpAfterClose.current = null;
+      if (!jump.go()) notify("That output has left the terminal scrollback.");
+      requestTerminalFocus(n => n + 1);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, historyMode, visible, notify]);
   const [reorderNotice, setReorderNotice] = useState("");
   const [terminalFocusRequest, requestTerminalFocus] = useState(0);
-  const [collapsedFileTabs, setCollapsedFileTabs] = useState<Set<string>>(() => new Set());
-  const drawerSizes = useRef<DrawerSizes>({});
+  // The resizer mutates its own draft while dragging; persist on drop only.
+  const drawerSizes = useMemo(() => ({current: {inline: hostLayout?.inline, block: hostLayout?.block} as DrawerSizes}),
+    [hostId, hostLayout?.inline, hostLayout?.block]);
   const drawerDownloads = useRef(new Map<string, DrawerDownloadHistory>());
   const focusOnOpen = useRef("");
   const drawerBindings = useRef(new Map<string, string>());
   useLayoutEffect(() => {
     const openIds = new Set(sessions.map((session) => session.id));
     const openTabs = new Set(sessions.map(sessionTabId));
-    setCollapsedFileTabs(previous => {
-      if ([...previous].every(tab => openTabs.has(tab))) return previous;
-      return new Set([...previous].filter(tab => openTabs.has(tab)));
-    });
+
     for (const tab of drawerDownloads.current.keys()) {
       if (!openTabs.has(tab)) drawerDownloads.current.delete(tab);
     }
@@ -281,16 +328,19 @@ export function TerminalWorkspace({
     if (split === "none" || !firstTab || (primaryTabId === firstTab && secondaryTabId === secondTab)) return;
     setLayout((current) => ({ ...current, primaryTabId: firstTab, secondaryTabId: secondTab }));
   }, [split, firstTab, secondTab, primaryTabId, secondaryTabId]);
-  const groupedSessions = sessions.filter(
-    (session) => !group || effectiveSessionGroup(session, config) === group,
-  );
+  const groupedSessions = orderGroupedTabs(sessions.filter(
+    session => !group || effectiveSessionGroup(session, config) === group,
+  ), groupOf);
+  const visibleTabs = groupedSessions.filter(s => s.id === active || !groupOf(s)?.collapsed);
   const tabReorder = useTabReorder(
-    groupedSessions.map((session) => session.id),
+    visibleTabs.map((session) => session.id),
     (sourceId, targetId, placement) => {
       if (!!sessions.find(s=>s.id === sourceId)?.pinned !== !!sessions.find(s=>s.id === targetId)?.pinned) return;
       onReorder(sourceId, targetId, placement);
       const source = sessions.find((session) => session.id === sourceId);
       const target = sessions.find((session) => session.id === targetId);
+      if (source && target && groupOf(source)?.id !== groupOf(target)?.id)
+        updateTabGroups(groups => assignTab(groups, sessionTabId(source), groupOf(target)?.id || ""));
       if (source && target)
         setReorderNotice(`${source.name} moved ${placement} ${target.name}.`);
     },
@@ -320,7 +370,6 @@ export function TerminalWorkspace({
       setReorderNotice(`${first.name} on the left, ${second.name} on the right.`);
     },
   );
-  const focused = sessions.find((session) => session.id === active);
   const priorActive = useRef(active);
   useLayoutEffect(() => {
     if (
@@ -348,17 +397,7 @@ export function TerminalWorkspace({
   const drawerProfileChanged = !!focused && originalDrawerBinding !== undefined &&
     originalDrawerBinding !== fileSessionBinding(focused.hostId, config.hosts);
   const drawerAvailable = focused?.status === "connected" && !!focusedHost && !drawerProfileChanged;
-  const focusedTab = focused ? sessionTabId(focused) : "";
-  const drawerOpen = !collapsedFileTabs.has(focusedTab);
-  const setDrawerOpen = (open: boolean) => {
-    if (!focusedTab) return;
-    setCollapsedFileTabs(previous => {
-      const next = new Set(previous);
-      if (open) next.delete(focusedTab);
-      else next.add(focusedTab);
-      return next;
-    });
-  };
+  const setDrawerOpen = (open: boolean) => updateHostLayout({drawer:open});
   const pathOpen = useTerminalPathOpen(visible && drawerAvailable ? active : undefined, drawerOpen,
     () => setDrawerOpen(true), notify);
   const relativePath = useRelativePathOpen(visible && drawerAvailable ? active : undefined, pathOpen.openPath,
@@ -457,7 +496,7 @@ export function TerminalWorkspace({
       });
     }
   };
-  const toggleCommandBar = () => setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
+  const toggleCommandBar = () => updateHostLayout({composer: !composerVisible});
   const beginRename = (session: Session) => {
     setRenaming(session);
     setName(session.name);
@@ -534,14 +573,14 @@ export function TerminalWorkspace({
       if (key === "D") changeSplit(split === "none" ? "vertical" : "none");
       if (key === "B") setPickingBroadcast(true);
       if (key === "J") {
-        setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
+        updateHostLayout({composer: !composerVisible});
         if (composerVisible) requestTerminalFocus(n => n + 1);
         else requestAnimationFrame(() => composer?.focus());
       }
     };
     window.addEventListener("keydown", onToolShortcut, true);
     return () => window.removeEventListener("keydown", onToolShortcut, true);
-  }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, setLayout]);
+  }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, updateHostLayout]);
   return (
     <div
       className={`terminal-workspace ${workspaceShown ? "is-visible" : ""} ${!mixed && (filesVisible || databaseVisible) ? "files-mode" : ""}`}
@@ -583,6 +622,8 @@ export function TerminalWorkspace({
           aria-label="Terminal sessions"
         >
           {groupedSessions.map((session) => {
+            const collection = groupOf(session);
+            const firstInGroup = collection && groupedSessions.find(s => !!s.pinned === !!session.pinned && collection.tabs.includes(sessionTabId(s)))?.id === session.id;
             const progress = transferProgress.get(session.id);
             const recoverable = resumableOnTab(session, transfers || []);
             const host = config.hosts.find(
@@ -599,13 +640,24 @@ export function TerminalWorkspace({
               onCloseOthers,
               onRename: beginRename,
               onGroup: updateGroup,
+              onTabGroup: () => setEditingTabGroup(sessionTabId(session)),
               onPin: () => onUpdateSession(session.id, {pinned: !session.pinned}),
             };
             return (
-              <ContextMenu.Root key={session.id}>
+              <Fragment key={session.id}>
+              {collection && firstInGroup && <button className="session-group-toggle"
+                title={collection.name} aria-label={`${collection.collapsed ? "Expand" : "Collapse"} tab group ${collection.name}`}
+                aria-expanded={!collection.collapsed} style={{"--group-color":tabColors[collection.color]} as CSSProperties}
+                onClick={() => updateTabGroups(groups => groups.map(g => g.id === collection.id ? {...g, collapsed:!g.collapsed} : g))}>
+                {collection.collapsed ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}<span>{collection.name}</span>
+              </button>}
+              {(!collection?.collapsed || session.id === active) && <ContextMenu.Root>
                 <ContextMenu.Trigger asChild>
                   <div
                     data-session-id={session.id}
+                    style={collection ? {"--group-color":tabColors[collection.color]} as CSSProperties : undefined}
+                    data-tab-group={collection?.id}
+                    data-environment={host?.environmentLabel}
                     className={`session-tab ${active === session.id ? "active" : ""} ${tabReorder.drag?.inStrip && tabReorder.drag.sourceId === session.id ? "drag-source" : ""}`}
                   >
                     <button
@@ -705,12 +757,13 @@ export function TerminalWorkspace({
                     <SessionMenuItems menu={ContextMenu} {...menuProps} />
                   </ContextMenu.Content>
                 </ContextMenu.Portal>
-              </ContextMenu.Root>
+              </ContextMenu.Root>}
+              </Fragment>
             );
           })}
           <IconButton
             className="new-terminal-button"
-            label="New terminal (Ctrl+Shift+T)"
+            label={"New terminal (Ctrl+Shift+" + bindingKeys(config.settings.shortcuts).quick + ")"}
             onClick={onNew}
           >
             <Plus size={16} />
@@ -736,7 +789,7 @@ export function TerminalWorkspace({
           )}
         </div>
         <TerminalTabSwitcher sessions={sessions} hosts={config.hosts} active={active} strip={tabReorder.stripRef}
-          filtered={groupedSessions.length < sessions.length} select={id => {
+          filtered={visibleTabs.length < sessions.length} select={id => {
             if (!groupedSessions.some(item => item.id === id)) setGroup("");
             setActive(id);
             if (visible) requestTerminalFocus(value => value + 1);
@@ -855,7 +908,7 @@ export function TerminalWorkspace({
                     focused.status === "saved" ||
                     focused.status === "connecting"
                   }
-                  title="Search terminal (Ctrl+Shift+F)"
+                  title={"Search terminal (Ctrl+Shift+" + bindingKeys(config.settings.shortcuts).search + ")"}
                   onClick={() => act("search")}
                 >
                   <Search size={15} />
@@ -1044,6 +1097,8 @@ export function TerminalWorkspace({
                           </DropdownMenu.SubContent>
                         </DropdownMenu.Portal>
                       </DropdownMenu.Sub>
+                      <DropdownMenu.Item onSelect={() => setHistoryMode("search")}><Search size={15}/>Search all terminals…</DropdownMenu.Item>
+                      <DropdownMenu.Item disabled={focused.status === "saved"} onSelect={() => setHistoryMode("commands")}><TerminalSquare size={15}/>Command history…</DropdownMenu.Item>
                       <DropdownMenu.Item disabled={!canBroadcast} aria-keyshortcuts="Control+Shift+B" onSelect={()=>setPickingBroadcast(true)}>
                         <Radio size={15}/>Broadcast input…
                       </DropdownMenu.Item>
@@ -1135,7 +1190,7 @@ export function TerminalWorkspace({
                       requestTerminalFocus((n) => n + 1);
                     }}
                   />
-                  <DrawerResizeHandle sizes={drawerSizes} />
+                  <DrawerResizeHandle sizes={drawerSizes} onCommit={sizes => updateHostLayout({inline:sizes.inline, block:sizes.block})} />
                 </>
               )}
               <div
@@ -1149,6 +1204,7 @@ export function TerminalWorkspace({
                   const paneMode = sessionMode(session);
                   return <TerminalPane
                     key={sessionTabId(session)}
+                    readers={readers.current}
                     session={session}
                     broadcast={targets}
                     paneVisible={paneVisible && (mixed || visible)}
@@ -1201,6 +1257,30 @@ export function TerminalWorkspace({
         )}
       </section>
       {pathOpen.opening && <span className="path-open-status" role="status">Opening remote path…</span>}
+      {editingSession && <TerminalTabGroupDialog tab={editingSession.name} groups={tabGroups}
+        current={groupOf(editingSession)} onClose={() => setEditingTabGroup(null)}
+        onRemove={() => {
+          updateTabGroups(groups => assignTab(groups, sessionTabId(editingSession), ""));
+          setEditingTabGroup(null);
+        }}
+        onSave={(target, name, color) => {
+          const id = target || crypto.randomUUID();
+          updateTabGroups(groups => {
+            const updated = groups.some(g => g.id === id) ? groups.map(g => g.id === id ? {...g,name,color} : g)
+              : [...groups, {id,name,color,collapsed:false,tabs:[]}];
+            return assignTab(updated, sessionTabId(editingSession), id);
+          });
+          setEditingTabGroup(null);
+        }}/>}
+      {historyMode && workspaceShown && <TerminalHistoryDialog mode={historyMode} active={active} sessions={sessions}
+        readers={readers.current} notify={notify} onClose={() => { setHistoryMode(null); requestTerminalFocus(n => n + 1); }}
+        onJump={(id, go) => {
+          jumpAfterClose.current = {id, go};
+          setHistoryMode(null);
+          setGroup("");
+          openPaneView(id, "Terminal");
+          setActive(id);
+        }}/>}
       {relativePath.picker}
       {pathOpen.preview && (
         <Suspense fallback={<span className="path-open-status" role="status">Opening preview…</span>}>
@@ -1267,6 +1347,7 @@ function SessionMenuItems({
   onCloseOthers,
   onRename,
   onGroup,
+  onTabGroup,
   onPin,
 }: {
   menu: typeof ContextMenu | typeof DropdownMenu;
@@ -1278,6 +1359,7 @@ function SessionMenuItems({
   onCloseOthers: Props["onCloseOthers"];
   onRename: (session: Session) => void;
   onGroup: (id: string, groupId: string) => void;
+  onTabGroup: () => void;
   onPin: () => void;
 }) {
   const host = config.hosts.find((item) => item.id === session.hostId);
@@ -1291,6 +1373,7 @@ function SessionMenuItems({
           </small>
         )}
       </Menu.Label>
+      <Menu.Item onSelect={onTabGroup}><Columns2 size={15}/>Tab group…</Menu.Item>
       <Menu.Item onSelect={onPin}><Pin size={15}/>{session.pinned ? "Unpin tab" : "Pin tab"}</Menu.Item>
       <Menu.Item onSelect={() => onDuplicate(session.id)}>
         <Copy size={15} />
@@ -1360,6 +1443,7 @@ function SessionMenuItems({
   );
 }
 function TerminalPane({
+  readers,
   session,
   broadcast,
   paneVisible, paneMode, address, onViewChange, onClosePane,
@@ -1379,6 +1463,7 @@ function TerminalPane({
   composerVisible,
   onConnect,
 }: {
+  readers: Map<string, TerminalReader>;
   session: Session;
   broadcast: BroadcastTarget[];
   paneVisible: boolean;
@@ -1405,8 +1490,11 @@ function TerminalPane({
   const element = useRef<HTMLDivElement>(null);
   const linkGesture = useRef(false);
   const term = useRef<Terminal | null>(null);
+  const appChordKeys = useRef<string[]>([]);
+  appChordKeys.current = Object.values(bindingKeys(settings.shortcuts));
   const broadcastRef = useRef(broadcast);
   broadcastRef.current = broadcast;
+  const retainedOutput = useRef("");
   const [previousOutput, setPreviousOutput] = useState("");
   const transport = useRef({ id: session.id, live: session.status === "connected" });
   const reconnectButton = useRef<HTMLButtonElement>(null);
@@ -1462,8 +1550,16 @@ function TerminalPane({
       cursorBlink: true,
       scrollback: 20000,
       allowProposedApi: true,
-      theme: getTerminalTheme(settings.terminalTheme, settings.terminalForeground),
+      theme: getTerminalTheme(settings.terminalTheme, settings.terminalForeground, settings.terminalCursorColor, settings.terminalSelectionColor),
     });
+    if (retainedOutput.current) {
+      // Restore displayed characters only. No prior PTY control sequences or
+      // input responses should reach the new transport.
+      const previous = retainedOutput.current.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "").replaceAll("\n", "\r\n");
+      terminal.write(previous + "\r\n\r\n\x1b[2m── Reconnected · " + new Date().toLocaleTimeString() + " ──\x1b[0m\r\n");
+    }
+    const notebook = observeCommands(terminal);
+    readers.set(session.id, { term: terminal, notebook });
     const prompt = observeShellPrompt(terminal);
     const liveTransport = () => transport.current.id === session.id && transport.current.live;
     shellPrompt.current = prompt;
@@ -1632,7 +1728,7 @@ function TerminalPane({
         !(
           e.ctrlKey &&
           e.shiftKey &&
-          ["T", "W", "F", "P", "ENTER"].includes(key)
+          (appChordKeys.current.includes(key) || key === "ENTER")
         ) && !(e.ctrlKey && e.key === "Tab")
       );
     });
@@ -1690,11 +1786,14 @@ function TerminalPane({
         // Retain plain output for review. Each new transport gets a fresh VT parser,
         // prompt, path links and input queue.
         const text = scrollback(terminal);
-        if (text) setPreviousOutput(prior => (prior ? prior + "\n\n" + text : text).slice(-4 * 1024 * 1024));
+        retainedOutput.current = text.slice(-4 * 1024 * 1024);
+        setPreviousOutput(retainedOutput.current);
       }
       insertPath.current = null;
       insertFolder.current = null;
       shellPrompt.current = null;
+      readers.delete(session.id);
+      notebook.dispose();
       prompt.dispose();
       pasteFromClipboard.current = null;
       window.removeEventListener("blur", invalidatePaste);
@@ -1735,12 +1834,12 @@ function TerminalPane({
     const terminal = term.current;
     if (!terminal) return;
     terminal.options.cursorStyle = settings.cursorStyle;
-    terminal.options.theme = getTerminalTheme(settings.terminalTheme, settings.terminalForeground);
+    terminal.options.theme = getTerminalTheme(settings.terminalTheme, settings.terminalForeground, settings.terminalCursorColor, settings.terminalSelectionColor);
   }, [
     session.id,
     settings.cursorStyle,
     settings.terminalTheme,
-    settings.terminalForeground,
+    settings.terminalForeground, settings.terminalCursorColor, settings.terminalSelectionColor,
     hasTerminal,
   ]);
   useLayoutEffect(() => {
@@ -1812,7 +1911,7 @@ function TerminalPane({
     if (action.kind === "clear") term.current?.clear();
     if (action.kind === "export" && !consumedActions.has(action) && term.current) {
       consumedActions.add(action);
-      const output = [previousOutput, scrollback(term.current)].filter(Boolean).join("\n\n");
+      const output = scrollback(term.current);
       void exportScrollback(session.name, output).catch(e=>notify(message(e),true));
     }
     if (action.kind === "write") {
@@ -1991,6 +2090,7 @@ function TerminalPane({
       )}
       <TerminalCommandBar
         key={session.id}
+        reportedHistory={() => readers.get(session.id)?.notebook.blocks.map(block => block.command) ?? []}
         beginInput={() => shellPrompt.current?.beginInput().finish}
         session={session}
         snippets={snippets}

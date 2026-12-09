@@ -65,7 +65,7 @@ export function TerminalPreview({ colors, fontFamily, fontSize, cursorStyle }: {
     <div className="terminal-preview span-2" role="group" aria-label="Terminal preview"
       style={{ fontFamily, fontSize, color: colors.foreground, background: colors.background }}>
       <div><span style={{ color: colors.green }}>user@server</span> ~ $ ls /var/log</div>
-      <div>access.log  0 O  1 l I</div>
+      <div><span style={{ background: colors.selectionBackground }}>access.log</span>  0 O  1 l I</div>
       <div><span style={{ color: colors.red }}>error</span>  Permission denied</div>
       <div>$ <span className={`preview-cursor ${cursorStyle}`} style={{ background: colors.cursor }} /></div>
     </div>

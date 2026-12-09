@@ -84,6 +84,8 @@ const compiled = await build({
   plugins: [{ name: "fixture-transport", setup(builder) {
     builder.onResolve({ filter: /^\.\/api$/ }, () => ({ path: "fixture-api", namespace: "fixture" }));
     builder.onResolve({ filter: /^@tauri-apps\/api\/window$/ }, () => ({ path: "fixture-window", namespace: "fixture" }));
+    builder.onResolve({filter:/^@tauri-apps\/plugin-dialog$/}, () => ({path:"fixture-dialog",namespace:"fixture"}));
+    builder.onLoad({filter:/^fixture-dialog$/,namespace:"fixture"},()=>({contents:"export const open=async()=>window.fixture.dialogResult ?? null; export const save=open;",loader:"js"}));
     builder.onLoad({ filter: /^fixture-api$/, namespace: "fixture" }, () => ({ contents: "export const desktop=true; export const request=(action,payload)=>window.fixture.request(action,payload);", loader: "js" }));
     builder.onLoad({ filter: /^fixture-window$/, namespace: "fixture" }, () => ({ contents: "export const getCurrentWindow=()=>({onDragDropEvent:listener=>{window.fixture.nativeListeners.add(listener);return Promise.resolve(()=>window.fixture.nativeListeners.delete(listener));},scaleFactor:()=>window.fixture.scaleFactor()});", loader: "js" }));
   } }],
@@ -181,6 +183,49 @@ async function run(name, exercise, options = {}) {
 }
 
 try {
+  await run("folder sync preview, conflict-safe local save monitoring and queue priority", async page => {
+    await page.evaluate(() => {
+      const f = window.fixture;
+      const original = f.request;
+      f.dialogResult = "C:/edited/one.txt";
+      f.localRevision = "same"; f.remoteRevision = "same"; f.watchedWrites = [];
+      f.request = async (action, p) => {
+        if (action === "file_list" && p.path.endsWith("/docs")) return {path:p.path, entries: p.side === "local"
+          ? [{name:"patch.sql",path:p.path+"/patch.sql",size:15,modified:4,isDir:false,isSymlink:false}] : []};
+        if (action === "file_watch_revision") return p.side === "local" ? f.localRevision : f.remoteRevision;
+        if (action === "file_watch_upload") {
+          if (f.remoteRevision !== p.remoteRevision) throw Error("Remote file changed since it was opened.");
+          f.watchedWrites.push(p); f.remoteRevision = p.localRevision; return {revision:p.localRevision};
+        }
+        return original(action,p);
+      };
+    });
+    await page.getByRole("button",{name:"Compare folders"}).click();
+    await page.getByRole("button",{name:"Synchronize folders…"}).click();
+    const modal = page.getByRole("dialog",{name:"Synchronize folders"});
+    await expect(modal).toContainText("docs/patch.sql");
+    await modal.getByRole("button",{name:"Queue 1 change"}).click();
+    await expect.poll(() => transfers(page)).toHaveLength(1);
+    const job = (await transfers(page))[0];
+    assert.equal(job.source,"C:/local/docs/patch.sql");
+    assert.equal(job.destination,"/srv/shared/docs/patch.sql");
+    await pane(page,"remote").getByRole("checkbox",{name:"Select one.txt",exact:true}).check();
+    await page.getByRole("button",{name:"Preview pane",exact:true}).click();
+    await expect(page.getByRole("complementary",{name:"File preview"})).toContainText("fixture content");
+    await page.getByRole("button",{name:"Close file preview",exact:true}).click();
+    await page.getByRole("button",{name:"Upload on local save…"}).click();
+    await page.getByRole("button",{name:"Start watching"}).click();
+    await page.evaluate(()=> { fixture.localRevision="first edit"; });
+    await expect.poll(()=>page.evaluate(()=>fixture.watchedWrites.length),{timeout:10000}).toBe(1);
+    await page.evaluate(()=> { fixture.localRevision="second edit"; fixture.remoteRevision="server edit"; });
+    await expect(page.getByText("Upload on save paused",{exact:false}).first()).toBeVisible({timeout:10000});
+    assert.equal(await page.evaluate(()=>fixture.remoteRevision),"server edit");
+    await page.getByRole("button",{name:"Stop watching"}).click();
+    await page.evaluate(()=> {fixture.setTransfers([{id:"wait",status:"queued",priority:"normal",source:"/queue/one.txt",destination:"C:/one.txt",
+      protocol:"sftp",direction:"download",startedAt:1,totalBytes:0,transferredBytes:0}]);fixture.showQueue(true);});
+    await page.getByRole("combobox",{name:"Priority for one.txt"}).selectOption("high");
+    await expect.poll(()=>page.evaluate(()=>fixture.calls.filter(c=>c.action==="transfer_set_priority").map(c=>c.payload))).toEqual([{id:"wait",priority:"high"}]);
+  });
   await run("transfer history filters, dates, scoped actions, keyboard and narrow layout", page => exerciseTransferHistory(page, expect));
   await run("large local and remote folders keep selection, scroll, keyboard traversal and drop targets", async page => {
     const counts = {};

@@ -4,6 +4,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-09
+
+### Connections and workspaces
+
+- Hosts can group saved connections by machine. Projects keep a named launch set in each workspace and open its saved connections through the usual authentication screens.
+- Open a local PowerShell, Command Prompt or WSL terminal. The X11 option uses WSL OpenSSH and requires a working X display and an SSH server with X11 forwarding enabled.
+- Open a VNC desktop through an active SSH connection. Check DNS resolution and TCP reachability from a saved SSH or RDP profile.
+- RDP profiles can share one explicitly selected Windows drive. Redirection is off by default. Windows exposes the entire selected drive to the remote session.
+
+### Terminal and files
+
+- Organize tabs into colored groups, remember host-specific terminal layouts and search output across open SSH terminals.
+- In shells that report OSC 133 command boundaries, review commands, exit codes and output, bookmark a command and jump back to it. Reconnected sessions mark the break in scrollback.
+- Preview folder synchronization before queueing copies. Set transfer priorities, watch a local file for saves and resume eligible interrupted SFTP transfers when the verified session returns.
+
+### Settings and databases
+
+- Choose Nord, Tokyo Night Storm, Catppuccin Mocha, Catppuccin Latte, Solarized Light or High Contrast. Preview a workspace and set terminal text, cursor and selection colors independently.
+- Remap the command palette, quick connect, close and terminal search shortcuts. Choose reduced motion and remember focus mode separately for each tool.
+- Share selected profiles in an encrypted pack or a synced folder. Review what to import and choose how to handle conflicting profiles. Each device keeps its own credentials.
+- Mark favorite saved database queries. Settings displays formatted release notes and download progress for subsequent updates.
+
 ## [1.3.3] - 2026-12-09
 
 ### Added
@@ -113,7 +135,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.3...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.0
 [1.3.3]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.3
 [1.3.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.2
 [1.3.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.1

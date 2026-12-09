@@ -48,17 +48,38 @@ fn copy_bounded(
     mut source: impl Read,
     destination: &mut impl Write,
     limit: u64,
+    mut progress: impl FnMut(u64),
 ) -> Result<(), String> {
-    let size = io::copy(&mut source.by_ref().take(limit + 1), destination).map_err(|_| {
-        error("The update download was interrupted or could not be saved. Try again.")
-    })?;
-    if size > limit {
-        return Err(error("The update download exceeds its size limit"));
+    let mut buffer = [0; 64 * 1024];
+    let mut received = 0;
+    let mut last_report = Instant::now();
+    loop {
+        let read = match source.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(error("The update download was interrupted. Try again.")),
+        };
+        received += read as u64;
+        if received > limit {
+            return Err(error("The update download exceeds its size limit"));
+        }
+        destination
+            .write_all(&buffer[..read])
+            .map_err(|_| error("Could not save the update download"))?;
+        if last_report.elapsed() >= Duration::from_millis(160) {
+            progress(received);
+            last_report = Instant::now();
+        }
     }
+    progress(received);
     Ok(())
 }
 
-pub(super) fn fetch(version: &Version) -> Result<File, String> {
+pub(super) fn fetch(
+    version: &Version,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<File, String> {
     let original = asset_url(version);
     let mut url = original.clone();
     let client = Client::builder()
@@ -103,7 +124,10 @@ pub(super) fn fetch(version: &Version) -> Result<File, String> {
         }
         let mut file =
             tempfile::tempfile().map_err(|_| error("Could not create a temporary update file"))?;
-        copy_bounded(response, &mut file, MAX_PACKAGE)?;
+        let total = response.content_length();
+        copy_bounded(response, &mut file, MAX_PACKAGE, |count| {
+            progress(count, total)
+        })?;
         file.rewind()
             .map_err(|_| error("Could not read the downloaded update"))?;
         return Ok(file);
@@ -154,8 +178,8 @@ mod tests {
     #[test]
     fn checks_the_streamed_body_size_even_without_content_length() {
         let mut bytes = Vec::new();
-        copy_bounded(&b"123"[..], &mut bytes, 3).unwrap();
+        copy_bounded(&b"123"[..], &mut bytes, 3, |_| {}).unwrap();
         assert_eq!(bytes, b"123");
-        assert!(copy_bounded(&b"1234"[..], &mut Vec::new(), 3).is_err());
+        assert!(copy_bounded(&b"1234"[..], &mut Vec::new(), 3, |_| {}).is_err());
     }
 }

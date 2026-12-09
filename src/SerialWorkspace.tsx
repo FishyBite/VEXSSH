@@ -33,7 +33,7 @@ interface Props {
   onConsumed?: (id: string) => void;
   notify: (text: string, error?: boolean) => void;
 }
-type Session = { id: string; profile: SerialProfile };
+type Session = { id: string; profile: SerialProfile; onResult?: (error?:string) => void };
 const baudRates = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
 export default function SerialWorkspace({
@@ -91,14 +91,16 @@ export default function SerialWorkspace({
     autoSelect.current = !profile.port;
     setDraft({ ...profile, port: profile.port || (portError ? "" : suggestedPort("", snapshot)) });
   }
-  function connect(profile: SerialProfile) {
+  const pendingLaunch = useRef<ProfileRequest["onResult"]>(undefined);
+  function connect(profile: SerialProfile, onResult?: ProfileRequest["onResult"]) {
     if (!profile.port.trim()) {
+      pendingLaunch.current = onResult;
       edit(profile);
       return;
     }
     const id = crypto.randomUUID();
     const port = profile.port.trim().replace(/^com(\d+)$/i, "COM$1");
-    setSessions((items) => [...items, { id, profile: { ...profile, port } }]);
+    setSessions((items) => [...items, { id, profile: { ...profile, port }, onResult }]);
     selectSession(id);
     setDraft(null);
   }
@@ -113,14 +115,14 @@ export default function SerialWorkspace({
       return;
     }
     const profile = saved.find(item => item.id === profileRequest.profile);
-    if (!profile) { notify("This serial profile was removed.", true); return; }
+    if (!profile) {profileRequest.onResult?.("Serial profile removed."); notify("This serial profile was removed.", true); return; }
     if (profileRequest.action === "edit") edit(profile);
     else if (profileRequest.action === "delete") setRemove(profile);
     else {
       const open = localSessions.find(item => item.profile.id === profile.id &&
         ports.some(port => port.inUse && port.name === item.profile.port));
-      if (open) selectSession(open.id);
-      else connect(profile);
+      if (open) { selectSession(open.id); profileRequest.onResult?.(); }
+      else connect(profile, profileRequest.onResult);
     }
   }, [visible, workspace, profileRequest, onConsumed]);
   function change<K extends keyof SerialProfile>(
@@ -152,7 +154,8 @@ export default function SerialWorkspace({
         setError("Select a serial port or enter its name.");
         return;
       }
-      connect(clean);
+      connect(clean, pendingLaunch.current);
+      pendingLaunch.current = undefined;
       return;
     }
     if (!clean.name) {
@@ -279,9 +282,11 @@ export default function SerialWorkspace({
       )}
       {sessions.map((s) => (
         <SerialConsole
-          onConnected={saved.some(p => p.id === s.profile.id) ? () => {
-            void recordHostActivity(workspace, "serial", s.profile.id).catch(e => notify(message(e), true));
-          } : undefined}
+          onConnected={() => {
+            s.onResult?.();
+            if (saved.some(p => p.id === s.profile.id)) void recordHostActivity(workspace, "serial", s.profile.id).catch(e => notify(message(e), true));
+          }}
+          onOpenError={s.onResult}
           key={s.id}
           profile={s.profile}
           visible={visible && shown?.id === s.id}
@@ -295,7 +300,7 @@ export default function SerialWorkspace({
           title={editing ? "Serial profile" : "New serial session"}
           description="Use the port and speed specified by your device."
           onOpenChange={(v) => {
-            if (!v && !saving) setDraft(null);
+            if (!v && !saving) { pendingLaunch.current?.("Serial connection cancelled."); pendingLaunch.current = undefined; setDraft(null); }
           }}
         >
           <form

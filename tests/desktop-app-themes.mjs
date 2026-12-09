@@ -34,10 +34,10 @@ export async function exerciseAppThemes({ page, expect, nav }) {
     await expect(html).toHaveCSS("color-scheme", scheme);
     await expect.poll(apiTheme).toBe(id);
   };
-  const custom = ["midnight", "graphite", "forest", "dusk", "paper", "mist"];
+  const custom = Object.keys(palettes).filter(id => id !== "dark" && id !== "light");
   const observed = new Set();
   await openSettings();
-  await expect(choices.getByRole("button")).toHaveCount(9);
+  await expect(choices.getByRole("button")).toHaveCount(Object.keys(palettes).length + 1);
 
   for (const id of ["dark", "light", ...custom]) {
     const { label } = palettes[id];
@@ -46,6 +46,8 @@ export async function exerciseAppThemes({ page, expect, nav }) {
     await expect(tile).toHaveAttribute("aria-pressed", "true");
     await button("Save changes").click();
     await checkTheme(id);
+    await expect(page.getByRole("img", { name: "Workspace preview with sidebar, terminal tab and remote files" }))
+      .toHaveCSS("background-color", toRgb(palettes[id].background));
     const tokens = await html.evaluate(node => {
       const style = getComputedStyle(node);
       const names = ["text", "muted", "accent", "accent-text", "input-border", "error", "success", "warning",
@@ -89,9 +91,9 @@ export async function exerciseAppThemes({ page, expect, nav }) {
   }
   assert.equal(observed.size, custom.length);
   await page.reload();
-  await checkTheme("mist");
+  await checkTheme(custom.at(-1));
   await openSettings();
-  await expect(button("Mist", choices)).toHaveAttribute("aria-pressed", "true");
+  await expect(button(palettes[custom.at(-1)].label, choices)).toHaveAttribute("aria-pressed", "true");
   await button("Terminal colors and fonts").click();
   await expect(category("Terminal")).toBeFocused();
   await expect(page.getByLabel("Terminal color theme")).toBeVisible();
@@ -125,10 +127,10 @@ export async function exerciseAppThemes({ page, expect, nav }) {
     await page.setViewportSize({ width: 680, height: 760 });
     const width = await choices.evaluate(n => [n.clientWidth, n.scrollWidth]);
     assert(width[1] <= width[0] + 1, "Theme chooser should fit the viewport");
-    await expect(choices.getByRole("button")).toHaveCount(9);
+    await expect(choices.getByRole("button")).toHaveCount(Object.keys(palettes).length + 1);
   } finally {
     await page.setViewportSize(viewport);
   }
-  return { choices: 9, custom, systemSchemes: ["dark", "light"], persisted: "mist",
+  return { choices: Object.keys(palettes).length + 1, custom, systemSchemes: ["dark", "light"], persisted: custom.at(-1),
     surfaces: ["Sidebar", "Hosts", "Files", "Databases", "Serial"] };
 }

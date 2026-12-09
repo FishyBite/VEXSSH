@@ -14,7 +14,7 @@
 #include <vector>
 
 struct Desktop;
-extern "C" HRESULT vex_rdp_open(HWND, const wchar_t*, int, LONG, BOOL*, Desktop**);
+extern "C" HRESULT vex_rdp_open(HWND, const wchar_t*, int, LONG, wchar_t, BOOL*, Desktop**);
 extern "C" HRESULT vex_rdp_control(Desktop*, bool, bool);
 extern "C" HRESULT vex_rdp_present(Desktop*, LONG, LONG, LONG, LONG, const RECT*);
 extern "C" HRESULT vex_rdp_status(Desktop*, short*, LONG*, LONG*);
@@ -26,7 +26,7 @@ extern "C" void vex_rdp_close(Desktop*);
 
 namespace {
 constexpr wchar_t marker[] = L"--vexssh-rdp-worker";
-constexpr DWORD version = 2;
+constexpr DWORD version = 3;
 enum class Action : DWORD { open, present, hide, status, close, secure_keys, fit, native_size };
 bool is_control(Action action) {
     return action == Action::secure_keys || action == Action::fit || action == Action::native_size;
@@ -37,6 +37,7 @@ struct Request {
     UINT64 placeholder{};
     LONG port{}, width{}, height{};
     LONG clipboard = -1;
+    wchar_t drive{};
     wchar_t host[256]{};
 };
 struct Reply {
@@ -202,7 +203,8 @@ int worker_loop(HANDLE parent) {
     Desktop* desktop{};
     Reply opened;
     if (open.clipboard < -1 || open.clipboard > 1) return ERROR_INVALID_PARAMETER;
-    opened.result = vex_rdp_open(surface, open.host, open.port, open.clipboard, &opened.clipboard_enabled, &desktop);
+    if (open.drive && (open.drive < L'A' || open.drive > L'Z')) return ERROR_INVALID_PARAMETER;
+    opened.result = vex_rdp_open(surface, open.host, open.port, open.clipboard, open.drive, &opened.clipboard_enabled, &desktop);
     if (!transmit(output, opened) || FAILED(opened.result)) return ERROR_OPEN_FAILED;
 
     Mailbox box{wake.value};
@@ -405,7 +407,7 @@ extern "C" int vex_rdp_worker_main_if_requested() {
     return raw ? worker_loop(reinterpret_cast<HANDLE>(raw)) : ERROR_INVALID_PARAMETER;
 }
 
-extern "C" HRESULT vex_rdp_worker_open(HWND surface, const wchar_t* host, int port, LONG clipboard, BOOL* enabled, void** out) {
+extern "C" HRESULT vex_rdp_worker_open(HWND surface, const wchar_t* host, int port, LONG clipboard, wchar_t drive, BOOL* enabled, void** out) {
     if (!out || !enabled) return E_POINTER;
     *out = nullptr;
     Request request{version, Action::open};
@@ -416,6 +418,7 @@ extern "C" HRESULT vex_rdp_worker_open(HWND surface, const wchar_t* host, int po
     request.placeholder = reinterpret_cast<UINT_PTR>(surface);
     request.port = port;
     request.clipboard = clipboard;
+    request.drive = drive;
     try {
         auto worker = std::make_unique<Worker>();
         HRESULT hr = launch(*worker);

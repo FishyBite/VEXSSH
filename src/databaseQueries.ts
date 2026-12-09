@@ -22,7 +22,7 @@ export function targetLabel(profile: DatabaseProfile, engine: Engine) {
 export function executionText(text: string, start: number, end: number): string {
   return (start < end ? text.slice(start, end) : text).trim();
 }
-export interface SavedQuery { id: string; name: string; text: string }
+export interface SavedQuery { id: string; name: string; text: string; favorite?: boolean }
 export const libraryKey = (workspace: string, profile: string) => "vexssh.db.queries.v1." + JSON.stringify([workspace, profile]);
 export function savedQueries(key: string) {
   return libraryList<SavedQuery>(key);
@@ -35,7 +35,7 @@ export async function saveNamedQuery(key: string, id: string | undefined, name: 
     const list = previous ?? [];
     if (list.some(q => q.id !== id && q.name.toLowerCase() === cleanName.toLowerCase()))
       throw new Error("This name already exists for this database profile.");
-    return list.some(q => q.id === entry.id) ? list.map(q => q.id === entry.id ? entry : q) : [...list, entry];
+    return list.some(q => q.id === entry.id) ? list.map(q => q.id === entry.id ? { ...q, ...entry } : q) : [...list, entry];
   });
   return entry;
 }

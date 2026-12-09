@@ -5,6 +5,7 @@ export const appThemes = { ...palettes, system: { label: "System" } };
 export type AppTheme = keyof typeof appThemes;
 export const appThemeOptions = [
   "dark", "light", "system", "midnight", "graphite", "forest", "dusk", "paper", "mist",
+  "nord", "tokyoStorm", "mocha", "latte", "solarizedLight", "highContrast",
 ] as const satisfies readonly AppTheme[];
 
 export function validAppTheme(value: unknown): value is AppTheme {

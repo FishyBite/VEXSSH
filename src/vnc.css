@@ -1,0 +1,7 @@
+.vnc-page[hidden], .vnc-session[hidden] { display:none; }
+.vnc-page, .vnc-session { display:flex; flex-direction:column; min-height:0; height:100%; }
+.vnc-screen, .vnc-session { flex:1; min-width:0; overflow:hidden; }
+.vnc-form, .vnc-sign-in { display:grid; gap:12px; padding:24px; width:min(100%, 520px); align-self:start; }
+.vnc-form h1, .vnc-form p { margin:0; }
+.vnc-form p { color:var(--muted); }
+.vnc-form .button, .vnc-sign-in .button { justify-self:start; }

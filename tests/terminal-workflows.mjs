@@ -19,7 +19,7 @@ const built = await build({
     import {emptyConfig} from './src/types';
     import '@xterm/xterm/css/xterm.css';
     const host={id:'openshift',name:'OpenShift',username:'core',hostname:'server.invalid',workspaceId:'lab',port:22,environmentLabel:'production'};
-    const config={...emptyConfig,hosts:[host],snippets:[
+    const config={...emptyConfig,hosts:[host,{...host,id:'report',name:'Report',hostname:'reports.invalid'}],snippets:[
       {id:'p',name:'Pods',command:'oc get pods',scope:'host',hostId:host.id,favorite:true},
       {id:'ns',name:'Namespace',command:'oc get pods -n {{namespace}}',scope:'workspace',workspaceId:'lab'},
       {id:'m',name:'Two lines',command:'pwd\\nid',scope:'global'},
@@ -30,8 +30,10 @@ const built = await build({
     fixture.output=(id,bytes)=>fixture.listeners.forEach(fn=>fn({sessionId:id,data:btoa(bytes)}));
     function Harness(){
       const [layout,setLayout]=useState(defaultTerminalLayout);
-      const [sessions,setSessions]=useState(initial),[active,setActive]=useState('a'),
+      const [sessions,setSessions]=useState(initial.map(s=>({...s,tabId:s.id}))),[active,setActive]=useState('a'),
       [action,setAction]=useState(),[visible,setVisible]=useState(true),[mount,setMount]=useState(0);
+      fixture.addHost=()=>{setSessions(items=>[...items,{id:'c',tabId:'c',hostId:'report',name:'Report',status:'connected',latencyMs:2}]);setActive('c');};
+      fixture.reconnect=id=>{setSessions(items=>items.map(s=>s.id===id?{...s,id:id+"-next"}:s));setActive(id+"-next");};
       fixture.mountWrite=(id, options={})=>{
         setMount(n=>n+1); setActive(options.active || id); setVisible(!options.hidden);
         if(!options.replay) fixture.lastWrite={kind:'write',sessionId:id,id:Date.now(),data:'check'};
@@ -73,6 +75,7 @@ const built = await build({
         if(action==='file_list')return {path:'/home/core',entries:[]};
         if(['ssh_record_start','ssh_record_stop','ssh_scrollback_export'].includes(action))window.fixture.tools.push({action,payload});
         if(action==='ssh_write')window.fixture.writes.push(payload);
+        if(action==='clipboard_write_text')window.fixture.clipboard=payload.text;
         if(action==='ssh_check_path_target' && window.fixture.holdCheck)
           await new Promise(resolve=>{window.fixture.finishCheck=resolve;});
         return {};
@@ -251,6 +254,62 @@ try {
   assert.equal(started.payload.sessionId, "b");
   assert.equal(started.payload.recordingId, stopped.payload.recordingId);
   assert.ok(transcript.payload.text.includes("transcript sample"));
+  const menuItem = async name => { await more.click(); await page.getByRole("menuitem",{name,exact:true}).click(); };
+  await page.evaluate(() => {
+    const osc = stage => "\x1b]133;" + stage + "\x07";
+    fixture.output("b", "\r\n" + osc("B") + "printf verify" + "\r\n" + osc("C") + "sample result" + "\r\n" + osc("D;7"));
+    fixture.output("a", "\r\nunique remote match\r\n");
+  });
+  await menuItem("Command history…");
+  const historyDialog = page.getByRole("dialog",{name:"Command history"});
+  await expect(historyDialog).toContainText("printf verify");
+  await expect(historyDialog).toContainText("Exit 7");
+  await historyDialog.getByRole("button",{name:"Copy command",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>fixture.clipboard)).toBe("printf verify");
+  await historyDialog.getByRole("button",{name:"Copy command output",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>fixture.clipboard)).toBe("sample result");
+  await historyDialog.getByRole("button",{name:"Bookmark command",exact:true}).click();
+  await historyDialog.getByLabel("Bookmarks only").check();
+  await expect(historyDialog).toContainText("printf verify");
+  await historyDialog.getByRole("button",{name:"Close dialog"}).click();
+  await expect(bInput).toBeFocused();
+  const nativeTabsBefore = (await writes()).length;
+  await bInput.press("Tab");
+  await expect.poll(async () => (await writes()).slice(nativeTabsBefore)).toEqual([{sessionId:"b",data:"\t"}]);
+  if (!(await command.isVisible())) await page.getByRole("button",{name:"Command",exact:true}).click();
+  await command.fill("printf");
+  await expect(page.getByRole("option")).toContainText("printf verify");
+  await menuItem("Search all terminals…");
+  const globalSearch = page.getByRole("dialog",{name:"Search all terminals"});
+  await globalSearch.getByRole("searchbox").fill("unique remote");
+  await globalSearch.getByRole("button",{name:/unique remote match/}).click();
+  await expect(firstPane.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.getByRole("button",{name:"Session menu for Deploy"}).click();
+  await page.getByRole("menuitem",{name:"Tab group…"}).click();
+  const groupDialog = page.getByRole("dialog",{name:"Tab group"});
+  await groupDialog.getByRole("textbox",{name:"Group name"}).fill("Incident");
+  await groupDialog.getByRole("radio",{name:"Mint"}).check();
+  await groupDialog.getByRole("button",{name:"Save group"}).click();
+  await page.getByRole("button",{name:"Collapse tab group Incident"}).click();
+  await expect(page.getByRole("tab",{name:"Deploy",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Expand tab group Incident"}).click();
+  await page.getByRole("tab",{name:"Deploy",exact:true}).click();
+  const beforeReconnect = await writes();
+  await page.evaluate(() => fixture.reconnect("b"));
+  const newPane = page.locator('.terminal-pane[data-session-id="b-next"]');
+  await expect(newPane.locator(".xterm-helper-textarea")).toBeFocused();
+  await menuItem("Export terminal scrollback…");
+  await expect.poll(async()=>(await actions()).at(-1)?.payload.text).toContain("Reconnected");
+  assert((await actions()).at(-1).payload.text.includes("sample result"));
+  assert.deepEqual(await writes(),beforeReconnect);
+  await page.getByRole("button",{name:"Close remote files panel"}).click();
+  await expect(page.locator("#terminal-file-drawer")).toHaveCount(0);
+  await page.evaluate(()=>fixture.addHost());
+  await expect(page.locator("#terminal-file-drawer")).toBeVisible();
+  await expect(command).toHaveCount(0);
+  await page.getByRole("tab",{name:"Deploy",exact:true}).click();
+  await expect(page.locator("#terminal-file-drawer")).toHaveCount(0);
+  await expect(command).toBeVisible();
   assert.deepEqual(errors, []);
   console.log(
     "PASS: pinned tabs, production-confirmed broadcast, tab workflows, quoted paths, retained input and clean prompt verification.",

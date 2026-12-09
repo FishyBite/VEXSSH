@@ -36,7 +36,7 @@ import "./terminal-file-drawer.css";
 
 type Listing = { path: string; entries: FileEntry[]; skipped?: number };
 type Destination = { path: string };
-type Response = { destination: Destination; listing?: Listing; error?: string };
+type Response = { sessionId: string; destination: Destination; listing?: Listing; error?: string };
 const noTransfers: Transfer[] = [];
 const noNotice = () => {};
 export type { DrawerDownloadHistory } from "./drawerDownloads";
@@ -104,6 +104,7 @@ export function TerminalFileDrawer({
   const history = downloadHistory ?? localHistory.current;
   const tabKey = sessionTabId(session);
   const [refresh, setRefresh] = useState(0);
+  const [fetching, setFetching] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const rowNavigation = useRef<DirectoryRowNavigation>(null);
   const listingLife = useRef<AbortController | null>(null);
@@ -142,6 +143,7 @@ export function TerminalFileDrawer({
 
   useLayoutEffect(() => {
     let current = true;
+    setFetching(true);
     const load = async () => {
       try {
         const listing = await request<Listing>("file_list", {
@@ -150,14 +152,16 @@ export function TerminalFileDrawer({
           path: destination.path,
         });
         if (!current) return;
-        setResponse({ destination, listing });
+        setResponse({ sessionId: session.id, destination, listing });
+        const paths = new Set(listing.entries.filter(entry => !entry.isDir).map(entry => entry.path));
+        setSelectedPaths(current => current.every(path => paths.has(path)) ? current : current.filter(path => paths.has(path)));
         setAddress((value) =>
           value === destination.path ? listing.path : value,
         );
         // This callback belongs to the route that requested the listing.
         onListed?.(session.id, listing.path);
       } catch (error) {
-        if (current) setResponse({ destination, error: message(error) });
+        if (current) setResponse({ sessionId: session.id, destination, error: message(error) });
       }
     };
     // A slow listing can be overtaken. Bound concurrent SSH connections and skip obsolete requests.
@@ -170,6 +174,7 @@ export function TerminalFileDrawer({
         await loading;
       } finally {
         inFlight.current.delete(loading);
+        if (current) setFetching(false);
       }
     };
     queueMicrotask(() => {
@@ -185,7 +190,7 @@ export function TerminalFileDrawer({
     },
     [destination, session.id],
   );
-  const ready = response?.destination === destination ? response : undefined;
+  const ready = response?.sessionId === session.id && response.destination === destination ? response : undefined;
   const listing = ready?.listing;
   const path = listing?.path || destination.path;
   const visibleEntries = useMemo(() => {
@@ -391,9 +396,9 @@ export function TerminalFileDrawer({
         />
         <IconButton
           label="Refresh remote folder"
-          onClick={() => navigate(path)}
+          onClick={() => setRefresh(value => value + 1)} disabled={fetching}
         >
-          <RefreshCw size={14} />
+          <RefreshCw size={14} className={fetching ? "drawer-refreshing" : undefined} />
         </IconButton>
       </form>
       {onFollowChange && (
@@ -446,9 +451,11 @@ export function TerminalFileDrawer({
           data-upload-hover={
             hover && !hover.onPathBar && hover.path === listing?.path ? "true" : undefined
           }
-          aria-busy={!ready}
+          aria-busy={fetching || !ready}
         >
-          {!ready && <p role="status">Loading folder…</p>}
+          {!ready && <div className="drawer-folder-loading" role="status" aria-label="Loading folder">
+            <span/><span/><span/>
+          </div>}
           {ready?.error && <p role="alert">{ready.error}</p>}
           {!!listing?.skipped && <p role="status">Some items have filenames that VEXSSH cannot display.</p>}
           {listing && !listing.skipped && listing.entries.length === 0 && (

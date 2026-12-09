@@ -4,7 +4,7 @@
 
 <h1 align="center">VEXSSH</h1>
 
-<p align="center">SSH · SFTP/SCP · Remote Desktop · Serial · Databases</p>
+<p align="center">SSH · SFTP/SCP · RDP · VNC · Serial · Local shells · Databases</p>
 
 <p align="center"><strong><a href="https://github.com/FishyBite/VEXSSH/releases">Download for Windows</a></strong> · <a href="#preview">Screenshots</a></p>
 
@@ -15,6 +15,21 @@
 VEXSSH is a Windows app for working with servers and serial devices. Hosts brings your saved SSH, Remote Desktop, serial and database connections together. Click a card to open it. SSH sessions include an SFTP file browser next to the shell.
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
+
+## Working in 1.4
+
+| From | What you can do |
+| --- | --- |
+| Hosts | Switch to Machines to see connections for the same address. Use Projects to save the connections you want to open together. |
+| Terminal | Group SSH tabs, search open terminal buffers, or revisit command output in shells that emit OSC 133 markers. |
+| Local shell | Start PowerShell, Command Prompt or WSL. SSH with X11 uses OpenSSH in WSL and its own known hosts and credentials. |
+| VNC | Connect SSH to the machine running the VNC service, then choose that session and the VNC server's port. |
+| Remote Desktop | Choose a specific drive in the RDP profile if the remote desktop needs access to local files. This grants access to the entire drive. |
+| Files | Preview a folder sync, review individual changes, then queue the selected files. Use the transfer queue to prioritize waiting jobs. |
+| Settings → General | Export selected profiles to an encrypted pack or publish a snapshot to a synced folder. Review the import on the receiving computer. |
+| Settings → Appearance | Preview workspace colors and adjust the interface density or motion. The Terminal category controls fonts, palettes, selection and cursor colors. |
+
+The palette choices include adaptations of [Nord](https://www.nordtheme.com/), [Tokyo Night](https://github.com/folke/tokyonight.nvim), [Catppuccin](https://catppuccin.com/) and [Solarized](https://ethanschoonover.com/solarized/).
 
 ## Preview
 

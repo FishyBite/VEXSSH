@@ -66,13 +66,14 @@ type TitlebarProps = {
   fullscreenButton?: ReactNode;
   sidebarButton?: ReactNode;
   sessionName?: string;
+  paletteKey?: string;
   onSearch: () => void;
   onTerminal: () => void;
   onError: (error: string) => void;
 };
 
 export function WindowTitlebar({ workspace, view, fullscreen, fullscreenButton, sidebarButton, sessionName,
-  onSearch, onTerminal, onError }: TitlebarProps) {
+  paletteKey = "P", onSearch, onTerminal, onError }: TitlebarProps) {
   const terminalLabel = sessionName ? "Open terminal for " + sessionName : "Quick terminal";
   return <header className="topbar window-titlebar" aria-label="Application title bar" data-tauri-drag-region>
     <div className="titlebar-start" data-tauri-drag-region>
@@ -86,9 +87,9 @@ export function WindowTitlebar({ workspace, view, fullscreen, fullscreenButton, 
         <strong>{view === "Recent" ? "Recent connections" : view}</strong>
       </div>
     </div>
-    <button type="button" className="titlebar-search" aria-label="Command palette (Ctrl+Shift+P)"
-      aria-keyshortcuts="Control+Shift+P" aria-haspopup="dialog" onClick={onSearch}>
-      <Search size={14} aria-hidden="true"/><span>Search hosts, commands, or files...</span><kbd>Ctrl+Shift+P</kbd>
+    <button type="button" className="titlebar-search" aria-label={"Command palette (Ctrl+Shift+" + paletteKey + ")"}
+      aria-keyshortcuts={"Control+Shift+" + paletteKey} aria-haspopup="dialog" onClick={onSearch}>
+      <Search size={14} aria-hidden="true"/><span>Search hosts, commands, or files...</span><kbd>Ctrl+Shift+{paletteKey}</kbd>
     </button>
     <div className="titlebar-end" data-tauri-drag-region>
       {fullscreenButton}

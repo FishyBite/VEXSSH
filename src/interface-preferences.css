@@ -10,4 +10,34 @@
 .online-update > p, .offline-update > p { color: var(--muted); }
 .offline-update { margin-block-start: 12px; }
 .offline-update summary { width: fit-content; cursor: pointer; }
-.release-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 19rem; overflow:auto; padding:12px; background:var(--card); }
+.release-notes { overflow-wrap: anywhere; margin: 10px 0; padding: 14px 16px; border-radius: 8px; background: var(--card); line-height: 1.55; }
+.release-notes h4 { margin: 12px 0 4px; }
+.release-notes ul { margin: 0; padding-inline-start: 20px; }
+.release-notes p { margin: 4px 0; }
+.release-notes > :first-child { margin-top: 0; }
+.release-notes li + li { margin-top: 4px; }
+
+.workspace-color-preview.theme-swatch {
+  display: grid; grid-template-columns: min-content 1.5fr 1fr; gap: 0; height: auto;
+  max-width: 496px; margin: 0 0 20px; padding: 0; border: 1px solid var(--border);
+  color: var(--text); background: var(--bg); font-size: 12px;
+}
+.workspace-color-preview::before { display: none; }
+.workspace-color-preview > * { min-width: 0; padding: 10px 12px; }
+.workspace-color-preview .sample-sidebar { color: var(--muted); background: var(--sidebar); line-height: 1.8; }
+.workspace-color-preview strong { display: block; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.workspace-color-preview code { display: block; margin-top: 5px; }
+.workspace-color-preview[data-app-theme=dark] { --bg:#080c14; --text:#f1f3f9; --sidebar:#0d121e; --muted:#a4afc3; --border:#253047; }
+.workspace-color-preview[data-app-theme=light] { --bg:#f5f6f9; --text:#171e2d; --sidebar:#e8ecf5; --muted:#46536b; --border:#c9d0de; }
+.session-tab[data-environment=production] { box-shadow: inset 0 -2px var(--warning); }
+html[data-motion=reduced] *, html[data-motion=reduced] *::before, html[data-motion=reduced] *::after {
+  scroll-behavior: auto !important; animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important; transition-duration: 0s !important;
+}
+
+.update-bytes { display: flex; align-items: center; gap: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.update-bytes progress { flex: 1; accent-color: var(--accent); height: 6px; }
+
+.profile-pack-list { max-height: 40vh; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.profile-pack-list .checkbox-field { margin: 6px 0; }
+.profile-pack-list small { color: var(--muted); }

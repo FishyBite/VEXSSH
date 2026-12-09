@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ContextMenu } from "radix-ui";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Cable, Circle, RotateCw, Square, Unplug } from "lucide-react";
+import { Cable, Circle, RotateCw, Square, TerminalSquare, Unplug } from "lucide-react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import type { LocalShellProfile } from "./LocalShellWorkspace";
 import { request, subscribe } from "./api";
 import { readClipboardText, writeClipboardText } from "./clipboard";
 import { shouldPasteOnRightClick } from "./sessionShortcuts";
@@ -25,14 +26,21 @@ export default function SerialConsole({
   settings,
   appearance,
   onConnected,
+  onOpenError,
 }: {
-  profile: SerialProfile;
+  profile: SerialProfile | LocalShellProfile;
   onConnected?: () => void;
+  onOpenError?: (error:string) => void;
   visible: boolean;
   settings: Settings;
   appearance: Settings["terminalTheme"];
 }) {
+  const local = "shell" in profile;
+  const protocol = local ? "local_shell" : "serial";
+  const events = local ? "local-shell" : "serial";
   const mount = useRef<HTMLDivElement>(null);
+  const failed = useRef(onOpenError);
+  failed.current = onOpenError;
   const connected = useRef(onConnected);
   connected.current = onConnected;
   const terminal = useRef<Terminal | null>(null);
@@ -62,7 +70,7 @@ export default function SerialConsole({
 
   async function toggleRecording() {
     const id = transport.current;
-    if (!id || changingRecording.current) return;
+    if (local || !id || changingRecording.current) return;
     changingRecording.current = true;
     setRecordingBusy(true);
     setLogError("");
@@ -106,7 +114,7 @@ export default function SerialConsole({
       allowProposedApi: false,
       scrollback: 5000,
       cursorBlink: true,
-      convertEol: true,
+      convertEol: !local,
     });
     const addon = new FitAddon();
     term.loadAddon(addon);
@@ -160,7 +168,7 @@ export default function SerialConsole({
       fit.current = null;
       term.dispose();
     };
-  }, []);
+  }, [local]);
 
   useEffect(() => {
     const term = terminal.current;
@@ -173,9 +181,9 @@ export default function SerialConsole({
   useEffect(() => {
     const term = terminal.current;
     if (!term) return;
-    term.options.theme = getTerminalTheme(theme, settings.terminalForeground);
+    term.options.theme = getTerminalTheme(theme, settings.terminalForeground, settings.terminalCursorColor, settings.terminalSelectionColor);
     term.options.cursorStyle = settings.cursorStyle;
-  }, [theme, settings.terminalForeground, settings.cursorStyle]);
+  }, [theme, settings.terminalForeground, settings.terminalCursorColor, settings.terminalSelectionColor, settings.cursorStyle]);
 
   useEffect(() => {
     if (visible && mount.current?.clientWidth && terminal.current) {
@@ -193,27 +201,30 @@ export default function SerialConsole({
       opening = false;
     const listeners: (() => void)[] = [];
     let writes = Promise.resolve();
-    const close = () => request("serial_close", { id }).catch(() => {});
+    const close = () => request(protocol + "_close", { id }).catch(() => {});
     setStatus("Connecting");
     setError("");
     const input = term.onData((data) => {
       if (transport.current !== id || !data) return;
-      const text = serialInput(data, profile.enter);
+      const text = local ? data : serialInput(data, profile.enter);
       writes = writes
         .then(async () => {
           for (const [chunk] of text.matchAll(/[\s\S]{1,8192}/gu)) {
             if (disposed || transport.current !== id) return;
-            await request("serial_write", { id, text: chunk });
-            if (profile.localEcho && !disposed) term.write(chunk);
+            await request(protocol + "_write", { id, text: chunk });
+            if (!local && profile.localEcho && !disposed) term.write(chunk);
           }
         })
         .catch((e) => {
           if (!disposed) setError(message(e));
         });
     });
+    const resize = term.onResize(({cols, rows}) => {
+      if (local && transport.current === id) void request("local_shell_resize", {id, cols, rows}).catch(() => {});
+    });
     const connect = async () => {
       const onData = await subscribe<{ id: string; data: string }>(
-        "serial-data",
+        events + "-data",
         (packet) => {
           if (!disposed && packet.id === id)
             term.write(
@@ -226,7 +237,7 @@ export default function SerialConsole({
         return;
       }
       listeners.push(onData);
-      const onRecordError = await subscribe<{ id: string; recordingId: string; error: string }>(
+      const onRecordError = local ? () => {} : await subscribe<{ id: string; recordingId: string; error: string }>(
         "serial-record-error", packet => {
           if (!disposed && packet.id === id && packet.recordingId === recording.current?.id) {
             finishRecording(false);
@@ -237,7 +248,7 @@ export default function SerialConsole({
       if (disposed) { onRecordError(); return; }
       listeners.push(onRecordError);
       const onClosed = await subscribe<{ id: string; error: string; recordingError?: string }>(
-        "serial-closed",
+        events + "-closed",
         (packet) => {
           if (disposed || packet.id !== id) return;
           ended = true;
@@ -245,7 +256,7 @@ export default function SerialConsole({
           finishRecording(!packet.recordingError);
           if (packet.recordingError) setLogError(packet.recordingError);
           setStatus("Disconnected");
-          setError(packet.error);
+          setError(packet.error || "");
           void close();
         },
       );
@@ -255,12 +266,16 @@ export default function SerialConsole({
       }
       listeners.push(onClosed);
       opening = true;
-      await request("serial_open", { ...profile, id });
+      // ConPTY may ask xterm for a cursor report before the open promise resolves.
+      if (local) transport.current = id;
+      await request(protocol + "_open", { ...profile, id, cols: term.cols, rows: term.rows });
       if (disposed || ended) {
         await close();
         return;
       }
       transport.current = id;
+      if (local) await request("local_shell_resize", {id, cols:term.cols, rows:term.rows});
+      if (disposed || ended) return;
       setStatus("Connected");
       connected.current?.();
       if (
@@ -272,6 +287,7 @@ export default function SerialConsole({
     void connect().catch((e) => {
       if (!disposed) {
         setError(message(e));
+        failed.current?.(message(e));
         setStatus("Disconnected");
       }
     });
@@ -281,16 +297,17 @@ export default function SerialConsole({
       recording.current = null;
       listeners.forEach((remove) => remove());
       input.dispose();
+      resize.dispose();
       if (opening) void close();
     };
-  }, [attempt, profile]);
+  }, [attempt, profile, local, protocol, events]);
 
   const disconnect = async () => {
     const id = transport.current;
     if (!id) return;
     transport.current = null;
     try {
-      await request("serial_close", { id });
+      await request(protocol + "_close", { id });
       finishRecording(true);
       setAttempt(0);
       setStatus("Disconnected");
@@ -305,19 +322,19 @@ export default function SerialConsole({
     <section
       hidden={!visible}
       className="serial-console"
-      aria-label={"Serial terminal " + profile.port}
+      aria-label={local ? "Terminal " + profile.name : "Serial terminal " + profile.port}
     >
       <header>
         <div>
-          <Cable size={17} />
-          <strong>{profile.port}</strong>
+          {local ? <TerminalSquare size={17}/> : <Cable size={17} />}
+          <strong>{local ? profile.name : profile.port}</strong>
           <span>
-            {profile.baud} bps · {serialFraming(profile)}
+            {local ? (profile.shell==="x11" ? "X11 via WSL" : "This computer") : profile.baud + " bps · " + serialFraming(profile)}
           </span>
           <span role="status">{status}</span>
         </div>
         <div className="serial-console-actions">
-          {status === "Connected" && <Button onClick={() => void toggleRecording()} busy={recordingBusy}
+          {!local && status === "Connected" && <Button onClick={() => void toggleRecording()} busy={recordingBusy}
             aria-pressed={!!recordingPath} title={recordingPath || "Save received device output with UTC timestamps"}>
             {recordingPath ? <Square size={14} /> : <Circle size={14} />}
             {recordingPath ? "Stop recording" : "Record log"}

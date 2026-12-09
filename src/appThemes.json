@@ -1,10 +1,16 @@
 {
-  "dark":     { "label": "Dark",     "scheme": "dark",  "background": "#080c14", "foreground": "#f1f3f9" },
-  "light":    { "label": "Light",    "scheme": "light", "background": "#f5f6f9", "foreground": "#171e2d" },
-  "midnight": { "label": "Midnight", "scheme": "dark",  "background": "#101a30", "foreground": "#dfebff" },
-  "graphite": { "label": "Graphite", "scheme": "dark",  "background": "#202124", "foreground": "#eeece7" },
-  "forest":   { "label": "Forest",   "scheme": "dark",  "background": "#13251f", "foreground": "#e1eddf" },
-  "dusk":     { "label": "Dusk",     "scheme": "dark",  "background": "#291f32", "foreground": "#f2e5f1" },
-  "paper":    { "label": "Paper",    "scheme": "light", "background": "#f6f1e6", "foreground": "#322b24" },
-  "mist":     { "label": "Mist",     "scheme": "light", "background": "#e9f3f4", "foreground": "#17363d" }
+  "dark": {"label": "Dark", "scheme": "dark", "background": "#080c14", "foreground": "#f1f3f9"},
+  "light": {"label": "Light", "scheme": "light", "background": "#f5f6f9", "foreground": "#171e2d"},
+  "midnight": {"label": "Midnight", "scheme": "dark", "background": "#101a30", "foreground": "#dfebff"},
+  "graphite": {"label": "Graphite", "scheme": "dark", "background": "#202124", "foreground": "#eeece7"},
+  "forest": {"label": "Forest", "scheme": "dark", "background": "#13251f", "foreground": "#e1eddf"},
+  "dusk": {"label": "Dusk", "scheme": "dark", "background": "#291f32", "foreground": "#f2e5f1"},
+  "paper": {"label": "Paper", "scheme": "light", "background": "#f6f1e6", "foreground": "#322b24"},
+  "mist": {"label": "Mist", "scheme": "light", "background": "#e9f3f4", "foreground": "#17363d"},
+  "nord": {"label": "Nord", "scheme": "dark", "background": "#2e3440", "foreground": "#eceff4"},
+  "tokyoStorm": {"label": "Tokyo Night Storm", "scheme": "dark", "background": "#24283b", "foreground": "#c0caf5"},
+  "mocha": {"label": "Catppuccin Mocha", "scheme": "dark", "background": "#1e1e2e", "foreground": "#cdd6f4"},
+  "latte": {"label": "Catppuccin Latte", "scheme": "light", "background": "#eff1f5", "foreground": "#4c4f69"},
+  "solarizedLight": {"label": "Solarized Light", "scheme": "light", "background": "#fdf6e3", "foreground": "#384f54"},
+  "highContrast": {"label": "High Contrast", "scheme": "dark", "background": "#000000", "foreground": "#ffffff"}
 }

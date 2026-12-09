@@ -12,6 +12,7 @@ export function TerminalCommandBar({
   notify,
   focusTerminal,
   beginInput,
+  reportedHistory,
 }: {
   session: Session;
   visible: boolean;
@@ -19,6 +20,7 @@ export function TerminalCommandBar({
   workspaceId?: string;
   notify: (text: string, error?: boolean) => void;
   focusTerminal: () => void;
+  reportedHistory?: () => string[];
   beginInput?: () => (() => void) | undefined;
 }) {
   const [command, setCommand] = useState("");
@@ -35,7 +37,7 @@ export function TerminalCommandBar({
       ? commandSuggestions(
           command,
           snippets,
-          history,
+          [...history, ...(reportedHistory?.() ?? [])],
           session.hostId,
           workspaceId,
         )
@@ -130,7 +132,7 @@ export function TerminalCommandBar({
               insert(choices[selected]);
             } else if (
               (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-              (choices.length || (!command && history.length))
+              (choices.length || (!command && (history.length || reportedHistory?.().length)))
             ) {
               event.preventDefault();
               setShowMatches(true);

@@ -66,6 +66,10 @@ export interface Settings {
   hostView?: "cards" | "list";
   uiDensity?: "comfortable" | "compact";
   uiAccent?: string;
+  reduceMotion?: boolean;
+  terminalCursorColor?: string;
+  terminalSelectionColor?: string;
+  shortcuts?: import('./sessionShortcuts').ShortcutMap;
   sessionViewShortcut?: ViewShortcut;
   terminalRightClick?: RightClickAction;
   theme: AppTheme;
@@ -97,10 +101,11 @@ export interface RdpProfile {
   port: number;
   fullscreen: boolean;
   redirectClipboard?: boolean;
+  sharedDrive?: string;
 }
 
 export type ProfileAction = {action: "new"} | {action: "connect" | "edit" | "delete"; profile: string};
-export type ProfileRequest = ProfileAction & {id: string; workspace: string};
+export type ProfileRequest = ProfileAction & {id: string; workspace: string; onResult?: (error?: string) => void};
 
 export interface Config {
   rdpProfiles?: RdpProfile[];
@@ -136,6 +141,7 @@ export interface KeyInfo {
   createdAt: string;
 }
 export interface Transfer {
+  priority?: "low" | "normal" | "high";
   id: string;
   sessionId: string;
   sourceSessionId?: string;
@@ -276,6 +282,9 @@ export function normalizeConfig(value: Partial<Config>): Config {
       : emptyConfig.workspaces,
     settings: {
       ...defaultSettings, ...value.settings,
+      reduceMotion: value.settings?.reduceMotion === true,
+      terminalCursorColor: validTerminalForeground(value.settings?.terminalCursorColor) ? value.settings.terminalCursorColor : undefined,
+      terminalSelectionColor: validTerminalForeground(value.settings?.terminalSelectionColor) ? value.settings.terminalSelectionColor : undefined,
       uiDensity: value.settings?.uiDensity === "compact" ? "compact" : "comfortable",
       uiAccent: /^#[0-9a-f]{6}$/i.test(value.settings?.uiAccent ?? "") ? value.settings!.uiAccent : undefined,
       sftpUploadLimitKiB: validSftpLimit(value.settings?.sftpUploadLimitKiB) ? value.settings.sftpUploadLimitKiB : 0,

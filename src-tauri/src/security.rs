@@ -202,6 +202,56 @@ pub fn trust_host(
     Ok(())
 }
 
+fn encode_exchange(
+    bytes: zeroize::Zeroizing<Vec<u8>>,
+    password: Option<&str>,
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    check_backup_size(bytes.len())?;
+    let bytes = if let Some(password) = password.filter(|p| !p.is_empty()) {
+        let mut salt = [0; 16];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        let key = backup_key(password, &salt)?;
+        Zeroizing::new(serde_json::to_vec_pretty(&json!({"format":"vexssh-encrypted","version":1,"salt":STANDARD.encode(salt),"data":STANDARD.encode(encrypt(key.as_slice(),&bytes)?)})).map_err(|e|e.to_string())?)
+    } else {
+        bytes
+    };
+    check_backup_size(bytes.len())?;
+    Ok(bytes)
+}
+
+fn read_exchange(path: &str, payload: &Value, encrypted_only: bool) -> Result<Value, String> {
+    let data = Zeroizing::new(read_limited(path, MAX_CONFIG_BACKUP as u64)?);
+    let mut envelope: Value =
+        serde_json::from_slice(&data).map_err(|_| "Unable to read the backup file.")?;
+    let encrypted = matches!(
+        envelope["format"].as_str(),
+        Some("vexssh-encrypted" | "nexssh-encrypted")
+    );
+    if encrypted_only && !encrypted {
+        return Err("Choose an encrypted VEXSSH profile pack.".into());
+    }
+    if encrypted {
+        if envelope["version"] != 1 {
+            return Err("Unsupported encrypted backup version.".into());
+        }
+        let password = required(payload, "password")?;
+        let salt = STANDARD
+            .decode(required(&envelope, "salt")?)
+            .map_err(|e| e.to_string())?;
+        if salt.len() != 16 {
+            return Err("Invalid backup salt".into());
+        }
+        let key = backup_key(password, &salt)?;
+        let data = STANDARD
+            .decode(required(&envelope, "data")?)
+            .map_err(|e| e.to_string())?;
+        let plaintext = Zeroizing::new(decrypt(key.as_slice(), &data)?);
+        envelope = serde_json::from_slice(&plaintext)
+            .map_err(|_| "Unable to read the decrypted backup.")?;
+    }
+    Ok(envelope)
+}
+
 pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value, String> {
     match action {
         "identity_inspect" => {
@@ -375,6 +425,58 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
                 .map_err(|e| e.to_string())?;
             Ok(json!({"ok":true}))
         }
+        "backup_profiles_list" => {
+            let mut rows = Vec::new();
+            for entry in
+                std::fs::read_dir(required(&payload, "folder")?).map_err(|e| e.to_string())?
+            {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if !name.starts_with("VEXSSH-profiles-")
+                    || !name.ends_with(".vexprofiles")
+                    || !entry.file_type().is_ok_and(|kind| kind.is_file())
+                {
+                    continue;
+                }
+                let timestamp = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as u64);
+                rows.push((timestamp, name));
+            }
+            rows.sort_unstable_by(|a, b| b.cmp(a));
+            Ok(Value::Array(
+                rows.into_iter()
+                    .take(128)
+                    .map(|(timestamp, name)| json!({"timestamp":timestamp,"name":name}))
+                    .collect(),
+            ))
+        }
+        "backup_profiles_export" => {
+            let rows = crate::profile_exchange::portable_rows(&payload["profiles"])?;
+            let envelope = json!({"format":"vexssh-profiles","version":1,"profiles":rows});
+            let bytes =
+                Zeroizing::new(serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())?);
+            let password = required(&payload, "password")?;
+            if password.trim().is_empty() {
+                return Err("Enter a pack password.".into());
+            }
+            let bytes = encode_exchange(bytes, Some(password))?;
+            write_new(required(&payload, "path")?, &bytes)?;
+            Ok(Value::Null)
+        }
+        "backup_profiles_read" => {
+            let envelope = read_exchange(required(&payload, "path")?, &payload, true)?;
+            if envelope["format"] != "vexssh-profiles" || envelope["version"] != 1 {
+                return Err("Choose a VEXSSH profile pack.".into());
+            }
+            crate::profile_exchange::sanitize(&envelope["profiles"])
+        }
+        "backup_profiles_merge" => crate::profile_exchange::merge(state, &payload),
         "backup_export" => {
             let mut config = state.config()?;
             crate::storage::strip_secrets(&mut config);
@@ -382,16 +484,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let bytes =
                 Zeroizing::new(serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())?);
             check_backup_size(bytes.len())?;
-            let bytes = if let Some(password) =
-                payload["password"].as_str().filter(|s| !s.is_empty())
-            {
-                let mut salt = [0; 16];
-                rand::rngs::OsRng.fill_bytes(&mut salt);
-                let key = backup_key(password, &salt)?;
-                Zeroizing::new(serde_json::to_vec_pretty(&json!({"format":"vexssh-encrypted","version":1,"salt":STANDARD.encode(salt),"data":STANDARD.encode(encrypt(key.as_slice(),&bytes)?)})).map_err(|e|e.to_string())?)
-            } else {
-                bytes
-            };
+            let bytes = encode_exchange(bytes, payload["password"].as_str())?;
             // Include encryption and base64 envelope overhead in the restore limit.
             check_backup_size(bytes.len())?;
             write_new(required(&payload, "path")?, &bytes)?;
@@ -399,31 +492,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
         }
         "backup_import" => {
             let path = required(&payload, "path")?;
-            let data = Zeroizing::new(read_limited(path, MAX_CONFIG_BACKUP as u64)?);
-            let mut envelope: Value =
-                serde_json::from_slice(&data).map_err(|_| "Unable to read the backup file.")?;
-            if matches!(
-                envelope["format"].as_str(),
-                Some("vexssh-encrypted" | "nexssh-encrypted")
-            ) {
-                if envelope["version"] != 1 {
-                    return Err("Unsupported encrypted backup version.".into());
-                }
-                let password = required(&payload, "password")?;
-                let salt = STANDARD
-                    .decode(required(&envelope, "salt")?)
-                    .map_err(|e| e.to_string())?;
-                if salt.len() != 16 {
-                    return Err("Invalid backup salt".into());
-                }
-                let key = backup_key(password, &salt)?;
-                let data = STANDARD
-                    .decode(required(&envelope, "data")?)
-                    .map_err(|e| e.to_string())?;
-                let plaintext = Zeroizing::new(decrypt(key.as_slice(), &data)?);
-                envelope = serde_json::from_slice(&plaintext)
-                    .map_err(|_| "Unable to read the decrypted backup.")?;
-            }
+            let envelope = read_exchange(path, &payload, false)?;
             if !matches!(
                 envelope["format"].as_str(),
                 Some("vexssh-config" | "nexssh-config")

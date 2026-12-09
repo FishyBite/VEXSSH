@@ -4,8 +4,12 @@ mod database;
 mod diagnostics;
 mod file_checksum;
 mod files;
+mod host_check;
+#[cfg(windows)]
+mod local_shell;
 mod log_tail;
 mod monitor;
+mod profile_exchange;
 mod profile_paths;
 mod rdp;
 #[path = "serial/recording.rs"]
@@ -21,6 +25,7 @@ mod terminal_tools;
 mod transfers;
 mod tunnels;
 mod updates;
+mod vnc;
 mod window_style;
 
 use serde_json::{json, Value};
@@ -44,6 +49,12 @@ pub fn dispatch(
     payload: Value,
 ) -> Result<Value, String> {
     match action {
+        #[cfg(windows)]
+        action if action.starts_with("local_shell_") => {
+            local_shell::dispatch(app, action, &payload)
+        }
+        action if action.starts_with("vnc_") => vnc::dispatch(app, state, action, &payload),
+        "host_check" => host_check::check(state, &payload),
         action if action.starts_with("rdp_") => rdp::dispatch(app, action, payload),
         action if action.starts_with("serial_") => serial::dispatch(app, action, payload),
         "clipboard_read_text" => clipboard::read_text().map(Value::String),
@@ -62,7 +73,9 @@ pub fn dispatch(
         }
         "diagnostics_report" => Ok(diagnostics::report(state, app, payload)),
         action if action.starts_with("db_") => database::dispatch(state, action, payload),
-        action if action.starts_with("updates_") => updates::dispatch(state, action, payload),
+        action if action.starts_with("updates_") => {
+            updates::dispatch(state, Some(app), action, payload)
+        }
         "ssh_config_preview" => {
             ssh_config_import::preview(app, payload["browse"].as_bool() == Some(true))
         }
@@ -145,11 +158,17 @@ fn startup_error(app: &tauri::AppHandle, message: String) {
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(vnc::VncSessions::default())
         .manage(serial::SerialSessions::default())
         .on_page_load(|webview, event| {
             if webview.label() == "main"
                 && matches!(event.event(), tauri::webview::PageLoadEvent::Started)
             {
+                #[cfg(windows)]
+                if let Some(shells) = webview.try_state::<local_shell::LocalShells>() {
+                    shells.close_all();
+                }
+                webview.state::<vnc::VncSessions>().close_all();
                 webview.state::<serial::SerialSessions>().close_all();
                 let app = webview.app_handle().clone();
                 let _ = webview
@@ -184,6 +203,8 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            #[cfg(windows)]
+            app.manage(local_shell::LocalShells::default());
             updates::initialize(&state);
             app.manage(state);
             if let Err(error) = window_style::initialize(app.handle()) {
@@ -199,6 +220,11 @@ pub fn run() {
         .expect("Unable to initialize VEXSSH")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(windows)]
+                if let Some(shells) = app.try_state::<local_shell::LocalShells>() {
+                    shells.close_all();
+                }
+                app.state::<vnc::VncSessions>().close_all();
                 app.state::<serial::SerialSessions>().close_all();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.shutdown();

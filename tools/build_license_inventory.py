@@ -95,7 +95,12 @@ def npm_packages(repo, lock):
         license_id = manifest.get("license") or "UNVERIFIED"
         if not isinstance(license_id, str):
             raise SystemExit(f"License must be reviewed for {name}@{version}")
-        yield name, version, license_id, texts_in(folder), f"https://www.npmjs.com/package/{name}/v/{version}"
+        notices = texts_in(folder)
+        if name == "@novnc/novnc":
+            notices.extend((f"docs/{file.name}", notice_text(file))
+                           for file in sorted((folder / "docs").glob("LICENSE*")))
+            notices.append(("AUTHORS", notice_text(folder / "AUTHORS")))
+        yield name, version, license_id, notices, f"https://www.npmjs.com/package/{name}/v/{version}"
 
 
 def build_report(repo, metadata_path, lock_path, supplemental):

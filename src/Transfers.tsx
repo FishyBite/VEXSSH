@@ -5,6 +5,7 @@ import {
   Clock3, Copy, FolderOpen, Inbox, ListFilter, Play, RefreshCw, RotateCcw, Search,
   Trash2, X,
 } from "lucide-react";
+import { setResumeOnReconnect, useResumeOnReconnect } from "./useTransferRecovery";
 import { request } from "./api";
 import { writeClipboardText } from "./clipboard";
 import { useConflictReview } from "./FileToolPanels";
@@ -54,7 +55,8 @@ function formatDuration(seconds: number) {
   return `${Math.floor(whole / 3600)}h ${Math.floor((whole % 3600) / 60)}m`;
 }
 
-type RowAction = "transfer_open_folder" | "copy" | "transfer_retry" | "transfer_resume" |
+type PriorityAction = "low" | "normal" | "high";
+type RowAction = PriorityAction | "transfer_open_folder" | "copy" | "transfer_retry" | "transfer_resume" |
   "transfer_cancel" | "transfer_remove" | "transfer_retransfer";
 
 type CardActions = {
@@ -119,6 +121,10 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: Car
       <div className="transfer-facts">
         <span>{completed ? formatBytes(item.totalBytes) : `${formatBytes(item.transferredBytes)} / ${formatBytes(item.totalBytes)}`}</span>
         <span>{item.protocol.toUpperCase()}</span>
+        {status === "queued" && <label>Priority <select aria-label={`Priority for ${filename}`} disabled={busy} value={item.priority || "normal"}
+          onChange={event => act(event.target.value as PriorityAction, item)}>
+          <option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option>
+        </select></label>}
         {active && percent !== null && <span>{percent}%</span>}
         {live && <><span>{formatBytes(item.speedBytesPerSecond)}/s</span>
           <span>{item.etaSeconds == null ? "Estimating time" : `${formatDuration(item.etaSeconds)} left`}</span></>}
@@ -187,6 +193,7 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
   const [rotation, setRotation] = useState(0);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const pending = useRef(new Set<string>());
+  const autoResume = useResumeOnReconnect();
   const [retrying, setRetrying] = useState(false);
   const [clearIds, setClearIds] = useState<string[]>([]);
   const optionsButton = useRef<HTMLButtonElement>(null);
@@ -250,7 +257,10 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
     pending.current.add(item.id);
     setBusyIds(new Set(pending.current));
     try {
-      if (action === "copy") {
+      if (action === "low" || action === "normal" || action === "high") {
+        await request("transfer_set_priority", { id: item.id, priority: action });
+        await refresh();
+      } else if (action === "copy") {
         await writeClipboardText(item.direction === "download" ? item.source : actualDestination(item));
         notify("Remote path copied");
       } else {
@@ -267,6 +277,7 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
   }, [sessionId, notify, refresh]);
   return <section className="page transfers-page">
     <PageHeader title="Transfers" description="Track uploads, downloads, and transfers between hosts.">
+      <label className="inline-field"><input type="checkbox" checked={autoResume} onChange={event => setResumeOnReconnect(event.target.checked)}/> Resume on reconnect</label>
       <Button disabled={refreshing} aria-busy={refreshing} onClick={() => void reload()}>
         <RefreshCw key={rotation} className={rotation ? "refresh-turn" : undefined} size={15} aria-hidden="true"/>Refresh
       </Button>

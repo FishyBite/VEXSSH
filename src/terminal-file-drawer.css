@@ -237,3 +237,14 @@
     display: none;
   }
 }
+
+.drawer-folder-loading { padding: 8px; animation: drawer-loading-in 160ms ease-out 100ms both; }
+.drawer-folder-loading span { display:block; width:48%; height:8px; border-radius:3px; margin:15px 0; background:var(--border); }
+.drawer-folder-loading span:nth-child(2) { width:64%; }
+.drawer-folder-loading span:nth-child(3) { width:40%; }
+.drawer-refreshing { animation: drawer-refresh-turn 1s linear infinite; }
+@keyframes drawer-loading-in { from { opacity:0; } to { opacity:1; } }
+@keyframes drawer-refresh-turn { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .drawer-folder-loading, .drawer-refreshing { animation:none; }
+}

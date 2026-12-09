@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <memory>
+#include <cwctype>
 #include <new>
 #include "rdp_type_library.h"
 
@@ -139,7 +140,7 @@ struct Desktop {
 
 #define CHECK_HR(call) do { HRESULT result = (call); if (FAILED(result)) return result; } while (false)
 
-extern "C" HRESULT vex_rdp_open(HWND parent, const wchar_t* host, int port, LONG clipboard, BOOL* clipboard_enabled, Desktop** out) {
+extern "C" HRESULT vex_rdp_open(HWND parent, const wchar_t* host, int port, LONG clipboard, wchar_t drive, BOOL* clipboard_enabled, Desktop** out) {
     *out = nullptr;
     if (!IsWindow(parent)) return E_HANDLE;
     std::unique_ptr<Desktop> desktop(new (std::nothrow) Desktop());
@@ -189,6 +190,32 @@ extern "C" HRESULT vex_rdp_open(HWND parent, const wchar_t* host, int port, LONG
     CHECK_HR(settings->put_ContainerHandledFullScreen(1));
     ComPtr<IMsRdpClientNonScriptable5> credentials;
     CHECK_HR(desktop->client.As(&credentials));
+    // Never redirect subsequently attached drives. Set every drive explicitly before connecting.
+    CHECK_HR(credentials->put_RedirectDynamicDrives(VARIANT_FALSE));
+    CHECK_HR(settings->put_RedirectDrives(drive ? VARIANT_TRUE : VARIANT_FALSE));
+    if (drive) {
+        ComPtr<IMsRdpDriveCollection> collection;
+        CHECK_HR(credentials->get_DriveCollection(collection.GetAddressOf()));
+        CHECK_HR(collection->RescanDrives(VARIANT_FALSE));
+        unsigned long count = 0;
+        CHECK_HR(collection->get_DriveCount(&count));
+        bool found = false;
+        for (unsigned long i = 0; i < count; ++i) {
+            ComPtr<IMsRdpDrive> candidate;
+            CHECK_HR(collection->get_DriveByIndex(i, candidate.GetAddressOf()));
+            BSTR name = nullptr;
+            CHECK_HR(candidate->get_Name(&name));
+            const bool selected = name && towupper(name[0]) == drive && name[1] == L':' &&
+                (name[2] == L'\0' || (name[2] == L'\\' && name[3] == L'\0'));
+            SysFreeString(name);
+            CHECK_HR(candidate->put_RedirectionState(selected ? VARIANT_TRUE : VARIANT_FALSE));
+            VARIANT_BOOL applied = VARIANT_FALSE;
+            CHECK_HR(candidate->get_RedirectionState(&applied));
+            if ((applied != VARIANT_FALSE) != selected) return E_ACCESSDENIED;
+            found |= selected;
+        }
+        if (!found) return HRESULT_FROM_WIN32(ERROR_INVALID_DRIVE);
+    }
     CHECK_HR(credentials->put_UIParentWindowHandle(reinterpret_cast<wireHWND>(GetAncestor(parent, GA_ROOT))));
     CHECK_HR(credentials->put_EnableCredSspSupport(VARIANT_TRUE));
     CHECK_HR(credentials->put_NegotiateSecurityLayer(VARIANT_TRUE));

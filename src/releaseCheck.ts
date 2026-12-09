@@ -4,6 +4,14 @@ export const latestReleasePage = releases + "/latest";
 export const manifestEndpoint = "https://raw.githubusercontent.com/FishyBite/VEXSSH/main/release/latest.json";
 const versionPattern = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-z.-]+))?(?:\+[\da-z.-]+)?$/i;
 
+export function cleanReleaseNotes(body: string) {
+  const text = body.replace(/<!-- vexssh-release-navigation:start -->[\s\S]*?(?:<!-- vexssh-release-navigation:end -->|$)/g, "").trim();
+  const changes = /^#{1,6} +(?:what['’]s (?:changed|new)|changes|highlights)[ \t]*\r?$/im.exec(text);
+  return text.slice(changes ? changes.index + changes[0].length : 0)
+    .split(/^#{1,2} +(?:Windows(?: x64)? downloads|Downloads)\b/im, 1)[0]
+    .replace(/^.*Full Changelog.*$/gim, "").trim();
+}
+
 export function releaseInfo(input: unknown, current: string) {
   const item = input as Record<string, unknown> | null;
   const tag = item?.tag_name;
@@ -17,7 +25,7 @@ export function releaseInfo(input: unknown, current: string) {
     const a = BigInt(next[index]), b = BigInt(installed[index]);
     if (a !== b) { newer = a > b; break; }
   }
-  const notes = typeof item.body === "string" ? item.body.trim() : "";
+  const notes = typeof item.body === "string" ? cleanReleaseNotes(item.body) : "";
   return { tag: tag as string, newer, notes, url: releases + "/tag/" + encodeURIComponent(tag as string) };
 }
 

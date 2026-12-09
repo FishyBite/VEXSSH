@@ -99,13 +99,17 @@ import { NamedLayoutsDialog } from "./NamedLayoutsDialog";
 import { forgetLayoutFolders, listedLayoutFolders, requestLayoutFolders } from "./layoutFolders";
 import { useTerminalDirectory } from "./terminalDirectory";
 import { numberSessionTabs } from "./terminalCommands";
-import { protectsKeyboardInput, viewShortcut } from "./sessionShortcuts";
+import { bindingKeys, protectsKeyboardInput, viewShortcut } from "./sessionShortcuts";
 import { renameWorkspace, restoreWorkspace, serializeWorkspace, WORKSPACE_KEY } from "./workspaceState";
 const Hosts = lazy(() => import("./Hosts").then(module => ({default: module.Hosts})));
 const FilesView = lazy(() =>
   import("./Files").then((module) => ({ default: module.FilesView })),
 );
 const Databases = lazy(() => import("./DatabaseWorkspace"));
+const VncWorkspace = lazy(() => import("./VncWorkspace"));
+import { projectTargets, targetKey, type ProjectItem, type LocalShellKind } from "./workspaceProjects";
+import type { LocalLaunch } from "./LocalShellWorkspace";
+const LocalShellWorkspace = lazy(() => import("./LocalShellWorkspace"));
 const SerialWorkspace = lazy(() => import("./SerialWorkspace"));
 const RemoteDesktopWorkspace = lazy(() => import("./RemoteDesktopWorkspace"));
 const Transfers = lazy(() => import("./Transfers"));
@@ -160,6 +164,16 @@ export default function App() {
   const [workspace, setWorkspace] = useState("default");
   const [pendingWorkspace, setPendingWorkspace] = useState<{id: string; view?: string} | null>(null);
   const [view, setView] = useState("Hosts");
+  const [vncVisited, setVncVisited] = useState(false);
+  const [vncActive, setVncActive] = useState(false);
+  useEffect(() => { if (view === "VNC") setVncVisited(true); }, [view]);
+  const projectRun = useRef<AbortController | null>(null);
+  const [launchProgress,setLaunchProgress] = useState("");
+  const [localLaunch,setLocalLaunch] = useState<LocalLaunch | null>(null);
+  useLayoutEffect(() => () => projectRun.current?.abort(), [workspace]);
+  const [localVisited, setLocalVisited] = useState(false);
+  const [localActive, setLocalActive] = useState(false);
+  useEffect(() => { if (view === "Local shell") setLocalVisited(true); }, [view]);
   const [serialVisited, setSerialVisited] = useState(false);
   const [desktopWorkspaces, setDesktopWorkspaces] = useState<string[]>([]);
   useEffect(() => {
@@ -273,7 +287,7 @@ export default function App() {
   const [secondQueryDirty, setSecondQueryDirty] = useState(false);
   const queriesDirty = firstQueryDirty || secondQueryDirty;
   const editorDirty = firstFileDirty || secondFileDirty || previewDirty;
-  const activeWork = sessions.some(s => s.status === "connected") ||
+  const activeWork = vncActive || localActive || sessions.some(s => s.status === "connected") ||
     transfers.some(t => ["running", "queued", "conflict"].includes(t.status));
   const needsCloseConfirmation = useRef(false);
   needsCloseConfirmation.current = activeWork || editorDirty || queriesDirty;
@@ -296,6 +310,7 @@ export default function App() {
     if (closingWindow.current) return false;
     hasOpenedDesktop.current = true;
     const opening = request("rdp_open", {id, hostname:profile.hostname, port:profile.port,
+      ...(profile.sharedDrive && {sharedDrive:profile.sharedDrive}),
       ...(profile.redirectClipboard !== undefined && { redirectClipboard: profile.redirectClipboard })});
     desktopOpens.current.add(opening);
     try {
@@ -567,6 +582,7 @@ export default function App() {
           : config.settings.theme;
       document.documentElement.dataset.theme = resolveAppTheme(theme, media.matches ? "dark" : "light");
       document.documentElement.dataset.appTheme = theme;
+      document.documentElement.dataset.motion = config.settings.reduceMotion ? "reduced" : "system";
       applyInterfacePreferences(document.documentElement, config.settings.uiDensity, config.settings.uiAccent);
       setAppearance(theme);
       if (desktop) {
@@ -582,7 +598,7 @@ export default function App() {
       media.removeEventListener("change", apply);
       forcedColors.removeEventListener("change", apply);
     };
-  }, [config.settings.theme, config.settings.uiDensity, config.settings.uiAccent, loading]);
+  }, [config.settings.theme, config.settings.uiDensity, config.settings.uiAccent, config.settings.reduceMotion, loading]);
   useEffect(() => {
     if (!desktop || loading) return;
     let disposed = false;
@@ -716,6 +732,51 @@ export default function App() {
   }
   function connectDatabaseRoute(hostId: string, signal: AbortSignal, replacementId?: string) {
     return connectSavedRoute(hostId, signal, viewRef.current === "Database" ? "Database" : "Databases", replacementId);
+  }
+  async function launchProject(items:ProjectItem[], name:string) {
+    projectRun.current?.abort();
+    const run = new AbortController();
+    projectRun.current = run;
+    try {
+      for (const [index,item] of items.entries()) {
+        run.signal.throwIfAborted();
+        const cfg = configRef.current;
+        const target = projectTargets(workspace, cfg.hosts, cfg.rdpProfiles ?? [], readProfiles(workspace), cfg.serialProfiles ?? [])
+          .find(t => targetKey(t) === targetKey(item));
+        if (!target) throw new Error("A connection in this project was removed.");
+        setLaunchProgress(name + " · " + (index + 1) + "/" + items.length + " · " + target.name);
+        if (item.kind === "ssh" || item.kind === "sftp") {
+          const mode = item.kind === "ssh" ? "Terminal" : "Files";
+          const existing = sessionsRef.current.find(s => s.status === "connected" && s.hostId === item.profile);
+          if (existing) openPaneView(existing.id, mode);
+          else await connectSavedRoute(item.profile, run.signal, mode);
+        } else {
+          await new Promise<void>((resolve,reject) => {
+            const stop = () => reject(new Error("Project launch cancelled."));
+            run.signal.addEventListener("abort",stop,{once:true});
+            const onResult = (error?:string) => {
+              run.signal.removeEventListener("abort",stop);
+              if (error) reject(new Error(error)); else resolve();
+            };
+            const id = uid();
+            switch (item.kind) {
+              case "local": setLocalLaunch({id,workspace,shell:item.profile as LocalShellKind,onResult}); setView("Local shell"); break;
+              case "db": setDbOpenRequest({id, workspace, action:"connect", profile:item.profile, onResult}); setView("Databases"); break;
+              case "serial": setSerialOpenRequest({id, workspace, action:"connect", profile:item.profile, onResult}); setView("Serial"); break;
+              case "rdp": {
+                const profile = cfg.rdpProfiles?.find(p => p.id === item.profile && p.workspaceId === workspace);
+                if (!profile) { onResult("Remote desktop profile removed."); break; }
+                setRdpOpenRequest({id,profile,onResult}); setView("Remote Desktop"); break;
+              }
+            }
+          });
+        }
+      }
+    } catch (error) {
+      if (!run.signal.aborted) notify(message(error),true);
+    } finally {
+      if (projectRun.current === run) { projectRun.current = null; setLaunchProgress(""); setLocalLaunch(null); }
+    }
   }
   const reopenTab = (tab: ClosedTab) => {
     const host = config.hosts.find((item) => item.id === tab.hostId);
@@ -1015,6 +1076,7 @@ export default function App() {
     focusSession(sessions[(index + delta + sessions.length) % sessions.length].id);
     if (!sessionWorkspace) setView("Terminal");
   };
+  const shortcutKeys = bindingKeys(config.settings.shortcuts);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "F6" && view === "Files" && !e.ctrlKey && !e.shiftKey &&
@@ -1025,7 +1087,7 @@ export default function App() {
         if (!e.repeat) setView("Terminal");
         return;
       }
-      if (palette && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && !e.isComposing && e.key.toUpperCase() === "P") {
+      if (palette && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && !e.isComposing && e.key.toUpperCase() === shortcutKeys.palette) {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) setPalette(false);
@@ -1052,21 +1114,21 @@ export default function App() {
         if (!e.repeat) setView(view === "Terminal" ? "Files" : "Terminal");
         return;
       }
-      if (!["P", "T", "W", "F"].includes(k) || (k === "W" && (!active || !sessionWorkspace))) return;
+      if (!Object.values(shortcutKeys).includes(k) || (k === shortcutKeys.close && (!active || !sessionWorkspace))) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      if (k === "P") setPalette(p => p ? false : "commands");
-      if (k === "T") setPalette("quick");
-      if (k === "W" && active) void disconnect(active);
-      if (k === "F") {
+      if (k === shortcutKeys.palette) setPalette(p => p ? false : "commands");
+      if (k === shortcutKeys.quick) setPalette("quick");
+      if (k === shortcutKeys.close && active) void disconnect(active);
+      if (k === shortcutKeys.search) {
         setView("Terminal");
         setTerminalAction({ kind: "search", id: Date.now() });
       }
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [sessions, active, view, palette, previousTab, config.settings.sessionViewShortcut, terminalLayout]);
+  }, [sessions, active, view, palette, previousTab, config.settings.sessionViewShortcut, config.settings.shortcuts, terminalLayout]);
   useEffect(() => {
     if (palette && desktop)
       void request<KeyInfo[]>("keys_list")
@@ -1101,7 +1163,21 @@ export default function App() {
       <Trash2 size={15}/>Delete workspace</DropdownMenu.Item>}
   </>;
   const windowFullscreen = useWindowFullscreen(notify);
-  const immersive = windowFullscreen.active || (sessionWorkspace && terminalLayout.fullscreen && (!!activeSession || view === "Terminal"));
+  const focusableTools = ["Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Database", "Local shell", "VNC"];
+  const [focusedTools, setFocusedTools] = useState<string[]>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem("vexssh.focused-tools.v1") || "[]");
+      return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+    } catch { return []; }
+  });
+  const toolFocus = focusableTools.includes(view) && focusedTools.includes(view);
+  function toggleToolFocus() {
+    const next = toolFocus ? focusedTools.filter(v => v !== view) : [...focusedTools, view];
+    setFocusedTools(next);
+    try { localStorage.setItem("vexssh.focused-tools.v1", JSON.stringify(next)); } catch { /* The preference still applies for this window. */ }
+    if (view === "Terminal") requestDialogFocus(value => value + 1);
+  }
+  const immersive = windowFullscreen.active || toolFocus || (sessionWorkspace && terminalLayout.fullscreen && (!!activeSession || view === "Terminal"));
   const fullscreenLabel = windowFullscreen.active ? "Exit full screen" : "Enter full screen";
   const fullscreenButton = <IconButton label={fullscreenLabel} title={fullscreenLabel + " (F11)"} aria-keyshortcuts="F11"
     aria-pressed={windowFullscreen.active} onMouseDown={event => event.preventDefault()}
@@ -1201,6 +1277,8 @@ export default function App() {
       detail: "Connect to a database and run queries",
       run: () => setView("Databases"),
     },
+    { id: "vnc", name: "Open VNC desktop", group: "Actions", detail: "Connect over a verified SSH host", run: () => setView("VNC") },
+    { id: "local-shell", name: "Open local shell", group: "Actions", detail: "PowerShell, Command Prompt or WSL", run: () => setView("Local shell") },
     { id: "serial", name: "Open serial console", group: "Actions", detail: "Connect to a COM port", run: () => setView("Serial") },
     { id: "rdp", name: "Open Remote Desktop", group: "Actions", detail: "Connect to a Windows desktop over RDP", run: () => setView("Remote Desktop") },
     {
@@ -1314,9 +1392,11 @@ export default function App() {
           Skip to workspace
         </a>
         <WindowTitlebar workspace={config.workspaces.find(w => w.id === workspace)?.name}
-          view={view} fullscreen={windowFullscreen.active}
-          fullscreenButton={!sessionWorkspace && fullscreenButton}
-          sidebarButton={windowFullscreen.active && !sessionWorkspace && <Button variant="ghost" ref={drawer.trigger}
+          paletteKey={shortcutKeys.palette} view={view} fullscreen={windowFullscreen.active}
+          fullscreenButton={<>{focusableTools.includes(view) && <IconButton label={toolFocus ? "Exit tool focus" : "Focus this tool"} aria-pressed={toolFocus}
+            title={toolFocus ? "Exit tool focus" : "Focus this tool"} onMouseDown={e => e.preventDefault()} onClick={toggleToolFocus}><PanelLeftClose size={16}/></IconButton>}
+            {!sessionWorkspace && fullscreenButton}</>}
+          sidebarButton={immersive && !sessionWorkspace && <Button variant="ghost" ref={drawer.trigger}
             aria-label="Sidebar" aria-controls="workspace-sidebar" aria-expanded={drawer.visible} onClick={drawer.toggle}>
             <PanelLeftOpen size={16}/>
           </Button>}
@@ -1374,12 +1454,12 @@ export default function App() {
           <button
             className="quick-connect"
             onClick={() => setPalette("quick")}
-            title="Quick connect (Ctrl+Shift+T)"
+            title={`Quick connect (Ctrl+Shift+${shortcutKeys.quick})`}
             aria-label="Quick connect"
-            aria-keyshortcuts="Control+Shift+T"
+            aria-keyshortcuts={"Control+Shift+" + shortcutKeys.quick}
           >
             <Zap size={17} />
-            {!collapsed && <><span>Quick connect</span><kbd aria-hidden="true">Ctrl+Shift+T</kbd></>}
+            {!collapsed && <><span>Quick connect</span><kbd aria-hidden="true">Ctrl+Shift+{shortcutKeys.quick}</kbd></>}
           </button>
           <nav aria-label="Main navigation">
             <div className="nav-section-label">{!collapsed && "Workspace"}</div>
@@ -1414,8 +1494,10 @@ export default function App() {
             {[
               { label: "Terminal", icon: TerminalSquare },
               { label: "Files", icon: Files },
+              { label: "Local shell", icon: TerminalSquare },
               { label: "Serial", icon: Cable },
               { label: "Remote Desktop", icon: Monitor },
+              { label: "VNC", icon: Monitor },
               { label: "Databases", icon: Database },
               { label: "Transfers", icon: ArrowDownUp },
               { label: "Monitoring", icon: Activity },
@@ -1462,15 +1544,15 @@ export default function App() {
             <button
               className="nav-item"
               onClick={() => setPalette("commands")}
-              title="Command palette (Ctrl+Shift+P)"
+              title={`Command palette (Ctrl+Shift+${shortcutKeys.palette})`}
               aria-label="Command palette"
-              aria-keyshortcuts="Control+Shift+P"
+              aria-keyshortcuts={"Control+Shift+" + shortcutKeys.palette}
             >
               <Search size={17} />
               {!collapsed && (
                 <>
                   <span>Search</span>
-                  <kbd>Ctrl+Shift+P</kbd>
+                  <kbd>Ctrl+Shift+{shortcutKeys.palette}</kbd>
                 </>
               )}
             </button>
@@ -1534,6 +1616,10 @@ export default function App() {
                   <Button onClick={() => window.location.reload()}>Reload workspace</Button>
               ) : (
                 <>
+                  {(vncVisited || view === "VNC") && <VncWorkspace sessions={sessions} hosts={config.hosts} workspace={workspace}
+                    workspaces={config.workspaces} visible={view === "VNC"} onActive={setVncActive} toggleFullscreen={windowFullscreen.toggle}/>}
+                  {(localVisited || view === "Local shell") && <LocalShellWorkspace launch={localLaunch} workspace={workspace} workspaces={config.workspaces}
+                    visible={view === "Local shell"} onActive={setLocalActive} hosts={config.hosts} settings={config.settings} appearance={appearance}/> }
                   {(serialVisited || view === "Serial") && <SerialWorkspace visible={view === "Serial"} workspace={workspace} config={config}
                     profileRequest={serialOpenRequest} onConsumed={consumeSerialOpen} notify={notify}
                     save={save} appearance={appearance} />}
@@ -1555,6 +1641,7 @@ export default function App() {
                       save={save}
                       connect={showConnect}
                       connectDesktop={connectDesktop}
+                      launchProject={(items,name) => void launchProject(items,name)}
                       databaseProfiles={databaseProfiles} serialProfiles={serialProfiles}
                       openDatabase={openDatabase} openSerial={openSerial}
                       notify={notify}
@@ -1751,6 +1838,7 @@ export default function App() {
             <button type="button" className="status-pill" onClick={openTerminal} title="Open SSH terminal sessions">
               {connectedCount} active SSH {connectedCount === 1 ? "session" : "sessions"}
             </button>
+            {launchProgress && <button type="button" className="status-pill" title="Stop opening remaining connections" onClick={() => projectRun.current?.abort()}>{launchProgress} · Stop</button>}
             <div className="statusbar-spacer" />
             <span className="status-message" role="status" title={statusMessage?.text}>{statusMessage?.text}</span>
             {displayedSession && (
@@ -2014,7 +2102,7 @@ export default function App() {
       description={[
         editorDirty && "Unsaved file edits will be discarded.",
         queriesDirty && "Unsaved query edits will be discarded.",
-        activeWork && "Active SSH sessions or transfers will be interrupted.",
+        activeWork && "Active terminals, desktops or transfers will be interrupted.",
       ].filter(Boolean).join(" ")}
       confirmLabel="Close application"
       onClose={() => setCloseApp(false)}

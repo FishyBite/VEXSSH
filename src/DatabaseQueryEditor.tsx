@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { BookOpen, Play, Plus, Save, Square, X } from "lucide-react";
+import { BookOpen, Play, Plus, Save, Square, Star, X } from "lucide-react";
 import { request } from "./api";
 import { Button, Confirm, ErrorBox, Field, IconButton, Modal } from "./ui";
 import { message, uid } from "./types";
@@ -207,11 +207,13 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
           {item.error && <small>{item.error}</small>}</button>)}
       </div> : <div className="modal-body"><ErrorBox error={libraryError}/>
         {!library.length && !libraryError && <p className="db-note">No saved queries for this profile.</p>}
-        {library.map(q => <div className="db-saved-query" key={q.id}><Button onClick={() => {
+        {[...library].sort((a,b) => Number(!!b.favorite) - Number(!!a.favorite)).map(q => <div className="db-saved-query" key={q.id}><Button onClick={() => {
           const open = tabs.find(t => t.savedId === q.id);
           if (open) select(open.id); else add(draft(q.name, q.text, q.id));
           openDialog(null);
-        }}>{q.name}</Button><IconButton label={"Delete saved query " + q.name} onClick={() => setDeleting(q)}><X size={14}/></IconButton></div>)}
+        }}>{q.name}</Button><IconButton label={(q.favorite ? "Unfavorite " : "Favorite ") + q.name} aria-pressed={!!q.favorite}
+          onClick={() => void editLibrary<SavedQuery[]>(key, entries => (entries ?? []).map(entry => entry.id === q.id ? {...entry, favorite: !entry.favorite} : entry)).catch(err => setLibraryError(message(err)))}>
+          <Star size={14} fill={q.favorite ? "currentColor" : "none"}/></IconButton><IconButton label={"Delete saved query " + q.name} onClick={() => setDeleting(q)}><X size={14}/></IconButton></div>)}
       </div>}
     </Modal>
     <Confirm open={confirmClearHistory} title="Clear query history?" description={"Delete all query history for " + target + "?"}

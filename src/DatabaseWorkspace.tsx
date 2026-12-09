@@ -20,7 +20,7 @@ import { observeProfiles } from "./databaseProfiles";
 interface Connection {
   slot: string; id: string; profile: DatabaseProfile; readOnly: boolean; sshId?: string; sshRouteToken?: string; route: string; source?: HostBinding;
 }
-interface FormState { profile: DatabaseProfile; source?: DatabaseContext; previous?: Connection; credentialsOnly?: boolean; error?: string }
+interface FormState { onResult?: (error?:string) => void; profile: DatabaseProfile; source?: DatabaseContext; previous?: Connection; credentialsOnly?: boolean; error?: string }
 interface Props {
   hosts?: Host[];
   workspace: string; sessions: Session[]; active: string; notify: (text: string, error?: boolean) => void;
@@ -138,6 +138,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
       handles.current.add(id);
       setConnections(items => previous ? items.map(c => c.slot === previous.slot ? next : c) : [...items,next]);
       select(next.slot);
+      target.onResult?.();
       if (previous) void request("db_disconnect", { id: previous.id }).then(() => handles.current.delete(previous.id)).catch(() => {});
     } catch (error) {
       if (signal.aborted) throw new Error("Database connection cancelled.");
@@ -150,10 +151,11 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
       if (pending.current === controller) { pending.current = null; if (present.current) setOpening(""); }
     }
   }
-  function openProfile(profile: DatabaseProfile, previous?: Connection) {
+  function openProfile(profile: DatabaseProfile, previous?: Connection, onResult?: (error?:string) => void) {
     const opened = scoped.find(c => c.profile.id === profile.id);
-    if (!previous && opened) { remember(profile, context); select(opened.slot); return; }
-    void connect({ profile, source: context, previous }, "", "", true).catch(error => {
+    if (!previous && opened) { remember(profile, context); select(opened.slot); onResult?.(); return; }
+    void connect({ profile, source: context, previous, onResult }, "", "", true).catch(error => {
+      onResult?.(message(error));
       if (message(error) !== "Database connection cancelled." && present.current) notify(message(error), true);
     });
   }
@@ -164,8 +166,8 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
     onOpenConsumed?.(openRequest.id);
     if (openRequest.action === "new") { startNew(); return; }
     const profile = readProfiles(workspace).find(p => p.id === openRequest.profile);
-    if (!profile) { notify("This database connection was removed.", true); return; }
-    if (openRequest.action === "connect") openProfile(profile);
+    if (!profile) { openRequest.onResult?.("Database profile removed."); notify("This database connection was removed.", true); return; }
+    if (openRequest.action === "connect") openProfile(profile, undefined, openRequest.onResult);
     else if (connections.some(c => c.profile.id === profile.id)) {
       notify("Disconnect this database before changing the saved profile.", true);
     } else if (openRequest.action === "edit") edit({profile});
@@ -240,7 +242,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
     {formVisible && <DatabaseConnection key={form.profile.id + (form.previous?.slot || "") + (form.source?.sessionId || "")} profile={form.profile}
       reconnect={!!form.previous} boundSessionId={form.source?.sessionId} isNew={!profiles.some(p => p.id === form.profile.id)} sessions={sessions} active={active}
       credentialsOnly={form.credentialsOnly} initialError={form.error}
-      onClose={() => { pending.current?.abort(); edit(null); }} onSave={async (profile, password, sshId) => {
+      onClose={() => { pending.current?.abort(); form.onResult?.("Database connection cancelled."); edit(null); }} onSave={async (profile, password, sshId) => {
         if (profile.passwordMode === "saved" && password) {
           await request("db_password_save", { ...connectionArgs(profile, password, sshId), ...identity(profile) });
         } else if (profile.passwordMode !== "saved" && form.profile.passwordMode === "saved") {

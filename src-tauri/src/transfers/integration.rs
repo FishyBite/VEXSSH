@@ -57,6 +57,39 @@ fn transport_disconnect_resume_and_conflict_policies() {
     let control_sftp = control.sftp().unwrap();
     let remote_root = format!("/resume-{}", uuid::Uuid::new_v4());
     control_sftp.mkdir(Path::new(&remote_root), 0o700).unwrap();
+    // Local editor watch uploads bytes without text decoding and refuses either stale revision.
+    let mirror = root.join("local-save.bin");
+    let remote_mirror = format!("{remote_root}/watched.bin");
+    let remote_path = Path::new(&remote_mirror);
+    let original = b"original";
+    let changed = [0, 0xff, 0x42];
+    fs::write(&mirror, changed).unwrap();
+    control_sftp
+        .create(remote_path)
+        .unwrap()
+        .write_all(original)
+        .unwrap();
+    let mut request = json!({"localPath":mirror,"localRevision":files::revision(&changed),"remoteRevision":files::revision(original)});
+    let contents = |path: &Path| {
+        let mut bytes = Vec::new();
+        control_sftp
+            .open(path)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        bytes
+    };
+    let saved = files::upload_local_save(&control, &control_sftp, remote_path, &request).unwrap();
+    assert_eq!(contents(remote_path), changed);
+    let backup = Path::new(saved["backupPath"].as_str().unwrap());
+    assert_eq!(contents(backup), original);
+    assert!(files::upload_local_save(&control, &control_sftp, remote_path, &request).is_err());
+    request["remoteRevision"] = saved["revision"].clone();
+    fs::write(&mirror, b"next").unwrap();
+    assert!(files::upload_local_save(&control, &control_sftp, remote_path, &request).is_err());
+    assert_eq!(contents(remote_path), changed);
+    control_sftp.unlink(backup).unwrap();
+    control_sftp.unlink(remote_path).unwrap();
     let bytes = (0..1_536_000)
         .map(|n| ((n * 37) % 251) as u8)
         .collect::<Vec<_>>();

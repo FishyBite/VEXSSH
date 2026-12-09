@@ -30,7 +30,7 @@ if (process.env.VEXSSH_RDP_AND_FILES === "1") {
   fixture.state_load.workspaces.push({id:"rdp-other",name:"Other workspace"});
   fixture.state_load.settings.sidebarCollapsed = false;
 }
-if (process.env.VEXSSH_MIXED_HOSTS === "1") {
+if (process.env.VEXSSH_MIXED_HOSTS === "1" || process.env.VEXSSH_PROJECTS === "1") {
   const { prepareMixedHosts } = await import("./desktop-mixed-hosts.mjs");
   prepareMixedHosts(fixture);
 }
@@ -152,7 +152,7 @@ try {
         viewport: { width: 1380, height: 900 },
         deviceScaleFactor: process.env.VEXSSH_HOST_LAYOUT === "1" || process.env.VEXSSH_RDP_AND_FILES === "1" ? 1.25 : 1,
       });
-      if (process.env.VEXSSH_MIXED_HOSTS === "1") {
+      if (process.env.VEXSSH_MIXED_HOSTS === "1" || process.env.VEXSSH_PROJECTS === "1") {
         await context.addInitScript(({dbProfiles, namespace}) => {
           for (const [workspace, entries] of Object.entries(dbProfiles))
             localStorage.setItem(namespace + ".db.profiles.v1." + workspace, JSON.stringify(entries));
@@ -512,6 +512,11 @@ try {
       }
       try {
         await page.goto(url);
+        if (process.env.VEXSSH_PROJECTS === "1") {
+          const {exerciseProjects}=await import("./desktop-projects.mjs");
+          reports.push(await exerciseProjects({page,expect,nav}));
+          assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);continue;
+        }
         if (process.env.VEXSSH_HOST_IMPORT === "1") {
           const {exerciseHostImport} = await import("./desktop-host-import.mjs");
           await exerciseHostImport({page, expect, nav});
@@ -609,6 +614,11 @@ try {
           .click();
         await expect(page.getByRole("tab")).toHaveCount(1);
         await expect(page.getByRole("dialog")).not.toBeVisible();
+        if (process.env.VEXSSH_SESSION_TOOLS === "1") {
+          const {exerciseSessionTools} = await import("./desktop-session-tools.mjs");
+          await exerciseSessionTools({page,expect,nav});
+          assert.deepEqual(errors, []); reports.push({sessionTools:"passed"}); continue;
+        }
         if (process.env.VEXSSH_RDP_AND_FILES === "1") {
           const { exerciseRemoteDesktopAndFiles } = await import("./desktop-rdp-and-files.mjs");
           await exerciseRemoteDesktopAndFiles({page, expect, nav, paletteAction});

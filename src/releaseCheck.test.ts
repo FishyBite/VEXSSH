@@ -51,3 +51,8 @@ describe("checking for updates", () => {
     await expect(checkRelease("1.3.1", signal)).rejects.toThrow("Open GitHub Releases");
   });
 });
+
+it("shows only the release changes from GitHub navigation and download sections", async () => {
+  const {cleanReleaseNotes} = await import("./releaseCheck");
+  expect(cleanReleaseNotes("<!-- vexssh-release-navigation:start -->\nindex\n<!-- vexssh-release-navigation:end -->\n## What's new\n### Terminal\n- Retain focus.\n## Windows x64 downloads\nInstaller")).toBe("### Terminal\n- Retain focus.");
+});

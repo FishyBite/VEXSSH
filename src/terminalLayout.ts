@@ -1,3 +1,4 @@
+import { terminalPreferences, type TabGroup, type HostLayout } from "./terminalPreferences";
 import type { Config, Session } from "./types";
 
 export type PaneView = "Terminal" | "Files" | "Database";
@@ -10,6 +11,8 @@ export function splitRatio(value: unknown) {
     : 50;
 }
 export type TerminalLayout = {
+  groups?: TabGroup[];
+  hostLayouts?: Record<string, HostLayout>;
   split: "none" | "horizontal" | "vertical";
   primaryTabId: string;
   secondaryTabId: string;
@@ -37,6 +40,7 @@ export function normalizeTerminalLayout(value: unknown): TerminalLayout {
         id.length > 0 && id.length <= 160 && isPaneView(mode)).slice(0, 256))
     : {};
   return {
+    ...terminalPreferences(candidate),
     ratio: splitRatio(candidate.ratio),
     paneViews,
     split:
