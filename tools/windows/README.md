@@ -4,13 +4,17 @@
 
 Branch pushes and pull requests run frontend lint, type-check, build and tests, Rust formatting, Clippy and tests, Go tests, and the Python test suite. The RustSec and npm audit reports are non-blocking. CI uses Rust 1.99.1 with Node.js 24, Go 1.26 and the Windows Server 2025 runner.
 
-Push a protected version tag such as `v1.3.1` only when it is ready for publication. The tag must match the npm, Cargo and Tauri versions and their lockfiles. The tag workflow reruns CI, then builds the Windows x64 Online Setup and Portable executables. It publishes both with the license files and `SHA256SUMS.txt`, and refreshes the Windows download index. A tag such as `v1.3.2-rc.1` creates a prerelease. Stable versions are marked Latest.
+Push a protected version tag when it matches the npm, Cargo and Tauri versions and their lockfiles. The tag workflow reruns CI, builds the Windows x64 Online Setup and Portable executables, and publishes them with license notices and `SHA256SUMS.txt`. Stable releases also include an Ed25519-signed update ZIP for **Settings > Updates**. The publisher verifies the signature with the app's embedded public key, compares the ZIP payload with the Portable download, and checks every digest before publishing. A tag such as `v1.3.2-rc.1` creates a prerelease with Setup and Portable. Stable releases are marked Latest.
+
+Configure the GitHub Actions secret `VEXSSH_UPDATE_SIGNING_KEY_B64` with the base64 encoding of the existing 32-byte updater signing key. Previously installed clients trust the corresponding public key in `src-tauri/src/updates.rs`. Only the stable ZIP signing step receives this secret. Keep the key file outside the checkout. A missing or mismatched key stops the stable release before upload.
 
 Build locally from an x64 Developer PowerShell after installing the prerequisites from [the project README](../../README.md#build-from-source) and Rust 1.99.1. Pass a fresh output directory outside the checkout.
 
 ```powershell
 rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
 ./tools/windows/package-release.ps1 -Tag v1.3.1 -OutputDirectory "$env:TEMP/vexssh-1.3.1"
+python -m pip install -r tools/update-requirements.txt
+./tools/windows/sign-update.ps1 -Tag v1.3.1 -ArtifactDirectory "$env:TEMP/vexssh-1.3.1" -PrivateKey "D:/release-keys/updater.raw"
 ./tools/windows/publish-release.ps1 -Tag v1.3.1 -Commit (git rev-parse HEAD) -ArtifactDirectory "$env:TEMP/vexssh-1.3.1" -ValidateOnly
 ```
 
@@ -18,7 +22,7 @@ The packaging command builds and stages the package without publishing. For inst
 
 ## Publisher signing
 
-GitHub Actions currently produces unsigned VEXSSH binaries. It uses the built-in `GITHUB_TOKEN` to publish and requires no repository secrets. The signing placeholder is documented in the packaging script. To enable signing, choose a trusted publisher certificate or signing service. Store its private key, access token or cloud credentials in a protected GitHub release environment using the names required by that provider. Configure the certificate identifier and timestamp URL as environment variables or secrets according to the provider. Approval and signature verification belong before upload. Use the order below to sign the application, installer and uninstaller before generating SHA-256 digests.
+GitHub Actions currently produces unsigned VEXSSH binaries. GitHub Actions publishes with the built-in `GITHUB_TOKEN`. The Ed25519 signature authenticates the in-app update package. Windows evaluates Authenticode separately for the .exe downloads. To enable signing, choose a trusted publisher certificate or signing service. Store its private key, access token or cloud credentials in a protected GitHub release environment using the names required by that provider. Configure the certificate identifier and timestamp URL as environment variables or secrets according to the provider. Approval and signature verification belong before upload. Use the order below to sign the application, installer and uninstaller before generating SHA-256 digests.
 
 Run this from the release checkout after building the Windows executable. Put the Windows SDK's `signtool.exe` and Inno Setup 7's `ISCC.exe` on the signing machine's PATH. Use a publisher code-signing certificate trusted by the target Windows machines, with its private key available through the current user's Personal certificate store or its hardware provider. [Microsoft SignTool reference](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 

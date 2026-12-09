@@ -41,7 +41,10 @@ def download_links(release):
     files = {a["name"] for a in release["assets"] if a["state"] == "uploaded"}
     base = f"https://github.com/{REPO}/releases/download/{tag}"
     links = []
-    for suffix, label in [("Online-Setup.exe", "Installer"), ("Portable.exe", "Portable")]:
+    downloads = [("Online-Setup.exe", "Installer"), ("Portable.exe", "Portable")]
+    if not release["prerelease"]:
+        downloads.append(("Update.zip", "Signed update"))
+    for suffix, label in downloads:
         for brand in ("VEXSSH", "NEXSSH"):
             name = f"{brand}-{tag[1:]}-Windows-x64-{suffix}"
             if name in files:

@@ -38,6 +38,7 @@ function Invoke-RestMethod($Method, $Uri, $Headers, $ContentType, $Body) {
     Assert ($draft.draft -and $draft.tag_name -ceq $testTag -and $draft.target_commitish -ceq $builtCommit) 'Incorrect draft target.'
     Assert (($draft.prerelease -is [bool]) -and $draft.prerelease -eq $isCandidate) 'Incorrect draft prerelease marker.'
     Assert ($draft.body.Contains("Notes for $testTag.") -and $draft.body.Contains("releases/download/$testTag/")) 'Wrong release notes.'
+    Assert ($draft.body.Contains("$prefix-Update.zip") -eq !$isCandidate) 'Incorrect update download link.'
     $sim.release = $draft
     $sim.release.id = 2
     $sim.release.assets = @()
@@ -62,7 +63,7 @@ function gh {
             $flags = if ($isCandidate) { '--prerelease', '--latest=false' } else { '--prerelease=false', '--latest' }
             $expected = @('release', 'edit', $testTag, '--verify-tag', '--draft=false') + $flags
             Assert (($args -join '|') -ceq ($expected -join '|')) "Incorrect publish arguments: $args"
-            Assert ($sim.release.draft -and $sim.release.assets.Count -eq 5) 'Published before all assets were uploaded.'
+            Assert ($sim.release.draft -and $sim.release.assets.Count -eq $expectedAssets) 'Published before all assets were uploaded.'
             $sim.release.draft = $false
             $sim.edits++
         }
@@ -78,6 +79,7 @@ $oldRepository, $oldToken = $env:GH_REPO, $env:GH_TOKEN
 try {
     $env:GH_REPO, $env:GH_TOKEN = $repository, 'offline-fixture'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../tools/windows/publish-release.ps1') -Destination $publisher
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../tools/build_update_package.py') -Destination (Join-Path $fixture 'tools')
     $tags = 'v2.0.0', 'v2.0.0-rc.1'
     $tags | ForEach-Object { "## [$($_.Substring(1))]`n`nNotes for $_.`n" } |
         Set-Content -LiteralPath (Join-Path $fixture 'CHANGELOG.md')
@@ -85,18 +87,59 @@ try {
         $isCandidate = $testTag.Contains('-rc.')
         $assetDirectory = (New-Item -ItemType Directory -Path (Join-Path $fixture $testTag)).FullName
         $prefix = "VEXSSH-$($testTag.Substring(1))-Windows-x64"
-        $manifest = foreach ($file in "$prefix-Online-Setup.exe", "$prefix-Portable.exe", 'THIRD_PARTY_LICENSES.md', 'THIRD_PARTY_NOTICES.txt') {
+        $files = @("$prefix-Online-Setup.exe", "$prefix-Portable.exe", 'THIRD_PARTY_LICENSES.md', 'THIRD_PARTY_NOTICES.txt')
+        foreach ($file in $files) {
             $path = Join-Path $assetDirectory $file
             Set-Content -LiteralPath $path -Value "test asset: $file"
+        }
+        if (!$isCandidate) {
+            python (Join-Path $PSScriptRoot 'make_update_fixture.py') $fixture $assetDirectory $testTag.Substring(1)
+            if ($LASTEXITCODE) { throw 'Could not build the temporary signed update fixture.' }
+            $files += "$prefix-Update.zip"
+        }
+        $expectedAssets = $files.Count + 1
+        $manifest = foreach ($file in $files) {
+            $path = Join-Path $assetDirectory $file
             "$((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant())  $file"
         }
         $manifest | Set-Content -LiteralPath (Join-Path $assetDirectory 'SHA256SUMS.txt')
         $parameters = @{ Tag = $testTag; Commit = $builtCommit; ArtifactDirectory = $assetDirectory }
         $sim = @{ release = $null; uploads = 0; edits = 0; corruptUpload = $false }
+        if (!$isCandidate) {
+            $archive = Join-Path $assetDirectory "$prefix-Update.zip"
+            $archiveBytes = [IO.File]::ReadAllBytes($archive)
+            [IO.File]::Delete($archive)
+            $rejection = try { & $publisher @parameters 2>$null; $null } catch { $_.Exception.Message }
+            Assert ($rejection -and !$sim.release) 'Stable release accepted a missing update ZIP.'
+            [IO.File]::WriteAllBytes($archive, $archiveBytes)
+            $trust = Join-Path $fixture 'src-tauri/src/updates.rs'
+            $originalTrust = [IO.File]::ReadAllBytes($trust)
+            $otherKey = [Convert]::ToBase64String([byte[]]::new(32))
+            Set-Content -LiteralPath $trust -Value ('const PUBLIC_KEY: &str = "{0}";' -f $otherKey)
+            $rejection = try { & $publisher @parameters 2>$null; $null } catch { $_.Exception.Message }
+            Assert ($rejection -like '*verified update ZIP*' -and !$sim.release) 'Accepted a ZIP signed by an untrusted key.'
+            [IO.File]::WriteAllBytes($trust, $originalTrust)
+            $manifest | Where-Object { !$_.EndsWith("  $prefix-Update.zip") } |
+                Set-Content -LiteralPath (Join-Path $assetDirectory 'SHA256SUMS.txt')
+            $rejection = try { & $publisher @parameters 2>$null; $null } catch { $_.Exception.Message }
+            Assert ($rejection -like '*checksum manifest*' -and !$sim.release) 'Stable release accepted an update missing from the checksum manifest.'
+            $portable = Join-Path $assetDirectory "$prefix-Portable.exe"
+            $portableBytes = [IO.File]::ReadAllBytes($portable)
+            $other = $portableBytes.Clone()
+            $other[-1] = 1
+            [IO.File]::WriteAllBytes($portable, $other)
+            $newHash = (Get-FileHash -LiteralPath $portable).Hash.ToLowerInvariant()
+            @($manifest | Where-Object { !$_.EndsWith("  $prefix-Portable.exe") }; "$newHash  $prefix-Portable.exe") |
+                Set-Content -LiteralPath (Join-Path $assetDirectory 'SHA256SUMS.txt') -Encoding ascii
+            $rejection = try { & $publisher @parameters 2>$null; $null } catch { $_.Exception.Message }
+            Assert ($rejection -like '*verified update ZIP*' -and !$sim.release) 'Accepted a portable that differed from its signed update.'
+            [IO.File]::WriteAllBytes($portable, $portableBytes)
+            $manifest | Set-Content -LiteralPath (Join-Path $assetDirectory 'SHA256SUMS.txt')
+        }
         & $publisher @parameters
-        Assert ($sim.uploads -eq 5 -and $sim.edits -eq 1) 'Fresh release was not fully published.'
+        Assert ($sim.uploads -eq $expectedAssets -and $sim.edits -eq 1) 'Fresh release was not fully published.'
         & $publisher @parameters
-        Assert ($sim.uploads -eq 5 -and $sim.edits -eq 1) 'Rerunning a published release changed it.'
+        Assert ($sim.uploads -eq $expectedAssets -and $sim.edits -eq 1) 'Rerunning a published release changed it.'
 
         $sim.release.draft = $true
         $sim.release.assets = @($sim.release.assets[0])
@@ -107,7 +150,7 @@ try {
         $sim.corruptUpload = $false
         $before = $sim.uploads
         & $publisher @parameters
-        Assert ($sim.uploads -eq $before + 4 -and $sim.edits -eq 2) 'Did not resume the matching draft.'
+        Assert ($sim.uploads -eq $before + $expectedAssets - 1 -and $sim.edits -eq 2) 'Did not resume the matching draft.'
     }
     Write-Host 'Stable and prerelease publication, draft recovery, digest verification and idempotence passed.'
 } finally {

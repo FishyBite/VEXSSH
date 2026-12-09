@@ -46,10 +46,16 @@ jobs:
         run: |
           ./tools/windows/package-release.ps1 -Tag $env:RELEASE_TAG -OutputDirectory "$env:RUNNER_TEMP/release"
           "commit=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
-      - name: Code signing placeholder
+      - name: Install updater signing tools
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: python -m pip install --disable-pip-version-check --only-binary=:all: -r tools/update-requirements.txt
+      - name: Sign stable update ZIP
+        if: ${{ !contains(github.ref_name, '-') }}
         shell: pwsh
-        run: |
-          Write-Host "VEXSSH binaries are unsigned. See tools/windows/README.md for code signing setup."
+        env:
+          VEXSSH_UPDATE_SIGNING_KEY_B64: ${{ secrets.VEXSSH_UPDATE_SIGNING_KEY_B64 }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: ./tools/windows/sign-update.ps1 -Tag $env:RELEASE_TAG -ArtifactDirectory "$env:RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64
@@ -70,6 +76,9 @@ jobs:
         with:
           name: windows-x64
           path: ${{ runner.temp }}/release
+      - name: Install updater verification tools
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: python -m pip install --disable-pip-version-check --only-binary=:all: -r tools/update-requirements.txt
       - name: Publish Windows downloads
         env:
           GH_TOKEN: ${{ github.token }}

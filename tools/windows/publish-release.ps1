@@ -37,6 +37,15 @@ $paths = @{
     'THIRD_PARTY_LICENSES.md' = Join-Path $ArtifactDirectory 'THIRD_PARTY_LICENSES.md'
     'THIRD_PARTY_NOTICES.txt' = Join-Path $ArtifactDirectory 'THIRD_PARTY_NOTICES.txt'
 }
+$stable = !$version.Contains('-')
+$updateLink = ''
+if ($stable) {
+    $updateName = "$name-Update.zip"
+    $paths[$updateName] = Join-Path $ArtifactDirectory $updateName
+    python (Join-Path $PSScriptRoot '../build_update_package.py') --verify-only --tag $Tag --binary $paths["$name-Portable.exe"] --output $paths[$updateName]
+    if ($LASTEXITCODE -ne 0) { throw 'The stable release requires a verified update ZIP for this portable executable.' }
+    $updateLink = "* [Signed update ZIP](https://github.com/$env:GH_REPO/releases/download/$Tag/$updateName) updates an existing VEXSSH installation from Settings > Updates."
+}
 $hashes = @{}
 foreach ($file in $paths.Keys) {
     $hashes[$file] = (Get-FileHash -LiteralPath $paths[$file] -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -80,6 +89,7 @@ $changes
 
 * [Online Setup](https://github.com/$env:GH_REPO/releases/download/$Tag/$name-Online-Setup.exe) installs VEXSSH and downloads Microsoft WebView2 when required.
 * [Portable](https://github.com/$env:GH_REPO/releases/download/$Tag/$name-Portable.exe) runs on a PC with WebView2 already installed.
+$updateLink
 * [SHA256SUMS.txt](https://github.com/$env:GH_REPO/releases/download/$Tag/SHA256SUMS.txt) lists the SHA-256 checksums. Both executables are unsigned.
 
 See [CHANGELOG.md](https://github.com/$env:GH_REPO/blob/$Tag/CHANGELOG.md) for changes.

@@ -66,6 +66,16 @@ class DownloadIndexTests(unittest.TestCase):
         for hidden_version in ("2.0.1", "2.0.2", "2.0.3"):
             self.assertNotIn(hidden_version, page)
 
+    def test_signed_update_link_is_specific_to_a_published_stable_asset(self):
+        stable = release("2.0.0", "Stable.")
+        candidate = release("2.0.1-rc.1", "Testing.")
+        for item in (stable, candidate):
+            name = f"VEXSSH-{item['tag_name'][1:]}-Windows-x64-Update.zip"
+            item["assets"].append({"name": name, "state": "uploaded"})
+        page = render([stable, candidate])
+        self.assertIn("[Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v2.0.0/VEXSSH-2.0.0-Windows-x64-Update.zip)", page)
+        self.assertNotIn("VEXSSH-2.0.1-rc.1-Windows-x64-Update.zip", page)
+
 
 if __name__ == "__main__":
     unittest.main()
