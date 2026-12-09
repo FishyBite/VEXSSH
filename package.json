@@ -51,7 +51,7 @@
     "@playwright/test": "^1.56.0",
     "@tailwindcss/vite": "^4.1.0",
     "@tauri-apps/cli": "^2.0.0",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",
     "@typescript-eslint/parser": "8.74.0",
     "@vitejs/plugin-react": "^5.0.0",
