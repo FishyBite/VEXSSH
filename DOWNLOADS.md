@@ -4,7 +4,33 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.3.3 · Latest download
+## 1.4.0 · Latest download
+
+09 December 2026
+
+**Connections and workspaces**
+
+- Hosts can group saved connections by machine. Projects keep a named launch set in each workspace and open its saved connections through the usual authentication screens.
+- Open a local PowerShell, Command Prompt or WSL terminal. The X11 option uses WSL OpenSSH and requires a working X display and an SSH server with X11 forwarding enabled.
+- Open a VNC desktop through an active SSH connection. Check DNS resolution and TCP reachability from a saved SSH or RDP profile.
+- RDP profiles can share one explicitly selected Windows drive. Redirection is off by default. Windows exposes the entire selected drive to the remote session.
+
+**Terminal and files**
+
+- Organize tabs into colored groups, remember host-specific terminal layouts and search output across open SSH terminals.
+- In shells that report OSC 133 command boundaries, review commands, exit codes and output, bookmark a command and jump back to it. Reconnected sessions mark the break in scrollback.
+- Preview folder synchronization before queueing copies. Set transfer priorities, watch a local file for saves and resume eligible interrupted SFTP transfers when the verified session returns.
+
+**Settings and databases**
+
+- Choose Nord, Tokyo Night Storm, Catppuccin Mocha, Catppuccin Latte, Solarized Light or High Contrast. Preview a workspace and set terminal text, cursor and selection colors independently.
+- Remap the command palette, quick connect, close and terminal search shortcuts. Choose reduced motion and remember focus mode separately for each tool.
+- Share selected profiles in an encrypted pack or a synced folder. Review what to import and choose how to handle conflicting profiles. Each device keeps its own credentials.
+- Mark favorite saved database queries. Settings displays formatted release notes and download progress for subsequent updates.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.0/VEXSSH-1.4.0-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.0/VEXSSH-1.4.0-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.0/VEXSSH-1.4.0-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.0/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.0)
+
+## 1.3.3
 
 09 December 2026
 
