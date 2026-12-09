@@ -37,6 +37,9 @@ jobs:
       - run: go test -mod=readonly ./...
         working-directory: tools/dbbridge
       - run: python -B -m unittest discover -s tests -p 'test_*.py'
+      - name: Test release publication offline
+        shell: pwsh
+        run: ./tests/publish-release.ps1
       - name: Report npm advisories
         continue-on-error: true
         run: npm audit

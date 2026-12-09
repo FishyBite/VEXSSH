@@ -24,7 +24,8 @@ function Get-ReleaseJson([string]$Suffix, [switch]$AllowMissing) {
     $result = Invoke-WebRequest -Uri "$api/$Suffix" -Headers $headers -SkipHttpErrorCheck -TimeoutSec 30
     if ($AllowMissing -and $result.StatusCode -eq 404) { return $null }
     if ($result.StatusCode -ne 200) { throw "GitHub API did not return metadata (HTTP $($result.StatusCode))." }
-    return $result.Content | ConvertFrom-Json
+    $data = $result.Content | ConvertFrom-Json
+    foreach ($item in $data) { $item }
 }
 
 $version = $Tag.Substring(1)
@@ -83,17 +84,16 @@ $changes
 
 See [CHANGELOG.md](https://github.com/$env:GH_REPO/blob/$Tag/CHANGELOG.md) for changes.
 "@
-    $notesFile = Join-Path ([IO.Path]::GetTempPath()) ('vexssh-release-' + [guid]::NewGuid().ToString('N') + '.md')
-    try {
-        Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
-        [string[]]$flags = if ($version.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
-        gh release create $Tag --verify-tag --draft --title "VEXSSH $version" --notes-file $notesFile @flags
-        if ($LASTEXITCODE -ne 0) { throw 'GitHub could not create the release draft.' }
-    } finally {
-        if (Test-Path -LiteralPath $notesFile) { Remove-Item -LiteralPath $notesFile }
+    $draft = @{
+        tag_name = $Tag
+        target_commitish = $Commit
+        name = "VEXSSH $version"
+        body = $notes
+        draft = $true
+        prerelease = $version.Contains('-')
     }
-    $release = @(Get-ReleaseJson 'releases?per_page=100') | Where-Object tag_name -CEQ $Tag | Select-Object -First 1
-    if ($null -eq $release) { throw 'Could not find the new release draft.' }
+    $release = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body ($draft | ConvertTo-Json)
+    if (-not $release.draft -or $release.tag_name -cne $Tag) { throw 'GitHub returned an unexpected release.' }
 }
 
 foreach ($file in $paths.Keys | Sort-Object) {
