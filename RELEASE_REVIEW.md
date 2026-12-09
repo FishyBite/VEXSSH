@@ -1,6 +1,6 @@
 # Windows release review
 
-The review began with [AUDIT.md](AUDIT.md). The initial audit is the first commit. The stable Windows download on GitHub is 1.3.0. This branch contains the already-tested local Remote files fix and the proposed hardening.
+This review covers the Windows hardening and Remote files changes developed after 1.3.0. The initial findings are in [AUDIT.md](AUDIT.md). Published installers and portable builds are listed on [GitHub Releases](https://github.com/FishyBite/VEXSSH/releases).
 
 ## Changes by phase
 
@@ -38,12 +38,12 @@ On the local Windows build, npm lint, TypeScript, the Vite production build, and
 
 The local Edge runner completed all 39 browser scenarios, including 62 cases in `node tests/files-drag-drop.mjs`. The final embedded Windows executable repeated `python tests/run_relay_integration.py <exe>` with two disposable SSH hosts. Both directory trees matched including binary files and empty directories, and the copy resumed after interruption. The release packaging scripts built and extracted a local Inno Setup package using a previously built 1.3.1 PE, and rejected a mismatching tag and a modified license asset in validation mode.
 
-Phase 0 identified 154 Rust formatting locations and four strict Clippy diagnostics before remediation. The same build and test entry points passed in the intervening phases. The format and lint gate turned green after Phase 5. The final npm advisory scan reported no entries. RustSec still reports crypto-bigint, curve25519-dalek and rsa dependency advisories. The remaining advisories are tracked below and RustSec continues to report them in CI.
+Phase 0 identified 154 Rust formatting locations and four strict Clippy diagnostics before remediation. The format and lint checks passed after Phase 5. The npm advisory scan reported no entries. The 1.3.1 Rust lockfile reported three vulnerabilities. After 1.3.1, the upgrade to ssh-key 0.7 and ed25519-dalek 3 selected patched versions of crypto-bigint, curve25519-dalek and rsa. A fresh Cargo audit reported zero vulnerabilities. CI continues to publish the audit results, including informational warnings.
 
 ## Open items
 
-- Plan compatible Rust crypto upgrades. The pinned stable Windows toolchain excludes the nightly-only AVX-512 backend affected by [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html). SSH signing uses libssh2, while the Rust RSA dependency handles local key material. A network-reachable RSA timing path was not identified for [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html). The locked Windows dependency graph does not build the `crypto-bigint` version flagged in [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html). libssh2 can still fall back to an older RSA user-authentication signature with older servers or agents.
+- libssh2 can fall back to an older RSA user-authentication signature with older servers or agents.
 - Physical serial unplug, live Oracle and SQL Server, and clipboard and Ctrl+Alt+Del after a real RDP login are UNVERIFIED. Existing database histories can contain sensitive text from earlier versions. Protect backups and explicitly saved queries accordingly.
 - SFTP server behavior limits atomic identity checks in directories other processes can mutate. Incomplete remote file staging may require manual cleanup after losing a connection.
-- GitHub private vulnerability reporting is enabled. Before a public package release, restrict version tag creation with a ruleset and review the branch. The release tag itself is a publishing action. The hosted tag publisher has only been validated locally so far.
+- GitHub private vulnerability reporting is enabled. Version tag creation triggers publication. The v1.3.1 tag has a repository ruleset restricting its creation, updates and deletion. Review tag protection when preparing the next release.
 - A trusted publisher signature needs an approved provider or certificate. [Windows build and signing instructions](tools/windows/README.md) describe provider setup. Current workflow requires no custom signing secrets and produces unsigned executables. Preserve the original vault entry and a secure backup before changing workstation accounts.

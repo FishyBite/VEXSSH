@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+
+- Update the Rust libraries used to read and generate OpenSSH keys and verify update signatures. This resolves the RSA, curve25519-dalek and crypto-bigint advisories reported for the 1.3.1 lockfile.
+
 ## [1.3.1] - 2026-12-09
 
 ### Added
