@@ -4,6 +4,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-09
+
+### Added
+
+- Close either side of a terminal split with the × in its header. The other pane expands, both sessions stay open, and a remaining terminal is ready to type in.
+- Switch Hosts between cards and a list. Favorite or edit an SSH host directly, or select several hosts to move them to a group, add a tag, or set their environment.
+- Rename workspaces, delete a secondary workspace with confirmation, and see the current workspace name in the status bar.
+- Jump to a parent folder from the local or remote path bar and preview supported images up to 4 MiB. Retry failed or cancelled transfers together and clear completed items in the current filter.
+- Resize the database editor and object browser, inspect and copy individual cells, and search or clear query history for one database profile.
+- Search open terminal tabs and keyboard shortcuts. Choose whether right-click pastes or opens a menu in Terminal and Serial. Monitoring now lists mounted filesystems and shows minimum, average and latest samples for its charts.
+
+### Changed
+
+- Large local and SFTP folders render rows as you scroll, including in the terminal's file drawer. Keyboard navigation, selection and drag-and-drop work across the full directory.
+- Transfer history shows 24 items per page. Search and filters cover the full history. In narrow windows, direction filters and bulk actions share a menu so more transfers fit on screen.
+- Host addresses and environment labels are larger. Menus, dialogs and notifications use consistent spacing and motion across themes and respect reduced-motion preferences.
+
 ### Security
 
 - Restrict SSH transport algorithms and match fingerprint approvals to the profile and endpoint.
@@ -78,7 +95,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.1
 [1.3.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.0
 [1.1.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.1.0
 [1.0.0-rc.12]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.0.0-rc.12

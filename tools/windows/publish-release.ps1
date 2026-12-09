@@ -66,7 +66,15 @@ if ($null -eq $release) {
     $release = @(Get-ReleaseJson 'releases?per_page=100') | Where-Object tag_name -CEQ $Tag | Select-Object -First 1
 }
 if ($null -eq $release) {
+    $changelog = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../CHANGELOG.md')
+    $heading = '(?ms)^## \[' + [regex]::Escape($version) + '\][^\n]*\n(?<notes>.*?)(?=^## |^\[Unreleased\]:|\z)'
+    $changes = [regex]::Match($changelog, $heading).Groups['notes'].Value.Trim()
+    if (-not $changes) { throw "CHANGELOG.md has no release notes for $Tag." }
     $notes = @"
+## What's changed
+
+$changes
+
 ## Windows x64 downloads
 
 * [Online Setup](https://github.com/$env:GH_REPO/releases/download/$Tag/$name-Online-Setup.exe) installs VEXSSH and downloads Microsoft WebView2 when required.
