@@ -306,6 +306,15 @@ try {
                 state.serialOutput = (state.serialOutput || "") + payload.text;
                 return null;
               }
+              if (action === "workspace_delete") {
+                const config = state.config;
+                if (config.workspaces[0].id === payload.id) throw new Error("Cannot delete the default workspace");
+                config.workspaces = config.workspaces.filter(w => w.id !== payload.id);
+                for (const key of ["hosts", "groups", "rdpProfiles", "serialProfiles"])
+                  if (config[key]) config[key] = config[key].filter(p => p.workspaceId !== payload.id);
+                if (persistConfig) localStorage.setItem("vexssh.fixture.config", JSON.stringify(config));
+                return structuredClone(config);
+              }
               if (action === "state_save") {
                 state.config = {...structuredClone(payload.config), libraries: state.config.libraries};
                 if (persistConfig) localStorage.setItem("vexssh.fixture.config", JSON.stringify(state.config));
@@ -430,6 +439,10 @@ try {
                 state.metricTick = (state.metricTick ?? 0) + 1;
                 return {hostname:"fixture-host", os:"Linux", uptime:100 + state.metricTick * 5, load:[0,0,0], cpu:1,
                   ram:{used:1,total:10},disk:{used:1,total:100},
+                  mounts:[
+                    {filesystem:"/dev/root",mountPoint:"/",used:1,total:100,percent:1},
+                    {filesystem:"/dev/data",mountPoint:"/mnt/shared files",used:20,total:100,percent:20}
+                  ],
                   network:{rx:10240 * state.metricTick, tx:5120 * state.metricTick},
                   processes:[{pid:51,user:"fixture",cpu:10.1,mem:1,command:"job",started:"719"}]};
               }

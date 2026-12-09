@@ -575,7 +575,10 @@ pub fn open_here(
     let cmd = directory_command(path)?;
     let started = Instant::now();
     let binding = state.session_binding(required(&payload, "sessionId")?)?;
-    let session = state.open_bound_session(&binding)?;
+    // Hold the same configuration guard as a normal connect through terminal registration.
+    let _profile_guard = state.inner.config_lock.lock().map_err(|e| e.to_string())?;
+    state.check_binding(&binding)?;
+    let session = state.open_session(&binding.host_id)?;
     let stat = session
         .sftp()
         .and_then(|sftp| sftp.stat(std::path::Path::new(path)))

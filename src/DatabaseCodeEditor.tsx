@@ -10,7 +10,7 @@ const dialects = {mysql: MySQL, mariadb: MariaSQL, postgresql: PostgreSQL, sqlse
 const editorSetup = {lineNumbers: true, bracketMatching: true, autocompletion: true, foldGutter: false, highlightActiveLine: true};
 const theme = EditorView.theme({
   "&": {color: "var(--text)", backgroundColor: "var(--bg)"},
-  ".cm-content, .cm-gutter": {fontFamily: "var(--mono, Consolas, monospace)"},
+  ".cm-content, .cm-gutter": {fontFamily: "var(--ui-mono)"},
   ".cm-gutters, .cm-tooltip": {color: "var(--muted)", backgroundColor: "var(--sidebar)", borderColor: "var(--border)"},
   ".cm-activeLine, .cm-activeLineGutter": {backgroundColor: "var(--selection)"},
   ".cm-cursor": {borderLeftColor: "var(--text)"},

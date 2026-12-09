@@ -26,6 +26,15 @@ export async function exerciseArchiveAndMonitor({page, expect, nav, paletteActio
   await expect(page.getByRole("cell", {name:"job",exact:true})).toBeVisible();
   await button("Refresh metrics").click();
   await expect(page.locator(".network-strip")).toContainText("KB/s");
+  const mounts = page.getByRole("region", {name:"Mounted filesystems"});
+  await expect(mounts.getByRole("row", {name:/shared files/})).toContainText("/dev/data");
+  await expect(mounts.getByRole("meter", {name:"Disk usage on /mnt/shared files"})).toHaveAttribute("value", "20");
+  for (const [metric, percentage] of [["CPU usage", "1.0"], ["Memory", "10.0"], ["Disk usage", "1.0"]]) {
+    await page.getByRole("img", {name:metric + " recent readings"}).focus();
+    await expect(page.getByRole("tooltip")).toHaveText(`Min ${percentage}% · Avg ${percentage}% · Latest ${percentage}%`);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+  }
   const search = page.getByRole("textbox", {name:"Search processes"});
   await search.fill("missing");
   await expect(page.getByText("No matching processes.")).toBeVisible();

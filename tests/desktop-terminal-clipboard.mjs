@@ -310,9 +310,20 @@ async function exerciseMouseCopy({ page, expect, screen, input, sessionId, readS
   const copyOnSelect = page.getByRole("checkbox", {name:"Automatically copy mouse selections"});
   await expect(copyOnSelect).toBeChecked();
   await copyOnSelect.uncheck();
+  await page.getByRole("combobox", {name:/Right-click in terminal/}).selectOption("menu");
   await page.getByRole("button", {name:"Save changes", exact:true}).click();
   await expect.poll(() => page.evaluate(() => window.fixture.config.settings.copyOnSelect)).toBe(false);
   await page.locator(".sidebar").getByRole("button", {name:"Terminal", exact:true}).click();
+  await expect(input).toBeFocused();
+  const initialReads = await readCount();
+  await clickRow(1,16,"right");
+  await expect(page.getByRole("button", {name:"Paste", exact:true})).toBeVisible();
+  expect(await readCount()).toBe(initialReads);
+  await page.getByRole("button", {name:"Paste", exact:true}).click();
+  await expect.poll(readCount).toBe(initialReads + 1);
+  await page.keyboard.down("Shift");
+  try { await clickRow(1,16,"right"); } finally { await page.keyboard.up("Shift"); }
+  await expect.poll(readCount).toBe(initialReads + 2);
   await expect(input).toBeFocused();
   await setClipboard("auto copy disabled");
   const beforeDisabledDrag = await writes();
@@ -321,4 +332,11 @@ async function exerciseMouseCopy({ page, expect, screen, input, sessionId, readS
   await expect.poll(getClipboard).toBe("auto copy disabled");
   await expect.poll(writes).toBe(beforeDisabledDrag);
   await copySelected("Jawaban 1003\nBaris kedua: café");
+  await paletteAction("Open settings");
+  await page.getByRole("navigation", {name:"Settings categories"}).getByRole("button", {name:"Terminal", exact:true}).click();
+  await page.getByRole("combobox", {name:/Right-click in terminal/}).selectOption("paste");
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await expect.poll(() => page.evaluate(() => window.fixture.config.settings.terminalRightClick)).toBe("paste");
+  await page.locator(".sidebar").getByRole("button", {name:"Terminal", exact:true}).click();
+  await expect(input).toBeFocused();
 }

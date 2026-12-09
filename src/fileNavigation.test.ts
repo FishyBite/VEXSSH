@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "./types";
-import { compareFolderEntries, folderScope, putFolderScope, readFolderStore, rememberFolder, toggleFolderBookmark, visitFolder } from "./fileNavigation";
+import { compareFolderEntries, folderBreadcrumbs, folderScope, putFolderScope, readFolderStore, rememberFolder, toggleFolderBookmark, visitFolder } from "./fileNavigation";
+
+describe("folder breadcrumbs", () => {
+  it("addresses drive roots, UNC shares and remote parents without losing the endpoint", () => {
+    expect(folderBreadcrumbs("D:/a/b", true).map(c => c.path)).toEqual(["D:/", "D:/a", "D:/a/b"]);
+    expect(folderBreadcrumbs("\\\\nas\\share\\logs\\today", true).map(c => c.path)).toEqual([
+      "\\\\nas\\share\\", "\\\\nas\\share\\logs", "\\\\nas\\share\\logs\\today",
+    ]);
+    expect(folderBreadcrumbs("/srv/team space", false).map(c => c.path)).toEqual(["/", "/srv", "/srv/team space"]);
+    expect(folderBreadcrumbs("/", false)).toEqual([{label: "/", path: "/"}]);
+    expect(folderBreadcrumbs(".", false)).toEqual([]);
+  });
+});
 
 describe("file navigation scopes", () => {
   it("never restores saved folders across host or route identity changes", () => {

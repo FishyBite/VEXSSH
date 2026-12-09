@@ -55,7 +55,7 @@
   color: var(--muted);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   text-align: left;
 }
@@ -63,7 +63,7 @@
 .titlebar-search span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .titlebar-search svg, .titlebar-search kbd { flex: none; }
 .titlebar-search kbd { font: inherit; font-size: 10px; line-height: 17px; border: 1px solid var(--border); border-radius: 3px; padding-inline: 4px; }
-.titlebar-end > .titlebar-terminal { display: flex; justify-content: center; color: var(--muted); width: 32px; height: 32px; border-radius: 5px; padding: 0; }
+.titlebar-end > .titlebar-terminal { display: flex; justify-content: center; color: var(--muted); width: 32px; height: 32px; border-radius: var(--radius-sm); padding: 0; }
 .titlebar-end > .titlebar-terminal:hover { color: var(--text); background: var(--hover); }
 .titlebar-window-controls { align-self: center; position: relative; padding-left: 6px; margin-left: 4px; }
 .titlebar-window-controls::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; border-left: 1px solid rgba(255,255,255,.08); }

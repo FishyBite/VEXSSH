@@ -58,6 +58,9 @@ pub struct Inner {
     pub tunnels: Mutex<HashMap<String, Tunnel>>,
 }
 
+#[path = "workspace_management.rs"]
+mod workspace_management;
+
 impl AppState {
     pub fn new(directory: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -112,12 +115,24 @@ impl AppState {
         }
     }
     pub fn save_config(&self, value: Value) -> Result<(), String> {
-        self.write_config(value, false)
+        self.write_config(value, false, None)
     }
     pub fn restore_config(&self, value: Value) -> Result<(), String> {
-        self.write_config(value, true)
+        self.write_config(value, true, None)
     }
-    fn write_config(&self, mut value: Value, restoring: bool) -> Result<(), String> {
+    pub fn save_checked_config(
+        &self,
+        value: Value,
+        expected_spaces: Option<&Value>,
+    ) -> Result<(), String> {
+        self.write_config(value, false, expected_spaces)
+    }
+    fn write_config(
+        &self,
+        mut value: Value,
+        restoring: bool,
+        expected_spaces: Option<&Value>,
+    ) -> Result<(), String> {
         if !value.is_object() || !value["hosts"].is_array() {
             return Err("Configuration must contain a hosts array".into());
         }
@@ -131,10 +146,21 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         if !restoring {
             // A settings or host form may hold a snapshot older than a library edit.
-            value["libraries"] = Self::load_config(&tx)?
-                .get("libraries")
-                .cloned()
-                .unwrap_or(json!({}));
+            let previous = Self::load_config(&tx)?;
+            if let Some(expected) = expected_spaces {
+                let ids: Vec<_> = previous["workspaces"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|w| &w["id"])
+                    .collect();
+                if *expected != json!(ids) {
+                    return Err(
+                        "Workspaces changed in another window. Reload before saving.".into(),
+                    );
+                }
+            }
+            value["libraries"] = previous.get("libraries").cloned().unwrap_or(json!({}));
         } else if let Some(libraries) = value.get("libraries") {
             let entries = libraries
                 .as_object()

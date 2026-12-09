@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { networkRates, sortedProcesses } from "./serverMetrics";
+import { networkRates, readingSummary, sortedProcesses } from "./serverMetrics";
 import type { Metrics } from "./types";
 
 const sample = (uptime: number, rx: number, tx: number): Metrics => ({
@@ -7,6 +7,11 @@ const sample = (uptime: number, rx: number, tx: number): Metrics => ({
   ram: { used: 0, total: 1 }, disk: { used: 0, total: 1 }, network: { rx, tx }, processes: [],
 });
 describe("server samples", () => {
+  it("summarizes recent valid readings including zeros", () => {
+    expect(readingSummary([])).toBeNull();
+    expect(readingSummary([NaN, Infinity])).toBeNull();
+    expect(readingSummary([0, 30, NaN, 15])).toEqual({ min: 0, avg: 15, latest: 15 });
+  });
   it("uses actual sample intervals and handles restarts and counter resets", () => {
     const one = sample(10, 40, 60);
     expect(networkRates(one, sample(15, 50, 100))).toEqual({rx: 2, tx: 8});

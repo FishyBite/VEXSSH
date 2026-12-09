@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { ContextMenu } from "radix-ui";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Cable, Circle, RotateCw, Square, Unplug } from "lucide-react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { request, subscribe } from "./api";
 import { readClipboardText, writeClipboardText } from "./clipboard";
+import { shouldPasteOnRightClick } from "./sessionShortcuts";
 import { getTerminalTheme } from "./terminalThemes";
 import { applyTerminalFont } from "./applyTerminalFont";
 import {
@@ -37,6 +39,9 @@ export default function SerialConsole({
   const fit = useRef<FitAddon | null>(null);
   const transport = useRef<string | null>(null);
   const copyOnSelect = useRef(settings.copyOnSelect);
+  const clipboardActions = useRef<{ copy: () => void; paste: () => Promise<void> } | null>(null);
+  const rightMouseDown = useRef(false);
+  const [menuSelection, setMenuSelection] = useState(false);
   copyOnSelect.current = settings.copyOnSelect;
   const [status, setStatus] = useState<Status>("Connecting");
   const [error, setError] = useState("");
@@ -131,14 +136,10 @@ export default function SerialConsole({
       if (selection)
         void writeClipboardText(selection).catch((e) => setError(message(e)));
     };
-    const onContext = (event: MouseEvent) => {
-      event.preventDefault();
-      void paste();
-    };
+    clipboardActions.current = { copy, paste };
     const onSelect = (event: PointerEvent) => {
       if (event.button === 0 && copyOnSelect.current) copy();
     };
-    container.addEventListener("contextmenu", onContext);
     container.addEventListener("pointerup", onSelect);
     term.attachCustomKeyEventHandler((e) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return true;
@@ -153,7 +154,7 @@ export default function SerialConsole({
     });
     return () => {
       observer.disconnect();
-      container.removeEventListener("contextmenu", onContext);
+      clipboardActions.current = null;
       container.removeEventListener("pointerup", onSelect);
       terminal.current = null;
       fit.current = null;
@@ -342,11 +343,37 @@ export default function SerialConsole({
       </div>}
       <ErrorBox error={logError} />
       <ErrorBox error={error} />
-      <div
-        ref={mount}
-        className="serial-xterm"
-        style={{ background: getTerminalTheme(theme).background }}
-      />
+      <ContextMenu.Root onOpenChange={open => {
+        if (open) setMenuSelection(terminal.current?.hasSelection() ?? false);
+      }}>
+        <ContextMenu.Trigger asChild>
+          <div ref={mount} className="serial-xterm" style={{ background: getTerminalTheme(theme).background }}
+            onMouseDownCapture={event => {
+              rightMouseDown.current = event.button === 2;
+              if (rightMouseDown.current) { event.preventDefault(); event.stopPropagation(); terminal.current?.focus(); }
+            }}
+            onKeyDownCapture={() => { rightMouseDown.current = false; }}
+            onContextMenuCapture={event => {
+              const paste = shouldPasteOnRightClick(settings.terminalRightClick, rightMouseDown.current, event);
+              rightMouseDown.current = false;
+              if (paste) {
+                event.preventDefault();
+                event.stopPropagation();
+                void clipboardActions.current?.paste();
+              }
+            }}
+          />
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content className="terminal-menu" collisionPadding={8} onCloseAutoFocus={event => {
+            event.preventDefault();
+            if (mount.current?.offsetWidth) terminal.current?.focus();
+          }}>
+            <ContextMenu.Item disabled={!menuSelection} onSelect={() => clipboardActions.current?.copy()}>Copy selection</ContextMenu.Item>
+            <ContextMenu.Item disabled={status !== "Connected"} onSelect={() => void clipboardActions.current?.paste()}>Paste</ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
     </section>
   );
 }

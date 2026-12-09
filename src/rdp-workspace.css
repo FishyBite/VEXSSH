@@ -20,7 +20,7 @@
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .rdp-tab[data-selected="true"] { border-color: var(--accent); }
 .rdp-tab button {
@@ -67,7 +67,7 @@
   background: var(--card);
   border: 1px solid var(--border);
   border-top: 0;
-  border-radius: 0 0 7px 7px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   max-width: 98vw;
   overflow-x: auto;
 }

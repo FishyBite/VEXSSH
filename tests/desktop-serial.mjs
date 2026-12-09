@@ -55,6 +55,20 @@ export async function exerciseSerial({page, expect}) {
   await page.keyboard.type("hello");
   await page.keyboard.press("Enter");
   await expect.poll(()=>page.evaluate(()=>window.fixture.serialOutput)).toBe("hello\r\n");
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    api.invoke = (command, args) => args?.action === "clipboard_read_text" ? Promise.resolve("paste") : invoke(command, args);
+  });
+  const screen = pane.locator(".xterm-screen");
+  await screen.click({button:"right", modifiers:["Shift"], position:{x:10,y:8}});
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", {name:"Paste",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.fixture.serialOutput)).toBe("hello\r\npaste");
+  await expect(input).toBeFocused();
+  await screen.click({button:"right", position:{x:10,y:8}});
+  await expect.poll(()=>page.evaluate(()=>window.fixture.serialOutput)).toBe("hello\r\npastepaste");
   await page.evaluate(()=>window.fixture.emit("serial-data",{id:window.fixture.serialPort,data:btoa("Serial fixture ready")}));
   await expect(pane.locator(".xterm-rows")).toContainText("Serial fixture ready");
   await button("Hosts",nav).click();

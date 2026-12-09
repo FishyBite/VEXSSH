@@ -25,6 +25,7 @@ const compiled = await build({
         const base=payload.side==='local'?'C:/local':'/srv/'+host.hostname.split('.')[0];
         const path=!payload.path||payload.path==='.'?base:payload.path;
         const entries=path.endsWith('/empty')?[]:[item(path,'docs',4096,true),item(path,'empty',4096,true),item(path,'shared.txt',4),item(path,'changed.txt',payload.side==='local'?2:3),item(path,payload.side==='local'?'local-only.txt':'remote-only.txt')];
+        if (path.endsWith('/preview')) entries.push(item(path,'fixture.svg'),item(path,'broken.png'),item(path,'large.jpg'));
         const result={path,entries:entries.filter(entry=>!state.deleted.has(entry.path))};
         if(state.failPath===path) throw new Error('Fixture folder access denied');
         if(state.deferPath===path){state.deferPath=null;return new Promise(resolve=>state.release=()=>resolve(result));}
@@ -36,6 +37,11 @@ const compiled = await build({
         state.deleted.add(payload.path);
       }
       if(action==='file_read') return {content:'original',revision:'old'};
+      if(action==='file_preview_image') {
+        if(payload.path.endsWith('broken.png')) return {mime:'image/png',base64:btoa('bad image')};
+        if(payload.path.endsWith('large.jpg')) throw new Error('Image preview supports files up to 4 MiB.');
+        return {mime:'image/svg+xml',base64:btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>')};
+      }
       if(action==='file_save') return {revision:'new',backupPath:payload.path+'.bak'};
       return {ok:true};
     };
@@ -79,6 +85,21 @@ try {
   await expect(path("remote")).toHaveValue("/srv/alpha");
   await expect(path("local")).toHaveValue("C:/local");
   await expect(remote.locator(".file-environment")).toHaveText("Production");
+  for (const [side, pane, base] of [["local", local, "C:/local"], ["remote", remote, "/srv/alpha"]]) {
+    await visit(side, base + "/preview");
+    await pane.getByRole("button", {name:"fixture.svg",exact:true}).dblclick();
+    const preview = page.getByRole("dialog",{name:"Image preview"});
+    await expect(preview.getByRole("img",{name:"fixture.svg"})).toHaveJSProperty("naturalWidth",16);
+    assert.deepEqual(await page.evaluate(()=>fixture.calls.filter(c=>c.action==="file_preview_image").at(-1).payload),
+      {side, sessionId:side==="remote"?"alpha-1":undefined, path:base+"/preview/fixture.svg"});
+    await preview.getByRole("button",{name:"Close dialog"}).click();
+    const localImage = side === "local";
+    await pane.getByRole("button", {name:localImage ? "broken.png" : "large.jpg",exact:true}).dblclick();
+    await expect(preview.getByRole("alert")).toContainText(localImage ? "could not be decoded" : "4 MiB");
+    await preview.getByRole("button",{name:"Close dialog"}).click();
+    await pane.getByRole("navigation",{name:side+" folder breadcrumbs"}).getByRole("button",{name:base.split("/").at(-1),exact:true}).click();
+    await expect(path(side)).toHaveValue(base);
+  }
   await visit("remote","/srv/alpha/test-delete");
   const filter = remote.getByLabel("Search remote files", {exact:true});
   const deleteSelected = remote.getByRole("button", {name:"Delete selection",exact:true});

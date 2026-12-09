@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { BookOpen, Play, Plus, Save, Square, X } from "lucide-react";
 import { request } from "./api";
 import { Button, Confirm, ErrorBox, Field, IconButton, Modal } from "./ui";
 import { message, uid } from "./types";
-import { deleteNamedQuery, executionText, historyKey, initialQuery, libraryKey, queryRun, saveNamedQuery, visibleQueryRun, type DatabaseFileRequest, type QueryRun, type SavedQuery } from "./databaseQueries";
+import { deleteNamedQuery, executionText, filterQueryHistory, historyKey, initialQuery, libraryKey, queryRun, saveNamedQuery, type DatabaseFileRequest, type QueryRun, type SavedQuery } from "./databaseQueries";
+import { SplitDivider } from "./SplitDivider";
 import { editLibrary, useLibraryList } from "./configLibraries";
 import type { DbGrid, DbObject, Engine } from "./databaseProfiles";
 import type { EditorView } from "@uiw/react-codemirror";
@@ -41,6 +42,9 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
   const historyScope = historyKey(workspace, profileId);
   const history = useLibraryList<QueryRun>(historyScope);
   const [historyError, setHistoryError] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [editorRatio, setEditorRatio] = useState(42);
   const [libraryError, setLibraryError] = useState("");
   const [deleting, setDeleting] = useState<SavedQuery | null>(null);
   const nextNumber = useRef(2);
@@ -152,6 +156,7 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
     } catch (error) { change(tab.id, {error: message(error)}); }
   }
   const busy = operation?.tab === tab.id;
+  const historyEntries = dialog === "history" ? filterQueryHistory(history, historySearch) : [];
   return <div className="db-query-pane" hidden={!shown}>
     <div className="db-query-tabs">
       <div className="db-open-queries" role="group" aria-label="Open queries">
@@ -165,7 +170,7 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
     <div className="db-editor-head"><div className="toolbar">
       <Button onClick={openLibrary}><BookOpen size={14}/> Saved queries</Button>
       <IconButton label="Save named query" onClick={openSave}><Save size={15}/></IconButton>
-      <Button onClick={() => openDialog("history")}>History</Button>
+      <Button onClick={() => { setHistorySearch(""); openDialog("history"); }}>History</Button>
       {!json && <Button disabled={!tab.text.trim()} onClick={() => void formatSql()}>Format SQL</Button>}
     </div><div className="toolbar">
       {operation && <Button disabled={cancelling} onClick={() => void cancel()} title={"Cancel " + (tabs.find(t => t.id === operation.tab)?.name || "query")}><Square size={12}/> {cancelling ? "Cancelling…" : "Cancel query"}</Button>}
@@ -173,9 +178,11 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
       <Button variant="primary" disabled={!enabled || !!operation || !tab.text.trim()} onClick={() => void execute()} title="Run selection or query (Ctrl+Enter)"><Play size={14}/> Run</Button>
     </div></div>
     {json && <span className="db-editor-hint">{engine === "mongodb" ? "Enter a MongoDB command as a JSON object." : "Enter a Redis command as a JSON array of strings."}</span>}
+    <ErrorBox error={historyError}/>
+    <div className="db-query-split horizontal" style={{ "--db-editor-height": editorRatio + "%" } as CSSProperties}>
     <DatabaseCodeEditor key={tab.id} value={tab.text} onChange={changeText}
       viewRef={input} engine={engine} objects={objects} columns={columns} onRun={() => void execute()} onSave={openSave}/>
-    <ErrorBox error={historyError}/>
+    <SplitDivider direction="horizontal" label="Resize query editor and results" ratio={editorRatio} onResize={setEditorRatio}/>
     <section className="db-results" aria-label="Results">
       <header><h3>Results</h3>{tab.result && <small>{tab.result.affected != null ? tab.result.affected + " affected" : tab.result.rows.length + " rows"}{tab.result.truncated && " · limited"}</small>}</header>
       <ErrorBox error={tab.error || ""} />
@@ -183,14 +190,18 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
       {!busy && !tab.result && !tab.error && <p className="db-note">Run a query to see results.</p>}
       {tab.result && <ResultGrid grid={tab.result}/>}
     </section>
+    </div>
     <Modal open={dialog !== null} onOpenChange={value => { if (!value) openDialog(null); }} title={dialog === "save" ? "Save query" : dialog === "history" ? "Query history" : "Saved queries"} description={target}>
       {dialog === "save" ? <form onSubmit={e => { e.preventDefault(); save(); }}>
         <div className="modal-body"><Field label="Query name"><input autoFocus required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></Field><ErrorBox error={libraryError}/></div>
         <footer className="modal-footer"><Button onClick={() => openDialog(null)}>Cancel</Button><Button type="submit" variant="primary">Save query</Button></footer>
       </form> : dialog === "history" ? <div className="modal-body db-query-history">
+        <div className="db-history-toolbar"><input type="search" aria-label="Search query history" placeholder="Search query history…" value={historySearch} onChange={event => setHistorySearch(event.target.value)}/>
+          <Button disabled={!history.length} onClick={() => setConfirmClearHistory(true)}>Clear history</Button></div>
         {!history.length && <p className="db-note">No queries have been run for this profile.</p>}
+        {!!history.length && !historyEntries.length && <p className="db-note" role="status">No matching history entries.</p>}
         {!!history.length && <p className="db-note">Simple SELECT statements can be reloaded. Other runs show timing and status.</p>}
-        {history.map(visibleQueryRun).map(item => <button key={item.id} type="button" disabled={item.redacted} title={item.redacted ? "Query text omitted from history" : "Load into a new query tab"}
+        {historyEntries.map(item => <button key={item.id} type="button" disabled={item.redacted} title={item.redacted ? "Query text omitted from history" : "Load into a new query tab"}
           onClick={() => {add(draft("History · " + new Date(item.at).toLocaleTimeString(), item.snippet)); openDialog(null);}}>
           <small>{new Date(item.at).toLocaleString()} · {item.ms} ms · {item.status}</small><code>{item.snippet}</code>
           {item.error && <small>{item.error}</small>}</button>)}
@@ -203,6 +214,11 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
         }}>{q.name}</Button><IconButton label={"Delete saved query " + q.name} onClick={() => setDeleting(q)}><X size={14}/></IconButton></div>)}
       </div>}
     </Modal>
+    <Confirm open={confirmClearHistory} title="Clear query history?" description={"Delete all query history for " + target + "?"}
+      confirmLabel="Clear history" danger onClose={() => setConfirmClearHistory(false)} onConfirm={async () => {
+        await editLibrary(historyScope, () => null);
+        setHistoryError(""); setHistorySearch("");
+      }}/>
     <Confirm open={!!closingTab} title="Discard unsaved query changes?" description={closingTab?.name || ""} confirmLabel="Discard" danger
       onClose={() => setClosingTab(null)} onConfirm={() => { if (closingTab) close(closingTab.id); }} />
     <Confirm open={!!deleting} title="Delete saved query?" description={deleting?.name || ""} confirmLabel="Delete" danger onClose={() => setDeleting(null)} onConfirm={async () => {

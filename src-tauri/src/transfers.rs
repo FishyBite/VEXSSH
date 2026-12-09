@@ -88,6 +88,7 @@ struct JobControl {
     host_id: String,
     direction: String,
     batch: String,
+    route_hosts: Vec<String>,
     conflict: Option<(String, bool)>,
     decision: Option<Choice>,
 }
@@ -108,6 +109,23 @@ pub fn shutdown() {
             job.cancelled.store(true, Ordering::Release);
         }
         condition.notify_all();
+    }
+}
+
+pub(crate) fn cancel_for_hosts(hosts: &std::collections::HashSet<String>) {
+    let (lock, condition) = queue();
+    let queue_state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    queue_state.cancel_for_hosts(hosts);
+    condition.notify_all();
+}
+
+impl Queue {
+    fn cancel_for_hosts(&self, hosts: &std::collections::HashSet<String>) {
+        for job in self.jobs.values() {
+            if job.route_hosts.iter().any(|host| hosts.contains(host)) {
+                job.cancelled.store(true, Ordering::Release);
+            }
+        }
     }
 }
 fn now() -> u64 {
@@ -915,6 +933,24 @@ fn enqueue(
     mut transfer: Transfer,
     retry_existing: bool,
 ) -> Result<Value, String> {
+    // Serialize admission with workspace deletion so a validated request cannot
+    // appear in the queue just after the deletion has cancelled its jobs.
+    let _profile_guard = state.inner.config_lock.lock().map_err(|e| e.to_string())?;
+    let binding = transfer
+        .binding
+        .as_ref()
+        .ok_or("This transfer has no verified server binding")?;
+    let mut route_hosts = Vec::new();
+    for route in std::iter::once(binding).chain(transfer.source_binding.iter()) {
+        state.check_binding(route)?;
+        route_hosts.push(route.host_id.clone());
+        route_hosts.extend(
+            route
+                .route
+                .iter()
+                .filter_map(|hop| hop["id"].as_str().map(str::to_owned)),
+        );
+    }
     let cancelled = Arc::new(AtomicBool::new(false));
     let (lock, condition) = queue();
     let mut queue_state = lock.lock().map_err(|e| e.to_string())?;
@@ -945,6 +981,7 @@ fn enqueue(
             direction: transfer.direction.clone(),
             host_id: transfer.host_id.clone(),
             batch: conflict::scope(&transfer),
+            route_hosts,
             conflict: None,
             decision: None,
         },
@@ -1270,6 +1307,43 @@ pub fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_removal_cancels_matching_transfer_routes_only() {
+        let affected = uuid::Uuid::new_v4().to_string();
+        let host = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        let mock_job = |routes: Vec<String>| JobControl {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            destination: String::new(),
+            host_id: String::new(),
+            direction: "relay".into(),
+            batch: String::new(),
+            route_hosts: routes,
+            conflict: None,
+            decision: None,
+        };
+        let mut queue_state = Queue::default();
+        queue_state.jobs.insert(
+            affected.clone(),
+            mock_job(vec!["peer".into(), host.clone()]),
+        );
+        queue_state
+            .jobs
+            .insert(other.clone(), mock_job(vec!["unrelated-host".into()]));
+        queue_state.cancel_for_hosts(&std::collections::HashSet::from([host]));
+        assert!(queue_state
+            .jobs
+            .remove(&affected)
+            .unwrap()
+            .cancelled
+            .load(Ordering::Acquire));
+        assert!(!queue_state
+            .jobs
+            .remove(&other)
+            .unwrap()
+            .cancelled
+            .load(Ordering::Acquire));
+    }
 
     #[test]
     fn relay_new_entry_modes_allow_copy_and_resume_without_widening_other_access() {

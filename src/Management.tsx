@@ -35,7 +35,7 @@ import type { IdentityInspection } from "./authentication";
 import { request } from "./api";
 import { flushLibraryEdits } from "./configLibraries";
 import { writeClipboardText } from "./clipboard";
-import { viewShortcut, viewShortcuts } from "./sessionShortcuts";
+import { filteredShortcuts, shortcutMatches, viewShortcut, viewShortcuts } from "./sessionShortcuts";
 import { snippetAvailable } from "./snippetScope";
 import { version as appVersion } from "../package.json";
 import { UpdatesPanel } from "./UpdatesPanel";
@@ -1062,9 +1062,12 @@ export function SettingsView({
   workspace: string;
 }) {
   const [tab, setTab] = useState("Appearance");
+  const [shortcutFilter, setShortcutFilter] = useState("");
   const terminalCategory = useRef<HTMLButtonElement>(null);
   const [changes, setChanges] = useState<Partial<Settings>>({});
   const draft = { ...config.settings, ...changes };
+  const matchingShortcuts = filteredShortcuts(shortcutFilter);
+  const showSessionShortcut = shortcutMatches("Switch Terminal / SFTP", viewShortcut(draft.sessionViewShortcut), shortcutFilter);
   let previewPalette = draft.terminalTheme;
   if (draft.followAppTheme) {
     previewPalette = appearance;
@@ -1286,8 +1289,17 @@ export function SettingsView({
                   />
                   Automatically copy mouse selections
                 </label>
-                <small className="field-note">Right-click to paste. Shift+right-click opens the terminal menu.</small>
               </div>
+              <Field label="Right-click in terminal">
+                <select value={draft.terminalRightClick ?? "paste"} aria-describedby="terminal-right-click-hint"
+                  onChange={event => set("terminalRightClick", event.target.value === "menu" ? "menu" : "paste")}>
+                  <option value="paste">Paste immediately</option>
+                  <option value="menu">Open context menu</option>
+                </select>
+                <small id="terminal-right-click-hint" className="field-note">
+                  {draft.terminalRightClick === "menu" ? "Shift+right-click pastes immediately." : "Shift+right-click opens the terminal menu."}
+                </small>
+              </Field>
               <Field label="Terminal color theme">
                 <select
                   value={draft.followAppTheme ? "app" : draft.terminalTheme}
@@ -1468,33 +1480,30 @@ export function SettingsView({
             </>
           )}
           {tab === "Keyboard shortcuts" && (
-            <div className="shortcut-list">
-              {[
-                ["New terminal", "Ctrl + Shift + T"],
-                ["Close terminal", "Ctrl + Shift + W"],
-                ["Next terminal", "Ctrl + Tab"],
-                ["Previous terminal", "Ctrl + Shift + Tab"],
-                ["Switch to last used tab", "Ctrl + Shift + Space"],
-                ["Search terminal", "Ctrl + Shift + F"],
-                ["Toggle window full screen", "F11"],
-                ["Command palette", "Ctrl + Shift + P"],
-              ].map(([label, key]) => (
+            <>
+              <Field label="Find a shortcut">
+                <input type="search" placeholder="Filter by action or key…" value={shortcutFilter}
+                  onChange={event => setShortcutFilter(event.target.value)} />
+              </Field>
+              {showSessionShortcut && <Field label="Switch Terminal / SFTP">
+                <select value={viewShortcut(draft.sessionViewShortcut)}
+                  onChange={(event) => set("sessionViewShortcut", viewShortcut(event.target.value))}>
+                  {viewShortcuts.map((shortcut) => <option key={shortcut}>{shortcut}</option>)}
+                </select>
+              </Field>}
+              <div className="shortcut-list">
+              {matchingShortcuts.map(([label, key]) => (
                 <div key={label}>
                   <span>{label}</span>
                   <kbd>{key}</kbd>
                 </div>
               ))}
-            </div>
+              </div>
+              {!matchingShortcuts.length && !showSessionShortcut && <p role="status">No shortcuts match your search.</p>}
+            </>
           )}
           {tab === "General" && (
             <>
-              <h3>Session shortcuts</h3>
-              <Field label="Switch Terminal / SFTP">
-                <select value={viewShortcut(draft.sessionViewShortcut)}
-                  onChange={(event) => set("sessionViewShortcut", viewShortcut(event.target.value))}>
-                  {viewShortcuts.map((shortcut) => <option key={shortcut}>{shortcut}</option>)}
-                </select>
-              </Field>
               <h3>Workspace restoration</h3>
               <label className="checkbox-field">
                 <input type="checkbox" checked={draft.restoreWorkspace} onChange={(event) => set("restoreWorkspace", event.target.checked)} />

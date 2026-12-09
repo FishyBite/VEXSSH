@@ -67,9 +67,13 @@ pub fn dispatch(
             ssh_config_import::preview(app, payload["browse"].as_bool() == Some(true))
         }
         "state_load" => state.config(),
+        "workspace_delete" => state.delete_workspace(required(&payload, "id")?),
         "state_library_edit" => state.edit_library(payload),
         "state_save" => {
-            state.save_config(payload.get("config").cloned().ok_or("Missing config")?)?;
+            state.save_checked_config(
+                payload.get("config").cloned().ok_or("Missing config")?,
+                payload.get("expectedWorkspaces"),
+            )?;
             Ok(json!({"ok":true}))
         }
         "ssh_connect" => ssh::connect(state, app, payload),

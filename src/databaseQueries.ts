@@ -65,6 +65,13 @@ export function visibleQueryRun(item: QueryRun): QueryRun {
   };
 }
 
+export function filterQueryHistory(history: readonly QueryRun[], search: string): QueryRun[] {
+  const term = search.trim().toLowerCase();
+  return history.map(visibleQueryRun).filter(item => !term || [
+    item.snippet, item.status, item.error, item.at, new Date(item.at).toLocaleString(), item.ms + " ms",
+  ].join(" ").toLowerCase().includes(term));
+}
+
 export function queryRun(id: string, start: number, elapsed: number, query: string, failure?: string): QueryRun {
   return visibleQueryRun({id, at: new Date(start).toISOString(), ms: Math.max(0, Math.round(elapsed)),
     status: failure ? "error" : "success", snippet: query.trim()});

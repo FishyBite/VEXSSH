@@ -70,4 +70,16 @@ export async function exerciseTransferHistory(page, expect) {
   await page.emulateMedia({reducedMotion:"reduce"});
   await button(history,"Refresh").click();
   await expect(button(history,"Refresh").locator("svg")).toHaveCSS("animation-name", "none");
+  await page.evaluate(() => fixture.setTransfers(items => [
+    ...items,
+    {...items.find(item => item.id === "failed"), id:"partial", resumable:true, status:"cancelled"},
+    {...items.find(item => item.id === "relay"), id:"relay-failed", status:"failed"},
+  ]));
+  await status.getByRole("button",{name:/Failed\s*3/}).click();
+  await button(history,"Retry all failed").click();
+  await expect.poll(() => page.evaluate(() => fixture.calls.filter(c =>
+    ["transfer_retry", "transfer_resume"].includes(c.action) && ["failed","partial","relay-failed"].includes(c.payload.id)
+  ).map(c => [c.action, c.payload.id]).sort())).toEqual([
+    ["transfer_resume","partial"], ["transfer_retry","failed"], ["transfer_retry","relay-failed"],
+  ]);
 }

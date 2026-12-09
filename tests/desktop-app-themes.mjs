@@ -66,6 +66,14 @@ export async function exerciseAppThemes({ page, expect, nav }) {
     await expect(page.locator(".sidebar")).toHaveCSS("background-color", toRgb(tokens.sidebar));
     await nav("Hosts").click();
     await expect(page.locator(".connection-card").first()).toHaveCSS("background-color", toRgb(tokens.card));
+    const hostMenu = page.getByRole("button", {name: /^Actions for /}).first();
+    await hostMenu.click();
+    const menu = page.getByRole("menu");
+    await expect(menu).not.toHaveCSS("box-shadow", "none");
+    const glassSupported = await page.evaluate(() => CSS.supports("backdrop-filter", "blur(16px) saturate(160%)")
+      && matchMedia("(prefers-reduced-transparency: no-preference) and (forced-colors: none)").matches);
+    if (glassSupported) await expect(menu).toHaveCSS("backdrop-filter", /blur\(16px\)/);
+    await page.keyboard.press("Escape");
     await nav("Files").click();
     await expect(page.locator(".file-pane:visible").first()).toHaveCSS("background-color", toRgb(tokens.card));
     await nav("Databases").click();
@@ -73,6 +81,9 @@ export async function exerciseAppThemes({ page, expect, nav }) {
     await nav("Serial").click();
     await button("New serial session").click();
     await expect(page.getByRole("dialog")).toHaveCSS("background-color", toRgb(tokens.card));
+    await expect(page.getByRole("dialog")).toHaveCSS("border-radius", "14px");
+    await expect(page.getByRole("dialog")).not.toHaveCSS("box-shadow", "none");
+    if (glassSupported) await expect(page.locator(".modal-overlay")).toHaveCSS("backdrop-filter", /blur\(16px\)/);
     await button("Cancel", page.getByRole("dialog")).click();
     await openSettings();
   }
@@ -93,6 +104,22 @@ export async function exerciseAppThemes({ page, expect, nav }) {
   await page.emulateMedia({ colorScheme: "light" });
   await checkTheme("light");
   await expect(button("System", choices)).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Interface density").selectOption("compact");
+  await page.getByLabel("Custom accent color").fill("#a64bbf");
+  await button("Save changes").click();
+  await expect(html).toHaveAttribute("data-density", "compact");
+  await expect.poll(() => html.evaluate(node => getComputedStyle(node).getPropertyValue("--accent").trim())).toBe("#a64bbf");
+  await page.emulateMedia({reducedMotion: "reduce"});
+  const quick = nav("Hosts");
+  await quick.hover();
+  await page.mouse.down();
+  try { await expect(quick).toHaveCSS("transform", "none"); } finally { await page.mouse.up(); }
+  await expect(quick).toHaveCSS("transition-duration", "0s");
+  await openSettings();
+  await page.getByLabel("Interface density").selectOption("comfortable");
+  await button("Use theme color").click();
+  await button("Save changes").click();
+  await page.emulateMedia({reducedMotion: "no-preference"});
   const viewport = page.viewportSize();
   try {
     await page.setViewportSize({ width: 680, height: 760 });

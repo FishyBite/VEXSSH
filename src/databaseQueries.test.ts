@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { bindHost, executionText, hostMatch, libraryKey, queryRun, saveNamedQuery, savedQueries, visibleQueryRun } from "./databaseQueries";
+import { bindHost, executionText, filterQueryHistory, hostMatch, libraryKey, queryRun, saveNamedQuery, savedQueries, visibleQueryRun } from "./databaseQueries";
 import { replaceLibraries } from "./configLibraries";
 import { cleanProfile, connectionArgs, newProfile, presets } from "./databaseProfiles";
 import type { Session } from "./types";
@@ -34,6 +34,15 @@ describe("database workspace query state", () => {
     const item = queryRun("1", 0, 34.9, "ALTER USER a IDENTIFIED BY unsafe", "driver included unsafe");
     expect(JSON.stringify(item)).not.toContain("unsafe");
     expect(item).toMatchObject({status:"error", redacted:true, ms:35});
+  });
+  it("searches visible history without exposing older raw queries or driver errors", () => {
+    const safe = queryRun("safe", 0, 42, "SELECT id FROM app.accounts");
+    const legacy = {...safe, id: "old", snippet: "SELECT 'private-value'", status: "error" as const, error: "private-detail"};
+    const history = [safe, legacy];
+    expect(filterQueryHistory(history, "  ACCOUNTS ")).toEqual([safe]);
+    expect(filterQueryHistory(history, "private")).toEqual([]);
+    expect(filterQueryHistory(history, "42 ms")).toHaveLength(2);
+    expect(filterQueryHistory(history, "error")[0]).toMatchObject({id: "old", redacted: true});
   });
   it("omits literals, comments and driver details from new history entries and old previews", () => {
     for (const query of ["SELECT 'unsafe'", "SELECT safe.field FROM safe.table; -- unsafe",

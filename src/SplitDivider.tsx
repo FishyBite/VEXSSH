@@ -1,12 +1,13 @@
 import { useRef } from "react";
 import { splitRatio } from "./terminalLayout";
 
-export function SplitDivider({ direction, ratio, onResize }: {
+export function SplitDivider({ direction, ratio, onResize, label = "Resize session panes" }: {
   direction: "vertical" | "horizontal"; ratio: number; onResize: (percent: number) => void;
+  label?: string;
 }) {
   const pointer = useRef<number | null>(null);
   const vertical = direction === "vertical";
-  return <div role="separator" aria-label="Resize session panes" tabIndex={0}
+  return <div role="separator" aria-label={label} tabIndex={0}
     aria-orientation={direction} aria-valuemin={20} aria-valuemax={80}
     aria-valuenow={Math.round(ratio)} title="Drag to resize · Double-click for equal panes"
     className="split-divider"

@@ -46,6 +46,7 @@ import {
   FolderHeart,
   Archive,
   Link2,
+  ChevronRight,
 } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { json } from "@codemirror/lang-json";
@@ -89,10 +90,12 @@ import { useFileDrag, useNativeFileDrop, type NativeDropPreview } from "./useFil
 import { queueFileTransfers } from "./queueFileTransfers";
 import { checksumFiles } from "./fileChecksums";
 import { FileChecksum } from "./FileChecksum";
+import { FileImagePreview, type ImageTarget } from "./FileImagePreview";
 import { RemoteArchiveDialog, type ArchiveSelection } from "./RemoteArchiveDialog";
 import { EnvironmentBadge } from "./EnvironmentBadge";
 import {
   compareFolderEntries,
+  folderBreadcrumbs,
   folderScope,
   navigationStorageKey,
   putFolderScope,
@@ -388,6 +391,7 @@ export function FilesView({
   const editorReadEpoch = useRef(0);
   const editorReadSession = useRef<string | undefined>(undefined);
   const [editor, setEditor] = useState<EditorFile | null>(null);
+  const [previewImage, setPreviewImage] = useState<ImageTarget | null>(null);
   const [editorBusy, setEditorBusy] = useState(false);
   const [editorError, setEditorError] = useState("");
   const [editorDiscard, setEditorDiscard] = useState(false);
@@ -427,6 +431,7 @@ export function FilesView({
       !!form ||
       !!deleting ||
       !!editor ||
+      !!previewImage ||
       editorBusy,
     sessionId: session?.id,
     sessionName: displayHost?.name || session?.name || "server",
@@ -594,6 +599,7 @@ export function FilesView({
     setBusy({ local: false, remote: false });
     setForm(null);
     setDeleting(null);
+    setPreviewImage(null);
   }, [position, session?.id, remoteAvailable, profileChanged, peerReady]);
   useLayoutEffect(() => {
     if (!visible) {
@@ -639,6 +645,7 @@ export function FilesView({
       editorReadSession.current = undefined;
       setEditorBusy(false);
     }
+    if (!visible) setPreviewImage(null);
     returnFocus.current = visible && focused && !pageRef.current?.contains(document.activeElement)
       ? { from: document.activeElement } : null;
     return () => {
@@ -840,7 +847,7 @@ export function FilesView({
       !insert &&
       !form &&
       !deleting &&
-      !editor,
+      !editor && !previewImage,
     () => onTransfer(false),
   );
   const queueTransfers = async (
@@ -887,10 +894,17 @@ export function FilesView({
       void load(side, entry.path);
       return;
     }
+    const sessionId = endpointId(side);
+    if (target === "file" && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(entry.name)) {
+      editorReadEpoch.current++;
+      editorReadSession.current = undefined;
+      setEditorBusy(false);
+      setPreviewImage({side: sessionId ? "remote" : side, sessionId, path: entry.path, name: entry.name});
+      return;
+    }
     setEditorBusy(true);
     setEditorError("");
     const epoch = ++editorReadEpoch.current;
-    const sessionId = endpointId(side);
     editorReadSession.current = sessionId || "";
     const serverName =
       side === "remote" ? displayHost?.name || session?.name : peer?.name;
@@ -1282,10 +1296,10 @@ export function FilesView({
         {drag && `${dragHeading}. ${dragPath}`}
       </span>
       <p className="file-footer" id={dragHelpId}>
-        Double-click folders to open or text files to edit. Drag files between
-        panels to copy them.
+        Double-click a folder, image, or text file to open it. Drag files between panels to copy them.
       </p>
       {conflicts.modal}
+      {previewImage && visible && <FileImagePreview target={previewImage} onClose={() => setPreviewImage(null)}/>}
       {pairsOpen && (
         <PairDialog
           pairs={pairs}
@@ -1785,6 +1799,8 @@ function FilePane({
   archive?: (items: FileEntry[], extract: boolean) => void;
 }) {
   const [path, setPath] = useState(data.path);
+  const editingPath = useRef(false);
+  const breadcrumbs = folderBreadcrumbs(data.path, side === "local" && !peerMode);
   const [filter, setFilter] = useState(position.filter);
   const [sort, setSort] = useState(position.sort);
   const listRef = useRef<HTMLDivElement>(null);
@@ -1796,7 +1812,8 @@ function FilePane({
   const [menuTarget, setMenuTarget] = useState<{ base: string; path?: string }>(
     { base: "" },
   );
-  useEffect(() => setPath(data.path), [data.path]);
+  // A background listing may finish while someone types the next address.
+  useLayoutEffect(() => { if (!editingPath.current) setPath(data.path); }, [data.path]);
   const chosen = data.entries.filter((e) => selected.includes(e.path));
   function changeFilter(value: string) {
     position.filter = value;
@@ -2041,6 +2058,7 @@ function FilePane({
         data-file-drop-path={(side === "remote" || peerMode) && enabled && !busy && !error && data.path && path === data.path ? side : undefined}
         onSubmit={(e) => {
           e.preventDefault();
+          editingPath.current = false;
           load(path);
         }}
       >
@@ -2057,13 +2075,22 @@ function FilePane({
               ? path === data.path ? peerMode ? "Drop files or folders here to copy to this directory" : "Drop files or folders here to upload to this directory" : "Press Enter to open this directory before dropping files here"
             : undefined}
           value={path}
-          onChange={(e) => setPath(e.target.value)}
+          onChange={e => { editingPath.current = true; setPath(e.target.value); }}
+          onBlur={() => { editingPath.current = false; }}
           disabled={!enabled}
           placeholder={
               side === "local" && !peerMode ? "Local home directory" : "Connect to browse"
           }
         />
       </form>
+      {breadcrumbs.length > 0 && <nav className="file-breadcrumbs" aria-label={`${side} folder breadcrumbs`}>
+        {breadcrumbs.map((crumb, index) => <span key={crumb.path}>
+          {index > 0 && <ChevronRight size={12} aria-hidden="true"/>}
+          <button type="button" title={crumb.path} aria-current={index === breadcrumbs.length - 1 ? "page" : undefined}
+            disabled={!enabled || busy || index === breadcrumbs.length - 1}
+            onClick={() => load(crumb.path)}>{crumb.label}</button>
+        </span>)}
+      </nav>}
       <div className="file-filter">
         <label>
           <Search size={14} />

@@ -1,5 +1,6 @@
 #[path = "database_credentials.rs"]
 mod credentials;
+pub(crate) use credentials::stored_password_id;
 #[path = "database_table.rs"]
 mod table;
 use crate::{required, tunnels, AppState};

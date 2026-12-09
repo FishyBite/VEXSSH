@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Tooltip } from "radix-ui";
 import {
   Activity,
   Pause,
@@ -16,7 +17,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { Session, Metrics, ProcessSample } from "./types";
-import { networkRates, sortedProcesses, type ProcessColumn } from "./serverMetrics";
+import { networkRates, readingSummary, sortedProcesses, type ProcessColumn } from "./serverMetrics";
 import "./server-monitor.css";
 import { formatBytes, message } from "./types";
 import { request } from "./api";
@@ -160,7 +161,7 @@ export function Monitoring({ session }: { session?: Session }) {
                   : `${metrics.cpu.toFixed(1)}%`
               }
               icon={<Cpu size={18} />}
-              values={history.map((m) => m.cpu || 0)}
+              values={history.flatMap(m => m.cpu === null ? [] : [m.cpu])}
               detail="Across all processor cores"
             />
             <Metric
@@ -179,9 +180,20 @@ export function Monitoring({ session }: { session?: Session }) {
               values={history.map(
                 (m) => (m.disk.used / Math.max(1, m.disk.total)) * 100,
               )}
-              detail={`${formatBytes(metrics.disk.used)} of ${formatBytes(metrics.disk.total)}`}
+              detail={`Root (/) · ${formatBytes(metrics.disk.used)} of ${formatBytes(metrics.disk.total)}`}
             />
           </div>
+          {metrics.mounts && <section className="monitor-mounts" aria-label="Mounted filesystems">
+            <h2>Mounted filesystems</h2>
+            {metrics.mounts.length ? <div className="monitor-mount-list"><table>
+              <thead><tr><th>Mount point</th><th>Filesystem</th><th>Used / total</th><th>Capacity</th></tr></thead>
+              <tbody>{metrics.mounts.map((mount, index) => <tr key={mount.mountPoint + ":" + index}>
+                <th scope="row">{mount.mountPoint}</th><td>{mount.filesystem}</td>
+                <td>{formatBytes(mount.used)} / {formatBytes(mount.total)}</td>
+                <td><meter aria-label={`Disk usage on ${mount.mountPoint}`} min={0} max={100} value={Math.min(100, mount.percent)} /> {mount.percent}%</td>
+              </tr>)}</tbody>
+            </table></div> : <p>Filesystem list unavailable.</p>}
+          </section>}
           <div className="network-strip">
             <Network size={20} />
             <strong>Network</strong>
@@ -242,6 +254,7 @@ function Metric({
   values: number[];
   icon: React.ReactNode;
 }) {
+  const summary = readingSummary(values);
   return (
     <article className="metric">
       <header>
@@ -250,15 +263,18 @@ function Metric({
       </header>
       <strong>{value}</strong>
       <p>{detail}</p>
-      <div className="metric-bars" aria-label={`${title} recent readings`}>
+      <Tooltip.Provider delayDuration={180}><Tooltip.Root><Tooltip.Trigger asChild>
+      <div className="metric-bars" role="img" tabIndex={0} aria-label={`${title} recent readings`}>
         {values.map((v, i) => (
           <span
             key={i}
             style={{ height: `${Math.max(2, Math.min(v, 100))}%` }}
-            title={`${v.toFixed(1)}%`}
           />
         ))}
       </div>
+      </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="ui-tooltip" side="top" sideOffset={5} collisionPadding={8}>
+        {summary ? `Min ${summary.min.toFixed(1)}% · Avg ${summary.avg.toFixed(1)}% · Latest ${summary.latest.toFixed(1)}%` : "Waiting for a reading"}
+      </Tooltip.Content></Tooltip.Portal></Tooltip.Root></Tooltip.Provider>
     </article>
   );
 }

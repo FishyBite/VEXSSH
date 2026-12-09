@@ -4,6 +4,16 @@
 .process-scroll th, .process-scroll td { padding: 4px 12px; text-align: left; border-top: 1px solid var(--border); }
 .process-scroll th { position: sticky; top: 0; background: var(--card); }
 .process-scroll th button { background: transparent; border: 0; color: var(--muted); font: inherit; cursor: pointer; }
-.process-scroll td:nth-child(5) { font-family: var(--mono,monospace); overflow-wrap: anywhere; }
+.process-scroll td:nth-child(5) { font-family: var(--ui-mono); overflow-wrap: anywhere; }
 .process-scroll td:last-child { width: 40px; }
 .process-scroll p { padding: 0 16px; }
+.monitor-mounts { margin: 18px 0; }
+.monitor-mounts h2 { font-size: 15px; margin: 0 0 10px; }
+.monitor-mount-list { max-height: 17rem; overflow: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.monitor-mount-list table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.monitor-mount-list th, .monitor-mount-list td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--border); }
+.monitor-mount-list thead th { position: sticky; top: 0; background: var(--card); color: var(--muted); }
+.monitor-mount-list tbody th, .monitor-mount-list td:first-of-type { font: 12px var(--ui-mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.monitor-mount-list td:nth-last-child(-n+2) { white-space: nowrap; }
+.monitor-mount-list meter { width: 5em; vertical-align: middle; }
+.metric-bars:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -1,5 +1,14 @@
 import type { Metrics, ProcessSample } from "./types";
 
+export function readingSummary(values: readonly number[]) {
+  const valid = values.filter(Number.isFinite);
+  return valid.length ? {
+    min: Math.min(...valid),
+    avg: valid.reduce((sum, value) => sum + value, 0) / valid.length,
+    latest: valid[valid.length - 1],
+  } : null;
+}
+
 export function networkRates(previous: Metrics | undefined, current: Metrics) {
   if (!previous || current.hostname !== previous.hostname) return null;
   const seconds = Number(current.uptime) - Number(previous.uptime);

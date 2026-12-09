@@ -18,6 +18,15 @@ export async function exerciseTabReordering({ page, expect, fixture, paletteActi
   const initial = await order();
   assert.equal(new Set(initial).size, 8);
   assert(initial.every(Boolean));
+  await page.getByRole("button", {name:"Switch terminal tab",exact:true}).click();
+  const search = page.getByRole("searchbox", {name:"Search open sessions"});
+  await expect(search).toBeFocused();
+  await search.fill("no such session");
+  await expect(page.getByText("No matching sessions.")).toBeVisible();
+  await search.fill(await tab(initial[3]).getAttribute("aria-label"));
+  await search.press("Enter");
+  await expect.poll(selected).toBe(initial[3]);
+  await expect(page.locator('.terminal-pane[data-session-id="'+initial[3]+'"] .xterm-helper-textarea')).toBeFocused();
   await tab(initial[0]).click();
   await expect.poll(selected).toBe(initial[0]);
   const baseline = await page.evaluate(() => {

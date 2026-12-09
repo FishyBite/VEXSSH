@@ -7,6 +7,10 @@ pub(super) const REQUIRED: &str = "A password is required for this saved databas
 fn vault_id(profile: &Value) -> Result<String, String> {
     let workspace = required(profile, "workspaceId")?;
     let profile_id = required(profile, "profileId")?;
+    stored_password_id(workspace, profile_id)
+}
+
+pub(crate) fn stored_password_id(workspace: &str, profile_id: &str) -> Result<String, String> {
     let identity = serde_json::to_vec(&(workspace, profile_id)).map_err(|e| e.to_string())?;
     Ok(format!("db:{:x}", Sha256::digest(identity)))
 }

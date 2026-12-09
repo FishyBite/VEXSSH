@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useState, type ReactElement } from "react";
+import { Fragment, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import {
+  List, LayoutGrid,
   Server,
   Cable,
   Database,
@@ -46,6 +47,7 @@ import { HostMark } from "./HostIdentity";
 import { RdpCard, RdpProfileDialog } from "./RdpProfile";
 import { SshConfigImport } from "./SshConfigImportDialog";
 import "./host-filter.css";
+import { applyHostChanges, type HostChange } from "./hostChanges";
 import { useHostActivity } from "./hostActivity";
 type Props = {
   config: Config;
@@ -101,13 +103,22 @@ export function Hosts({
   const [deletingGroup, setDeletingGroup] = useState<
     Config["groups"][number] | null
   >(null);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selectedIds, setSelected] = useState<string[]>([]);
+  const [bulkAction, setBulkAction] = useState<HostChange["kind"] | null>(null);
+  const [bulkValue, setBulkValue] = useState("");
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkError, setBulkError] = useState("");
+  const list = config.settings.hostView === "list";
+  const rowInfo = (at?: string, environment?: ReactNode, group?: string) =>
+    list ? { lastConnected: clockDate(at), environment, group } : undefined;
+  const editButton = (name: string, edit: () => void) =>
+    <IconButton label={`Edit ${name}`} onClick={edit}><Pencil size={14}/></IconButton>;
   const [bulkDelete, setBulkDelete] = useState(false);
   useEffect(() => {
     setGroup("");
     setEnvironmentFilter(""); setTagFilter(""); setClosedGroups([]);
-    setSelected([]);
-  }, [workspace]);
+    setSelected([]); setBulkAction(null);
+  }, [workspace, view]);
   useEffect(() => {
     if (editRequest > 0) {
       setEditor(null);
@@ -132,6 +143,8 @@ export function Hosts({
       (!group || h.groupId === group) && (!environmentFilter || h.environmentLabel === environmentFilter) &&
       (!tagFilter || h.tags.includes(tagFilter)),
   );
+  const visibleIds = new Set(hosts.map(h => h.id));
+  const selected = selectedIds.filter(id => visibleIds.has(id));
   const groups = config.groups.filter((g) => g.workspaceId === workspace);
   const showProfiles = view === "Hosts" && !group && !tagFilter;
   const desktops = showProfiles && !environmentFilter ? (config.rdpProfiles ?? []).filter(profile =>
@@ -277,6 +290,12 @@ export function Hosts({
           <option value="name">Name A–Z</option><option value="added">Recently added</option>
         </select>
         <Button aria-pressed={grouped} onClick={() => setGrouped(!grouped)}><FolderTreeIcon size={14}/>Group sections</Button>
+        <div className="host-view-switch" role="group" aria-label="Hosts view">
+          {(["cards", "list"] as const).map(mode => <Button key={mode} aria-pressed={list === (mode === "list")}
+            onClick={() => void save({...config, settings: {...config.settings, hostView: mode}}).catch(e => notify(message(e), true))}>
+            {mode === "list" ? <List size={15}/> : <LayoutGrid size={15}/>} {mode === "list" ? "List" : "Cards"}
+          </Button>)}
+        </div>
         <span className="result-count">
           {hostCount} {hostCount === 1 ? "host" : "hosts"}
         </span>
@@ -291,6 +310,9 @@ export function Hosts({
         <div className="selection-bar">
           <span>{selected.length} selected</span>
           <Button onClick={() => setSelected([])}>Clear</Button>
+          {(["group", "tag", "environment"] as const).map(kind =>
+            <Button key={kind} onClick={() => { setBulkValue(""); setBulkError(""); setBulkAction(kind); }}>
+              {bulkLabels[kind]}</Button>)}
           <Button variant="danger" onClick={() => setBulkDelete(true)}>
             Delete selected
           </Button>
@@ -323,7 +345,7 @@ export function Hosts({
           }
         />
       ) : (
-        <div className="connections-grid" aria-label="Saved hosts">
+        <HostCollection list={list}>
           {arrangeCards([
           ...hosts.map((h) => {
             const connected = sessions.some(s => s.hostId === h.id && s.status === "connected");
@@ -337,6 +359,10 @@ export function Hosts({
               details={<><EnvironmentBadge value={h.environmentLabel} />{groupName && <span>{groupName}</span>}
                 {h.tags.slice(0, 2).map(t => <span key={t}>{t}</span>)}
                 {view === "Recent" && <span>{clockDate(h.lastConnected)}</span>}</>}
+              row={rowInfo(h.lastConnected, h.environmentLabel && <EnvironmentBadge value={h.environmentLabel}/>, groupName)}
+              quickActions={<><IconButton label={`${h.favorite ? "Unstar" : "Star"} ${h.name}`} aria-pressed={h.favorite}
+                onClick={() => void update({...h, favorite: !h.favorite}).catch(e => notify(message(e), true))}>
+                <Star size={14} fill={h.favorite ? "currentColor" : "none"}/></IconButton>{editButton(h.name, () => setEditor(h))}</>}
               active={selected.includes(h.id)}
               selectControl={selected.length > 0 && <label className="connection-select"><input type="checkbox" aria-label={`Select ${h.name}`}
                 checked={selected.includes(h.id)} onChange={() => setSelected(ids => ids.includes(h.id) ? ids.filter(id => id !== h.id) : [...ids,h.id])} /></label>}
@@ -388,24 +414,28 @@ export function Hosts({
                     </DropdownMenu.Item>
               </>} /> };
           }),
-          ...desktops.map(profile => ({profile: {...profile, lastConnected:activity.get("rdp:" + profile.id)}, card: <RdpCard key={"rdp-" + profile.id} profile={profile}
+          ...desktops.map(profile => ({profile: {...profile, lastConnected:activity.get("rdp:" + profile.id)}, card: <RdpCard key={"rdp-" + profile.id} profile={profile} row={rowInfo(activity.get("rdp:" + profile.id))}
             onConnect={() => connectDesktop(profile)} onEdit={() => setDesktopEditor(profile)}
             onDelete={() => setDeletingDesktop(profile)}/> })),
           ...serial.map(profile => ({profile: {...profile, lastConnected:activity.get("serial:" + profile.id)}, card: <ConnectionCard key={"serial-" + profile.id} name={profile.name}
             label={"Connect to " + profile.name} address={profile.port || "Choose port at connect"}
+            row={rowInfo(activity.get("serial:" + profile.id))}
+            quickActions={editButton(profile.name, () => openSerial({action:"edit", profile:profile.id}))}
             icon={<Cable size={20}/>} method={`Serial · ${profile.baud} bps · ${serialFraming(profile)}`}
             onOpen={() => openSerial({action:"connect", profile:profile.id})}
             actions={<ProfileMenu profile={profile.id} onAction={openSerial}/>} /> })),
           ...databases.map(profile => ({profile: {...profile, lastConnected:activity.get("db:" + profile.id)}, card: <ConnectionCard key={"db-" + profile.id} name={profile.name}
             label={"Connect to " + profile.name} address={databaseAddress(profile)}
+            row={rowInfo(activity.get("db:" + profile.id), profile.production && <EnvironmentBadge value="production"/>)}
+            quickActions={editButton(profile.name, () => openDatabase({action:"edit", profile:profile.id}))}
             icon={<Database size={20}/>} method={presetFor(profile).title}
             details={<>{profile.viaSsh && <span>SSH tunnel</span>}{profile.readOnly && <span>Read only</span>}
               {profile.production && <span className="environment-badge env-production">Production</span>}</>}
             onOpen={() => openDatabase({action:"connect", profile:profile.id})}
             actions={<ProfileMenu profile={profile.id} onAction={openDatabase}/>} /> })),
-          ], sort, grouped, groups, closedGroups, id => setClosedGroups(current =>
+          ], sort, grouped, groups, closedGroups, list, id => setClosedGroups(current =>
             current.includes(id) ? current.filter(item => item !== id) : [...current, id]))}
-        </div>
+        </HostCollection>
       )}
       {desktopEditor !== undefined && <RdpProfileDialog workspace={workspace} config={config} profile={desktopEditor}
         save={save} onConnect={connectDesktop} onClose={() => setDesktopEditor(undefined)}/>}
@@ -478,17 +508,40 @@ export function Hosts({
           });
         }}
       />
+      <Modal open={!!bulkAction} title={bulkAction ? bulkLabels[bulkAction] : "Update hosts"}
+        description={`Apply to ${selected.length} selected SSH hosts.`} onOpenChange={v => { if (!v && !bulkSaving) setBulkAction(null); }}>
+        <form onSubmit={async e => {
+          e.preventDefault();
+          if (!bulkAction || bulkSaving) return;
+          setBulkSaving(true); setBulkError("");
+          try {
+            await save(applyHostChanges(config, workspace, selected, {kind:bulkAction, value:bulkValue}));
+            setSelected([]); setBulkAction(null);
+          } catch (error) { setBulkError(message(error)); }
+          finally { setBulkSaving(false); }
+        }}>
+          <div className="modal-body"><Field label={bulkAction === "tag" ? "Tag" : bulkAction === "group" ? "Group" : "Environment"}>
+            {bulkAction === "tag" ? <input required autoFocus value={bulkValue} onChange={e => setBulkValue(e.target.value)}/> :
+              <select autoFocus value={bulkValue} onChange={e => setBulkValue(e.target.value)}>
+                <option value="">{bulkAction === "group" ? "Ungrouped" : "No environment"}</option>
+                {bulkAction === "group" ? groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>) :
+                  Object.entries(environmentNames).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>}
+          </Field><ErrorBox error={bulkError}/></div>
+          <footer className="modal-footer"><Button type="button" disabled={bulkSaving} onClick={() => setBulkAction(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={bulkSaving || (bulkAction === "tag" && !bulkValue.trim())}>Apply</Button></footer>
+        </form></Modal>
       <Confirm
         open={bulkDelete}
         title="Delete selected hosts?"
-        description={`Remove ${selected.length} saved hosts from your configuration.`}
+        description={`Remove ${selected.length} saved hosts from this workspace? ${hosts.filter(h => selected.includes(h.id)).map(h => h.name).join(", ")}`}
         danger
         confirmLabel="Delete hosts"
         onClose={() => setBulkDelete(false)}
         onConfirm={async () => {
           await save({
             ...config,
-            hosts: config.hosts.filter((h) => !selected.includes(h.id)),
+            hosts: config.hosts.filter(h => h.workspaceId !== workspace || !selected.includes(h.id)),
           });
           setSelected([]);
         }}
@@ -541,8 +594,16 @@ export function Hosts({
     </section>
   );
 }
+const bulkLabels = {group: "Move to group", tag: "Add tag", environment: "Set environment"};
+function HostCollection({list, children}: {list: boolean; children: ReactNode}) {
+  if (!list) return <div className="connections-grid" aria-label="Saved hosts">{children}</div>;
+  return <div className="host-table-scroll"><table className="host-table" aria-label="Saved hosts">
+    <thead><tr>{["Name", "Address", "Environment", "Group", "Last connected", "Quick actions"].map(label =>
+      <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>{children}</tbody>
+  </table></div>;
+}
 function arrangeCards(cards: {profile: {name: string; groupId?: string; lastConnected?: string; createdAt?: string}; card: ReactElement}[],
-  sort: string, grouped: boolean, groups: Config["groups"], closed: string[], toggle: (id: string) => void) {
+  sort: string, grouped: boolean, groups: Config["groups"], closed: string[], list: boolean, toggle: (id: string) => void) {
   if (sort === "added") cards.reverse();
   if (sort === "name") cards.sort((a, b) => a.profile.name.localeCompare(b.profile.name, undefined, {numeric:true}));
   if (sort === "recent" || sort === "added") {
@@ -556,8 +617,9 @@ function arrangeCards(cards: {profile: {name: string; groupId?: string; lastConn
   return [...groups, { id: "", name: "Ungrouped" }].map(group => {
     const items = sections.get(group.id)!;
     if (!items.length) return null;
-    return <Fragment key={group.id}><button type="button" className="host-group-heading" aria-expanded={!closed.includes(group.id)}
-      onClick={() => toggle(group.id)}><ChevronDown size={15}/>{group.name} <small>{items.length}</small></button>
+    const heading = <button type="button" className="host-group-heading" aria-expanded={!closed.includes(group.id)}
+      onClick={() => toggle(group.id)}><ChevronDown size={15}/>{group.name} <small>{items.length}</small></button>;
+    return <Fragment key={group.id}>{list ? <tr><th colSpan={6}>{heading}</th></tr> : heading}
       {!closed.includes(group.id) && items.map(c => c.card)}</Fragment>;
   });
 }

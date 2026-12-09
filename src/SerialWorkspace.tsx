@@ -52,6 +52,11 @@ export default function SerialWorkspace({
   const saved = profiles.filter((p) => p.workspaceId === workspace);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeByWorkspace, setActiveByWorkspace] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const available = new Set(config.workspaces.map(w => w.id));
+    setSessions(items => items.some(item => !available.has(item.profile.workspaceId))
+      ? items.filter(item => available.has(item.profile.workspaceId)) : items);
+  }, [config.workspaces]);
   function selectSession(id: string) {
     setActiveByWorkspace((previous) => ({ ...previous, [workspace]: id }));
   }

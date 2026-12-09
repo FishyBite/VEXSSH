@@ -3,7 +3,13 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
 export async function exerciseEnhancements({ page, expect, fixture, paletteAction }) {
-  const nav = (name) => page.locator(".sidebar").getByRole("button", { name, exact: true });
+  async function navigate(name) {
+    const target = page.locator(".sidebar").getByRole("button", { name, exact:true });
+    const reveal = page.getByRole("button", {name:"Sidebar", exact:true});
+    await target.or(reveal).first().waitFor({state:"visible"});
+    if (!await target.isVisible() && await reveal.isVisible()) await reveal.click();
+    await target.click();
+  }
   const workspace = () => page.evaluate(() => JSON.parse(localStorage.getItem("vexssh.workspace.v1")));
   const tabIds = () => page.locator(".session-tab").evaluateAll((tabs) => tabs.map((tab) => tab.dataset.sessionId));
   const tab = (id) => page.locator(`.session-tab[data-session-id="${id}"] [role="tab"]`);
@@ -21,7 +27,9 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
     await page.getByRole("menuitem", { name, exact: true }).click();
   }
   async function appearance(keyboard = false) {
-    await page.getByRole("button", { name: "More terminal actions", exact: true }).click();
+    const more = page.getByRole("button", {name:"More terminal actions", exact:true});
+    if (!await more.isVisible()) await page.getByRole("button", {name:"Terminal tools", exact:true}).click();
+    await more.click();
     if (keyboard) {
       await page.getByRole("menuitem", { name: /^Appearance/ }).focus();
       await page.keyboard.press("ArrowRight");
@@ -40,7 +48,7 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
     return value.tabs.find((item) => item.tabId === value.activeTabId);
   };
 
-  await nav("Terminal").click();
+  await navigate("Terminal");
   const originalId = (await tabIds())[0];
   await rename(originalId, "Persisted console");
   await tab(originalId).click({ button: "right" });
@@ -122,7 +130,7 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
   assert.equal((await actions()).filter((action) => action === "ssh_disconnect").length, disconnectsBefore + 1);
 
   await page.getByRole("button", {name:"Restore layout", exact:true}).click();
-  await nav("Hosts").click();
+  await navigate("Hosts");
   const row = page.locator(".connection-card").filter({ hasText: fixture.state_load.hosts[0].hostname });
   await row.getByRole("button", { name: `Actions for ${fixture.state_load.hosts[0].name}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit host", exact: true }).click();
@@ -131,11 +139,11 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
   await hostDialog.getByRole("button", { name: "Save host", exact: true }).click();
   await expect(hostDialog).not.toBeVisible();
   await expect(row.locator(".environment-badge")).toHaveText("Production");
-  await nav("Terminal").click();
+  await navigate("Terminal");
   await expect(page.locator(".session-tab .environment-badge")).toHaveText("Production");
   await page.getByRole("group", { name: "Session view" }).getByRole("button", { name: "SFTP", exact: true }).click();
   await expect(page.locator('[data-file-side="remote"] .environment-badge')).toHaveText("Production");
-  await nav("Terminal").click();
+  await navigate("Terminal");
   const newTab = page.getByRole("button", { name: "New terminal (Ctrl+Shift+T)", exact: true });
   await newTab.focus();
   await expect(page.getByRole("tooltip")).toContainText("New terminal");
@@ -183,7 +191,7 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
     await page.locator(".theme-options").getByRole("button", { name: theme[0].toUpperCase() + theme.slice(1), exact: true }).click();
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
-    await nav("Terminal").click();
+    await navigate("Terminal");
     await page.setViewportSize({ width: 760, height: 560 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const durations = await newTab.evaluate((button) => getComputedStyle(button).transitionDuration.split(",").map(parseFloat));
@@ -191,7 +199,7 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
     await page.screenshot({ path: resolve(capture, `desktop-enhancements-${theme}-760.png`) });
     await paletteAction("Open settings");
   }
-  await nav("Terminal").click();
+  await navigate("Terminal");
   assert.equal((await actions()).filter((action) => action === "ssh_write").length, 0);
   return {
     reloadPreservesTabIdsOrderNamesAndAppearance: true,

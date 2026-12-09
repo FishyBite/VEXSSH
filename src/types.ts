@@ -1,4 +1,4 @@
-import { viewShortcut, type ViewShortcut } from "./sessionShortcuts";
+import { viewShortcut, type ViewShortcut, type RightClickAction } from "./sessionShortcuts";
 import { validAppTheme, type AppTheme } from "./appThemes";
 import { validTerminalForeground, validTerminalPalette, type TerminalPaletteId } from "./terminalThemes";
 
@@ -63,9 +63,11 @@ export interface Snippet {
   favorite: boolean;
 }
 export interface Settings {
+  hostView?: "cards" | "list";
   uiDensity?: "comfortable" | "compact";
   uiAccent?: string;
   sessionViewShortcut?: ViewShortcut;
+  terminalRightClick?: RightClickAction;
   theme: AppTheme;
   terminalTheme: TerminalPaletteId;
   terminalForeground?: string;
@@ -188,6 +190,7 @@ export interface Metrics {
   cpu: number | null;
   ram: { used: number; total: number };
   disk: { used: number; total: number };
+  mounts?: { filesystem: string; mountPoint: string; total: number; used: number; percent: number }[];
   network: { rx: number; tx: number };
   processes: ProcessSample[];
 }
@@ -201,6 +204,7 @@ export interface ProcessSample {
 }
 export const defaultSettings: Settings = {
   sessionViewShortcut: "Ctrl+Shift+E",
+  terminalRightClick: "paste",
   theme: "dark",
   terminalTheme: "dark",
   followAppTheme: true,
@@ -283,6 +287,7 @@ export function normalizeConfig(value: Partial<Config>): Config {
         !value.settings?.terminalTheme || value.settings.terminalTheme === theme
       ),
       sessionViewShortcut: viewShortcut(value.settings?.sessionViewShortcut),
+      terminalRightClick: value.settings?.terminalRightClick === "menu" ? "menu" : "paste",
     },
   };
 }

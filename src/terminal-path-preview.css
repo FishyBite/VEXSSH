@@ -5,9 +5,7 @@
 }
 .terminal-path-preview .cm-scroller {
   overflow: auto;
-  font:
-    13px/1.65 Consolas,
-    monospace;
+  font: 13px/1.65 var(--ui-mono);
 }
 .terminal-path-preview .cm-gutters {
   color: var(--muted);
@@ -64,8 +62,8 @@
   padding: 10px;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  font: 13px/1.6 Consolas, monospace;
+  border-radius: var(--radius-sm);
+  font: 13px/1.6 var(--ui-mono);
 }
 @media (max-width: 600px) {
   .preview-difference { grid-template-columns: 1fr; }

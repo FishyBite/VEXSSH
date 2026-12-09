@@ -43,7 +43,8 @@ import type { Session, Config, Transfer } from "./types";
 import { message } from "./types";
 import { getTerminalTheme } from "./terminalThemes";
 import { applyTerminalFont } from "./applyTerminalFont";
-import { protectsKeyboardInput } from "./sessionShortcuts";
+import { protectsKeyboardInput, shouldPasteOnRightClick } from "./sessionShortcuts";
+import { TerminalTabSwitcher } from "./TerminalTabSwitcher";
 import { request, subscribe } from "./api";
 import { readClipboardText, writeClipboardText } from "./clipboard";
 import { editLibrary } from "./configLibraries";
@@ -424,14 +425,15 @@ export function TerminalWorkspace({
     setLayout((value) => ({ ...value, fullscreen: !value.fullscreen }));
     requestTerminalFocus(value => value + 1);
   }, []);
-  const changeSplit = (value: "none" | "horizontal" | "vertical") => {
+  const changeSplit = useCallback((value: "none" | "horizontal" | "vertical") => {
     setLayout((current) => ({
       ...current,
       split: value,
       primaryTabId: value === "none" ? "" : firstTab,
       secondaryTabId: value === "none" ? "" : secondTab,
     }));
-  };
+  }, [firstTab, secondTab, setLayout]);
+  const toggleCommandBar = () => setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
   const beginRename = (session: Session) => {
     setRenaming(session);
     setName(session.name);
@@ -491,6 +493,31 @@ export function TerminalWorkspace({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [visible, mixed, workspaceShown, immersive, windowFullscreen, toggleFullscreen]);
+  const canBroadcast = sessions.filter(s => s.status === "connected").length >= 2;
+  const canSplit = !!pair;
+  useEffect(() => {
+    if (!visible || activeMode !== "Terminal" || !focused) return;
+    const onToolShortcut = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || !event.shiftKey || !canFocusShell()) return;
+      const key = event.key.toUpperCase();
+      const composer = document.getElementById("command-" + active);
+      const insideComposer = key === "J" && event.target === composer && composerVisible;
+      if (insideComposer ? event.isComposing || event.altKey || event.metaKey || event.defaultPrevented : protectsKeyboardInput(event)) return;
+      if (key !== "J" && !(key === "D" && canSplit) && !(key === "B" && canBroadcast)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (key === "D") changeSplit(split === "none" ? "vertical" : "none");
+      if (key === "B") setPickingBroadcast(true);
+      if (key === "J") {
+        setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
+        if (composerVisible) requestTerminalFocus(n => n + 1);
+        else requestAnimationFrame(() => composer?.focus());
+      }
+    };
+    window.addEventListener("keydown", onToolShortcut, true);
+    return () => window.removeEventListener("keydown", onToolShortcut, true);
+  }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, setLayout]);
   return (
     <div
       className={`terminal-workspace ${workspaceShown ? "is-visible" : ""} ${!mixed && (filesVisible || databaseVisible) ? "files-mode" : ""}`}
@@ -684,6 +711,12 @@ export function TerminalWorkspace({
             </div>
           )}
         </div>
+        <TerminalTabSwitcher sessions={sessions} hosts={config.hosts} active={active} strip={tabReorder.stripRef}
+          filtered={groupedSessions.length < sessions.length} select={id => {
+            if (!groupedSessions.some(item => item.id === id)) setGroup("");
+            setActive(id);
+            if (visible) requestTerminalFocus(value => value + 1);
+          }}/>
         <SessionViewSwitch
           files={filesVisible}
           database={databaseVisible}
@@ -809,6 +842,7 @@ export function TerminalWorkspace({
                     <Button
                       variant="ghost"
                       aria-label="Split terminal"
+                      title="Toggle side-by-side split (Ctrl+Shift+D)"
                       disabled={!pair}
                     >
                       <Columns2 size={15} />
@@ -864,15 +898,9 @@ export function TerminalWorkspace({
                   className="command-toggle"
                   aria-expanded={composerVisible}
                   aria-controls={`command-composer-${active}`}
-                  onClick={() =>
-                    setLayout((value) => ({
-                      ...value,
-                      composerVisible: !value.composerVisible,
-                    }))
-                  }
-                  title={
-                    composerVisible ? "Hide command bar" : "Show command bar"
-                  }
+                  onClick={toggleCommandBar}
+                  title={(composerVisible ? "Hide command bar" : "Show command bar") + " (Ctrl+Shift+J)"}
+                  aria-keyshortcuts="Control+Shift+J"
                 >
                   <TerminalSquare size={15} />
                   <span>Command</span>
@@ -992,7 +1020,7 @@ export function TerminalWorkspace({
                           </DropdownMenu.SubContent>
                         </DropdownMenu.Portal>
                       </DropdownMenu.Sub>
-                      <DropdownMenu.Item disabled={sessions.filter(s=>s.status === "connected").length < 2} onSelect={()=>setPickingBroadcast(true)}>
+                      <DropdownMenu.Item disabled={!canBroadcast} aria-keyshortcuts="Control+Shift+B" onSelect={()=>setPickingBroadcast(true)}>
                         <Radio size={15}/>Broadcast input…
                       </DropdownMenu.Item>
                       <DropdownMenu.Item disabled={focused.status !== "connected"} onSelect={()=>void capture.toggle(focused)}>
@@ -1881,8 +1909,7 @@ function TerminalPane({
           if (!hasTerminal) return;
           event.preventDefault();
           event.stopPropagation();
-          const shouldPaste = rightMouseDown.current && event.button === 2 &&
-            !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+          const shouldPaste = shouldPasteOnRightClick(settings.terminalRightClick, rightMouseDown.current, event);
           rightMouseDown.current = false;
           const terminal = term.current;
           terminal?.focus();

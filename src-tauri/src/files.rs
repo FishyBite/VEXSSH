@@ -1,4 +1,5 @@
 use crate::AppState;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use ssh2::{FileStat, OpenFlags, OpenType, RenameFlags, Session, Sftp};
@@ -10,6 +11,40 @@ use std::{
 };
 
 pub const EDIT_LIMIT: u64 = 4 * 1024 * 1024;
+const IMAGE_LIMIT: u64 = 4 * 1024 * 1024;
+
+fn image_preview<R: Read>(
+    path: &Path,
+    size: Option<u64>,
+    open: impl FnOnce() -> Result<R, String>,
+) -> Result<Value, String> {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => return Err("Unsupported image type".into()),
+    };
+    let too_large = "Image preview supports files up to 4 MiB.";
+    if size.is_some_and(|n| n > IMAGE_LIMIT) {
+        return Err(too_large.into());
+    }
+    let mut bytes = Vec::new();
+    open()?
+        .take(IMAGE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        return Err(too_large.into());
+    }
+    Ok(json!({"mime": mime, "base64": STANDARD.encode(bytes)}))
+}
 
 pub fn text<'a>(payload: &'a Value, key: &str) -> Result<&'a str, String> {
     payload
@@ -422,6 +457,15 @@ fn local_action(action: &str, payload: &Value, path: &Path) -> Result<Value, Str
     match action {
         "file_list" => list_local(path),
         "file_read" => editor_result(&path.to_string_lossy(), local_bytes(path)?),
+        "file_preview_image" => {
+            let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+            if !meta.is_file() {
+                return Err("Choose a regular image file".into());
+            }
+            image_preview(path, Some(meta.len()), || {
+                fs::File::open(path).map_err(|e| e.to_string())
+            })
+        }
         "file_save" => {
             let content = payload["content"]
                 .as_str()
@@ -543,6 +587,12 @@ pub fn dispatch(
             Ok(json!({"path":parent,"entries":entries,"skipped":skipped}))
         }
         "file_read" => editor_result(path_text, remote_bytes(&sftp, path)?),
+        "file_preview_image" => {
+            let stat = remote_regular(&sftp, path)?;
+            image_preview(path, stat.size, || {
+                sftp.open(path).map_err(|e| e.to_string())
+            })
+        }
         "file_save" => {
             let content = payload["content"]
                 .as_str()
@@ -611,6 +661,20 @@ pub fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_preview_bounds_unknown_or_growing_files_and_restricts_mime() {
+        let path = Path::new("screenshot.PNG");
+        assert!(
+            image_preview(path, Some(IMAGE_LIMIT + 1), || -> Result<&[u8], String> {
+                panic!("should not open oversized files")
+            })
+            .is_err()
+        );
+        assert!(image_preview(path, None, || Ok(std::io::repeat(0))).is_err());
+        assert!(image_preview(Path::new("page.html"), None, || Ok(&b"page"[..])).is_err());
+        let result = image_preview(path, None, || Ok(&b"\0\xff"[..])).unwrap();
+        assert_eq!(result, json!({"mime":"image/png","base64":"AP8="}));
+    }
     #[test]
     fn sftp_extension_parser_bounds_untrusted_lengths() {
         assert!(receive_packet(&mut &0u32.to_be_bytes()[..]).is_err());

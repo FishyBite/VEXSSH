@@ -23,9 +23,14 @@ const historyStatuses = new Set(["completed", "failed", "cancelled", "skipped"])
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
+function retryable(status: string) {
+  return status === "failed" || status === "cancelled";
+}
+
 function matchesStatus(item: Transfer, filter: typeof statusFilters[number]) {
   if (filter === "All") return true;
   if (filter === "Active") return activeStatuses.has(item.status);
+  if (filter === "Failed") return retryable(item.status);
   return item.status === filter.toLowerCase();
 }
 
@@ -59,7 +64,7 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: {
   const {status, direction} = item;
   const active = activeStatuses.has(status);
   const completed = status === "completed";
-  const retryable = status === "failed" || status === "cancelled";
+  const canRetry = retryable(status);
   const destination = actualDestination(item);
   const filename = item.source.split(/[\\/]/).filter(Boolean).at(-1) || item.source;
   const date = transferTime(item) ? new Date(transferTime(item)) : null;
@@ -98,8 +103,8 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: {
           {direction !== "relay" && actionButton("Open local folder", "transfer_open_folder", FolderOpen)}
           {actionButton("Copy remote path", "copy", Copy)}
           {completed && actionButton("Re-transfer", "transfer_retransfer", RotateCcw)}
-          {retryable && item.resumable && actionButton("Resume", "transfer_resume", Play)}
-          {retryable && actionButton(item.resumable ? "Restart" : "Retry", "transfer_retry", RotateCcw)}
+          {canRetry && item.resumable && actionButton("Resume", "transfer_resume", Play)}
+          {canRetry && actionButton(item.resumable ? "Restart" : "Retry", "transfer_retry", RotateCcw)}
           {active && actionButton("Cancel transfer", "transfer_cancel", X)}
           {historyStatuses.has(status) && actionButton("Remove from list", "transfer_remove", Trash2)}
         </div>
@@ -136,6 +141,7 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
   const [rotation, setRotation] = useState(0);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const pending = useRef(new Set<string>());
+  const [retrying, setRetrying] = useState(false);
   const [clearIds, setClearIds] = useState<string[]>([]);
   const conflicts = useConflictReview(transfers, true, refresh);
   const needle = search.trim().toLowerCase();
@@ -144,6 +150,7 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
       .some(value => value?.toLowerCase().includes(needle))));
   const shown = matches.filter(item => matchesStatus(item, status)).sort((a,b) => transferTime(b) - transferTime(a));
   const completed = shown.filter(item => item.status === "completed");
+  const failed = shown.filter(item => retryable(item.status));
   const filtered = !!needle || direction !== "all" || status !== "All";
   const today = dateFormat.format(new Date());
   const groups = new Map<string, Transfer[]>();
@@ -153,6 +160,37 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
     if (group) group.push(item); else groups.set(key, [item]);
   }
   function reset() { setSearch(""); setDirection("all"); setStatus("All"); }
+
+  async function retryFailed() {
+    const items = failed.filter(item => !pending.current.has(item.id));
+    if (!items.length || retrying) return;
+    for (const item of items) pending.current.add(item.id);
+    setBusyIds(new Set(pending.current));
+    setRetrying(true);
+    let queued = 0;
+    let firstError = "";
+    try {
+      for (const item of items) {
+        try {
+          // Preserve any resumable SFTP partial. The backend checks the original server binding.
+          await request(item.resumable ? "transfer_resume" : "transfer_retry", {
+            id: item.id, ...(item.direction !== "relay" && sessionId ? {preferredSessionId: sessionId} : {}),
+          });
+          queued++;
+        } catch (reason) {
+          if (!firstError) firstError = message(reason);
+        }
+      }
+      notify(`Queued ${queued} of ${items.length} transfers.${firstError ? " " + firstError : ""}`, queued !== items.length);
+      await refresh();
+    } catch (reason) {
+      notify(message(reason), true);
+    } finally {
+      for (const item of items) pending.current.delete(item.id);
+      setBusyIds(new Set(pending.current));
+      setRetrying(false);
+    }
+  }
 
   async function reload() {
     if (refreshing) return;
@@ -206,6 +244,10 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
         </label>
         <div className="transfer-history-actions">
           <span aria-live="polite">{shown.length}{filtered && ` of ${transfers.length}`} {transfers.length === 1 ? "transfer" : "transfers"}</span>
+          {failed.length > 0 && <Button variant="ghost" busy={retrying} disabled={failed.every(item => busyIds.has(item.id))}
+            title="Retry failed and cancelled transfers in this view, resuming partial files when possible" onClick={() => void retryFailed()}>
+            <RotateCcw size={14} aria-hidden="true"/>Retry all failed
+          </Button>}
           <Button variant="ghost" disabled={!completed.length} onClick={() => setClearIds(completed.map(item => item.id))}>
             <Trash2 size={14} aria-hidden="true"/>Clear completed
           </Button>

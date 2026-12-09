@@ -29,6 +29,44 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   assert(fit.fits && fit.body === fit.viewport && fit.content <= fit.main && fit.columns >= 2, JSON.stringify(fit));
   if (directory) await page.screenshot({path:resolve(directory,"vexssh-hosts-dark.png"),animations:"disabled"});
 
+  const initialWorkspace = fixture.state_load.workspaces[0].name;
+  const status = page.locator(".workspace-indicator");
+  await expect(status).toContainText(initialWorkspace);
+  await sidebar.getByRole("button", {name:"Create workspace", exact:true}).click();
+  let dialog = page.getByRole("dialog", {name:"Create workspace"});
+  await dialog.getByLabel("Workspace name").fill("Support");
+  await dialog.getByRole("button", {name:"Create workspace"}).click();
+  await expect(status).toContainText("Support");
+  const actions = sidebar.getByRole("button", {name:"Workspace actions"});
+  await actions.click();
+  await page.getByRole("menuitem", {name:"Rename workspace"}).click();
+  dialog = page.getByRole("dialog", {name:"Rename workspace"});
+  await dialog.getByLabel("Workspace name").fill("Support West");
+  await dialog.getByRole("button", {name:"Save name"}).click();
+  await expect(status).toContainText("Support West");
+  await actions.click();
+  await page.getByRole("menuitem", {name:"Delete workspace"}).click();
+  dialog = page.getByRole("dialog", {name:"Delete workspace?"});
+  await dialog.getByRole("button", {name:"Cancel"}).click();
+  await expect(status).toContainText("Support West");
+  await actions.click();
+  await page.getByRole("menuitem", {name:"Delete workspace"}).click();
+  await dialog.getByRole("button", {name:"Delete workspace"}).click();
+  await expect(status).toContainText(initialWorkspace);
+
+  await page.getByRole("button", {name:"List", exact:true}).click();
+  const table = page.getByRole("table", {name:"Saved hosts"});
+  await expect(table.getByRole("columnheader", {name:"Last connected"})).toBeVisible();
+  await table.getByRole("button", {name:"Edit " + first.name}).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", {name:"Edit host"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => fixture.config.settings.hostView)).toBe("list");
+  await nav("Favorites").click();
+  await nav("Hosts").click();
+  await expect(table).toBeVisible();
+  await page.getByRole("button", {name:"Cards", exact:true}).click();
+
   await open(second.name).focus();
   await page.keyboard.press("Tab");
   await expect(menu(second.name)).toBeFocused();
@@ -45,6 +83,13 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   await expect(checkbox(second.name)).toBeChecked();
   await checkbox(first.name).press("Space");
   await expect(page.locator(".selection-bar")).toContainText("2 selected");
+  await page.getByRole("button",{name:"Add tag",exact:true}).click();
+  dialog = page.getByRole("dialog", {name:"Add tag"});
+  await dialog.getByLabel("Tag", {exact:true}).fill("ops");
+  await dialog.getByRole("button", {name:"Apply"}).click();
+  await expect.poll(() => page.evaluate(() => fixture.config.hosts.filter(h => h.tags.includes("ops")).length)).toBeGreaterThanOrEqual(2);
+  await menu(second.name).press("Enter");
+  await page.getByRole("menuitem",{name:"Select host"}).press("Enter");
   await page.getByRole("button",{name:"Clear",exact:true}).press("Enter");
   await expect(page.locator(".selection-bar")).toHaveCount(0);
   await menu(second.name).press("Enter");
