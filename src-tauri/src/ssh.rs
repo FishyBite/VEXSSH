@@ -1186,6 +1186,9 @@ mod live_tests {
         let path = std::env::var("VEXSSH_TEST_CONNECTION").unwrap();
         let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(fixture["hostname"], "127.0.0.1");
+        let expected_algorithm = fixture["identityAlgorithm"]
+            .as_str()
+            .unwrap_or("ssh-ed25519");
         let directory =
             std::env::temp_dir().join(format!("vexssh-file-key-{}", uuid::Uuid::new_v4()));
         let state = AppState::new(directory.clone()).unwrap();
@@ -1208,7 +1211,7 @@ mod live_tests {
         .unwrap();
         assert_eq!(
             inspection,
-            json!({"encrypted":true,"algorithm":"ssh-ed25519"})
+            json!({"encrypted":true,"algorithm":expected_algorithm})
         );
         assert!(challenge(open_configured(
             &state,
@@ -1269,11 +1272,13 @@ mod live_tests {
         assert_eq!(
             security::dispatch(&state, "identity_inspect", json!({"keyId":imported["id"]}))
                 .unwrap(),
-            json!({"encrypted":true,"algorithm":"ssh-ed25519"})
+            json!({"encrypted":true,"algorithm":expected_algorithm})
         );
-        let unauthorized =
-            ssh_key::PrivateKey::random(&mut rand::rngs::OsRng, ssh_key::Algorithm::Ed25519)
-                .unwrap();
+        let unauthorized = ssh_key::PrivateKey::random(
+            &mut ssh_key::rand_core::UnwrapErr(ssh_key::getrandom::SysRng),
+            ssh_key::Algorithm::Ed25519,
+        )
+        .unwrap();
         let unauthorized_path = directory.join("unauthorized-key");
         std::fs::write(
             &unauthorized_path,

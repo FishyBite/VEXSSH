@@ -6,7 +6,9 @@ use aes_gcm::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rand::RngCore;
 use serde_json::{json, Value};
-use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
+use ssh_key::{
+    getrandom::SysRng, rand_core::UnwrapErr, Algorithm, HashAlg, LineEnding, PrivateKey,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
@@ -260,7 +262,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
                     "ed25519" => Algorithm::Ed25519,
                     _ => return Err("Choose Ed25519 or RSA".into()),
                 };
-                PrivateKey::random(&mut rand::rngs::OsRng, algorithm).map_err(|e| e.to_string())?
+                PrivateKey::random(&mut UnwrapErr(SysRng), algorithm).map_err(|e| e.to_string())?
             };
             key.set_comment(name);
             let public_key = key.public_key().to_openssh().map_err(|e| e.to_string())?;
@@ -268,7 +270,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let algorithm = key.algorithm().to_string();
             if let Some(passphrase) = passphrase {
                 key = key
-                    .encrypt(&mut rand::rngs::OsRng, passphrase)
+                    .encrypt(&mut SysRng, passphrase)
                     .map_err(|e| e.to_string())?;
             }
             let private_key = key.to_openssh(LineEnding::LF).map_err(|e| e.to_string())?;
@@ -767,7 +769,7 @@ mod tests {
     }
     #[test]
     fn valid_openssh_and_utf8_bom_preserve_the_key() {
-        let key = PrivateKey::random(&mut rand::rngs::OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let encoded = key.to_openssh(LineEnding::LF).unwrap();
         let original = parse_identity(encoded.as_bytes()).unwrap();
         let with_bom = [&[0xef, 0xbb, 0xbf][..], encoded.as_bytes()].concat();

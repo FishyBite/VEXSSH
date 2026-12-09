@@ -84,10 +84,14 @@ $changes
 See [CHANGELOG.md](https://github.com/$env:GH_REPO/blob/$Tag/CHANGELOG.md) for changes.
 "@
     $notesFile = Join-Path ([IO.Path]::GetTempPath()) ('vexssh-release-' + [guid]::NewGuid().ToString('N') + '.md')
-    Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
-    $flags = if ($version.Contains('-')) { @('--prerelease', '--latest=false') } else { @('--latest') }
-    gh release create $Tag --verify-tag --draft --title "VEXSSH $version" --notes-file $notesFile @flags
-    if ($LASTEXITCODE -ne 0) { throw 'GitHub could not create the release draft.' }
+    try {
+        Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+        [string[]]$flags = if ($version.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
+        gh release create $Tag --verify-tag --draft --title "VEXSSH $version" --notes-file $notesFile @flags
+        if ($LASTEXITCODE -ne 0) { throw 'GitHub could not create the release draft.' }
+    } finally {
+        if (Test-Path -LiteralPath $notesFile) { Remove-Item -LiteralPath $notesFile }
+    }
     $release = @(Get-ReleaseJson 'releases?per_page=100') | Where-Object tag_name -CEQ $Tag | Select-Object -First 1
     if ($null -eq $release) { throw 'Could not find the new release draft.' }
 }
@@ -108,7 +112,7 @@ foreach ($file in $paths.Keys | Sort-Object) {
 
 if ($release.draft) {
     Confirm-TagCommit
-    $flags = if ($version.Contains('-')) { @('--prerelease', '--latest=false') } else { @('--prerelease=false', '--latest') }
+    [string[]]$flags = if ($version.Contains('-')) { '--prerelease', '--latest=false' } else { '--prerelease=false', '--latest' }
     gh release edit $Tag --verify-tag --draft=false @flags
     if ($LASTEXITCODE -ne 0) { throw 'GitHub could not publish the verified draft.' }
 }
