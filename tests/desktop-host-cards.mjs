@@ -14,6 +14,8 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   await nav("Hosts").click();
   await expect(nav("Hosts")).toHaveAttribute("aria-current","page");
   await expect(hostGrid.locator("article")).toHaveCount(fixture.state_load.hosts.length);
+  await expect(hostGrid.locator(".connection-card-address").first()).toHaveCSS("font-size", "12px");
+  await expect(hostGrid.locator(".env-production").first()).toHaveCSS("font-size", "11px");
   const checkFit = () => page.evaluate(() => {
     const main = document.querySelector(".hosts-page");
     const sidebar = document.querySelector(".sidebar");
@@ -57,10 +59,14 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   await page.getByRole("button", {name:"List", exact:true}).click();
   const table = page.getByRole("table", {name:"Saved hosts"});
   await expect(table.getByRole("columnheader", {name:"Last connected"})).toBeVisible();
+  await expect(table.locator(".host-address").first()).toHaveCSS("font-size", "12px");
+  await expect(table.locator(".env-production").first()).toHaveCSS("font-size", "11px");
   await table.getByRole("button", {name:"Edit " + first.name}).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", {name:"Edit host"})).toBeVisible();
-  await page.keyboard.press("Escape");
+  const editDialog = page.getByRole("dialog", {name:"Edit host"});
+  await expect(editDialog).toBeVisible();
+  await editDialog.getByRole("button", {name:"Cancel"}).click();
+  await expect(editDialog).toBeHidden();
   await expect.poll(() => page.evaluate(() => fixture.config.settings.hostView)).toBe("list");
   await nav("Favorites").click();
   await nav("Hosts").click();

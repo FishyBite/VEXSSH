@@ -47,7 +47,7 @@
 .connection-card-identity strong, .connection-card-address { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .connection-card-identity strong { font-size: 14px; font-weight: 600; }
 .connection-card-identity strong svg { display: inline; margin-left: 6px; vertical-align: baseline; color: var(--warning); }
-.connection-card-address { font: 11px/1.6 var(--ui-mono); color: var(--muted); margin-top: 2px; }
+.connection-card-address { font: 12px/1.5 var(--ui-mono); color: var(--muted); margin-top: 2px; }
 .connection-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .connection-card-meta > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection-method { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: var(--radius-pill); background: var(--elevated); }
