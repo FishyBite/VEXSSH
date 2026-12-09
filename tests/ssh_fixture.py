@@ -1,6 +1,7 @@
 """Loopback-only integration server with isolated files and ephemeral credentials."""
 import asyncio
 import json
+import os
 import secrets
 from pathlib import Path
 import asyncssh
@@ -11,7 +12,10 @@ FILES = ROOT / 'files'
 FILES.mkdir(exist_ok=True)
 PASSWORD = secrets.token_urlsafe(24)
 HOST_KEY = asyncssh.generate_private_key('ssh-ed25519')
-USER_KEY = asyncssh.generate_private_key('ssh-ed25519')
+IDENTITY_ALGORITHM = os.environ.get('VEXSSH_TEST_IDENTITY_ALGORITHM', 'ssh-ed25519')
+if IDENTITY_ALGORITHM not in ('ssh-ed25519', 'ssh-rsa'):
+    raise ValueError('Choose ssh-ed25519 or ssh-rsa for the test identity')
+USER_KEY = asyncssh.generate_private_key(IDENTITY_ALGORITHM)
 KEY_PASSWORD = secrets.token_urlsafe(24)
 (ROOT / 'identity').write_bytes(USER_KEY.export_private_key(passphrase=KEY_PASSWORD))
 (FILES / 'hello.txt').write_text('VEXSSH integration test\n', encoding='utf-8')
@@ -83,6 +87,7 @@ async def main():
         'hostname': '127.0.0.1', 'port': 18991, 'username': 'vexssh-test',
         'password': PASSWORD, 'fingerprint': HOST_KEY.get_fingerprint(),
         'identityFile': str(ROOT / 'identity'), 'passphrase': KEY_PASSWORD,
+        'identityAlgorithm': IDENTITY_ALGORITHM,
         'echoPort': 18992,
     }), encoding='utf-8')
     print('SSH fixture listening on loopback port 18991', flush=True)
