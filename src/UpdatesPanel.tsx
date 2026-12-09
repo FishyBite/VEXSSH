@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { checkRelease, latestReleasePage } from "./releaseCheck";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CheckCircle2, PackageOpen, RefreshCw } from "lucide-react";
 import { version } from "../package.json";
 import { request } from "./api";
@@ -20,18 +21,30 @@ export function UpdatesPanel() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [release, setRelease] = useState<Awaited<ReturnType<typeof checkRelease>>>();
   const [onlineError, setOnlineError] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => { controller.current?.abort(); controller.current = null; }, []);
   const check = async () => {
-    if (controller.current) return;
+    if (controller.current || busy) return;
     const run = new AbortController();
     controller.current = run; setChecking(true); setOnlineError(""); setRelease(undefined);
     const timer = window.setTimeout(() => run.abort(), 15000);
-    try { const info = await checkRelease(status?.currentVersion || version, run.signal); if (controller.current === run) setRelease(info); }
+    try {
+      const installation = status || await request<UpdateStatus>("updates_status");
+      const info = await checkRelease(installation.currentVersion, run.signal);
+      window.clearTimeout(timer);
+      if (controller.current !== run) return;
+      setRelease(info);
+      if (info.newer && installation.canInstall && !installation.canCancel && !installation.pending && !installation.pendingError) {
+        setDownloading(true);
+        const next = await request<UpdateStatus>("updates_download_and_schedule", {tag: info.tag});
+        if (controller.current === run) setStatus(next);
+      }
+    }
     catch (e) { if (controller.current === run) setOnlineError(run.signal.aborted ? "GitHub did not respond in time." : message(e)); }
-    finally { window.clearTimeout(timer); if (controller.current === run) { controller.current = null; setChecking(false); } }
+    finally { window.clearTimeout(timer); if (controller.current === run) { controller.current = null; setChecking(false); setDownloading(false); } }
   };
   const [error, setError] = useState("");
   useEffect(() => {
@@ -62,18 +75,16 @@ export function UpdatesPanel() {
   };
   return <div className="updates-panel">
     <p>VEXSSH {status?.currentVersion || version}</p>
-    <div className="online-update"><Button busy={checking} onClick={() => void check()}><RefreshCw size={15}/>Check for updates</Button>
+    <div className="online-update"><div className="toolbar"><Button variant="primary" busy={checking} disabled={busy} onClick={() => void check()}><RefreshCw size={15}/>Check for updates</Button>
       <Button onClick={() => { void request("open_web_url", {url: latestReleasePage}).catch(e => setOnlineError(message(e))); }}>Open GitHub Releases</Button>
+      </div><p aria-live="polite">{downloading ? "Downloading and verifying the signed Windows update…" : status?.canInstall === false
+        ? "Check for a new portable build, then download it from GitHub Releases."
+        : "Checking downloads any newer stable version. It installs when you close VEXSSH."}</p>
       <ErrorBox error={onlineError}/>
       {release && <section aria-live="polite"><h3>{release.newer ? "Update available" : "You’re up to date"} · {release.tag}</h3>
         {release.notes && <pre className="release-notes">{release.notes}</pre>}
         <Button onClick={() => { void request("open_web_url", {url: release.url}).catch(e => setOnlineError(message(e))); }}>Open release on GitHub</Button>
       </section>}
-    </div>
-    <p>Choose a VEXSSH update package from this device. Updates are installed after you close the app and keep your existing taskbar launcher.</p>
-    <div className="toolbar">
-      <Button busy={busy} onClick={() => void choose()}><PackageOpen size={16} />Choose update package</Button>
-      <Button disabled={busy} onClick={() => void run("updates_status")}><RefreshCw size={15} />Refresh status</Button>
     </div>
     <ErrorBox error={error} />
     <ErrorBox error={status?.pendingError || ""} />
@@ -87,9 +98,17 @@ export function UpdatesPanel() {
       {!status.canInstall && <p>Open the installed VEXSSH application to schedule this update.</p>}
       <div className="toolbar">
         {!status.pending.installOnExit && <Button variant="primary" disabled={busy || !status.canInstall} onClick={() => void run("updates_install_on_exit")}>Install when VEXSSH closes</Button>}
+        {status.pending.installOnExit && <Button variant="primary" disabled={busy} onClick={() => { void getCurrentWindow().close().catch(e => setError(message(e))); }}>Restart and install</Button>}
         <Button disabled={busy} onClick={() => void run("updates_cancel")}>{status.pending.installOnExit ? "Cancel scheduled update" : "Remove package"}</Button>
       </div>
     </div>}
     {status?.lastResult && <p className="update-state">{resultMessages[status.lastResult.code] || "The previous update could not finish. Choose the package again to retry."}</p>}
+    <details className="offline-update"><summary>Offline update</summary>
+      <p>Choose the signed Windows x64 Update ZIP from a VEXSSH release.</p>
+      <div className="toolbar">
+        <Button busy={busy} disabled={checking || !status?.canInstall} onClick={() => void choose()}><PackageOpen size={16} />Choose update package</Button>
+        <Button disabled={busy || checking} onClick={() => void run("updates_status")}><RefreshCw size={15} />Refresh status</Button>
+      </div>
+    </details>
   </div>;
 }

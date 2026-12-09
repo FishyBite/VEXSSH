@@ -45,5 +45,9 @@ export async function exerciseHostImport({page, expect, nav}) {
   assert.equal(requests, 0);
   await button("Check for updates").click();
   await expect(page.getByText("Test release notes", {exact:true})).toBeVisible();
+  await expect(button("Restart and install")).toBeVisible();
+  await expect(page.getByText("VEXSSH 9.0.0 is ready")).toBeVisible();
+  await button("Cancel scheduled update").click();
+  await expect(button("Restart and install")).toHaveCount(0);
   assert.equal(requests, 1);
 }

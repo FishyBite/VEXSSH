@@ -1,4 +1,5 @@
 use crate::AppState;
+mod download;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
@@ -10,7 +11,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,11 +22,14 @@ const PUBLIC_KEY: &str = "81JUyqZaqCmq0uo/gCu87n31oMfbWvmQ0DXzbvzot8Q=";
 const PRODUCT: &str = "com.vexssh.desktop";
 const TARGET: &str = "x86_64-pc-windows-msvc";
 const MAX_EXE: u64 = 256 * 1024 * 1024;
+const MAX_PACKAGE: u64 = MAX_EXE + 64 * 1024;
 const MAX_MANIFEST: u64 = 4096;
 const HELPER_NAME: &str = "VEXSSH-update-helper.exe";
 const HELPER_FLAG: &str = "--vexssh-apply-update";
 const LEGACY_HELPER_FLAG: &str = "--nexssh-apply-update";
 static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+static DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +73,12 @@ struct LastResult {
 #[serde(deny_unknown_fields)]
 struct PrepareRequest {
     path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DownloadRequest {
+    tag: String,
 }
 
 struct Paths {
@@ -277,11 +290,15 @@ fn verify_executable(bytes: &[u8], manifest: &Manifest) -> Result<(), String> {
 fn read_package(path: &Path, current: &str, key: &VerifyingKey) -> Result<Package, String> {
     safe_file(path)?;
     let file = File::open(path).map_err(|_| error("Unable to open the update package"))?;
+    read_package_file(file, current, key)
+}
+
+fn read_package_file(file: File, current: &str, key: &VerifyingKey) -> Result<Package, String> {
     if file
         .metadata()
         .map_err(|_| error("Unable to inspect the update package"))?
         .len()
-        > MAX_EXE + 64 * 1024
+        > MAX_PACKAGE
     {
         return Err(error("The update package exceeds its size limit"));
     }
@@ -468,7 +485,11 @@ fn remove_stage(paths: &Paths, id: &str) -> Result<(), String> {
     fs::remove_dir(directory).map_err(|_| error("The update directory contains unexpected files"))
 }
 
-fn prepare_at(paths: &Paths, package: Package) -> Result<Pending, String> {
+fn prepare_at(
+    paths: &Paths,
+    package: Package,
+    armed: Option<ParentIdentity>,
+) -> Result<Pending, String> {
     if !paths.root.exists() {
         safe_path(paths.root.parent().ok_or("Invalid update directory")?)?;
         fs::create_dir(&paths.root).map_err(|_| error("Unable to create update directory"))?;
@@ -479,7 +500,7 @@ fn prepare_at(paths: &Paths, package: Package) -> Result<Pending, String> {
         stage_id: uuid::Uuid::new_v4().to_string(),
         manifest: package.manifest,
         original_sha256: hash_file(&paths.install)?,
-        armed: None,
+        armed,
     };
     let directory = stage_path(paths, &pending.stage_id)?;
     fs::create_dir(&directory).map_err(|_| error("Unable to stage the update"))?;
@@ -507,6 +528,35 @@ fn canonical_install(legacy: bool) -> Result<PathBuf, String> {
         .join("Programs")
         .join(stem)
         .join(format!("{stem}.exe")))
+}
+
+fn replaceable_stage(paths: &Paths, parent: &ParentIdentity) -> Result<Option<String>, String> {
+    match read_pending(paths)? {
+        Some(pending) if pending.armed.as_ref() == Some(parent) => Err(error(
+            "Cancel the scheduled update before choosing another package",
+        )),
+        pending => Ok(pending.map(|p| p.stage_id)),
+    }
+}
+
+fn schedule_download(
+    paths: &Paths,
+    package: Package,
+    version: &Version,
+    previous: Option<&str>,
+    parent: ParentIdentity,
+) -> Result<Pending, String> {
+    if package.manifest.product != PRODUCT || package.manifest.version != version.to_string() {
+        return Err(error(
+            "The signed package does not match the requested VEXSSH release",
+        ));
+    }
+    if replaceable_stage(paths, &parent)?.as_deref() != previous {
+        return Err(error(
+            "The pending update changed during the download. Check its status and retry.",
+        ));
+    }
+    prepare_at(paths, package, Some(parent))
 }
 
 fn same_path(left: &Path, right: &Path) -> Result<bool, String> {
@@ -568,10 +618,39 @@ fn status(paths: &Paths) -> Result<Value, String> {
 }
 
 pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value, String> {
+    let paths = paths(state)?;
+    if action == "updates_download_and_schedule" {
+        let request: DownloadRequest = serde_json::from_value(payload)
+            .map_err(|_| error("Choose an official VEXSSH release version"))?;
+        let current = env!("CARGO_PKG_VERSION");
+        let version = download::requested_version(&request.tag, current)?;
+        require_installed(&paths)?;
+        let _download = DOWNLOAD_LOCK
+            .try_lock()
+            .map_err(|_| error("Another update download is already in progress"))?;
+        let parent = current_parent()?;
+        let previous = {
+            let _guard = UPDATE_LOCK
+                .lock()
+                .map_err(|_| error("Update management is unavailable"))?;
+            replaceable_stage(&paths, &parent)?
+        };
+        let file = download::fetch(&version)?;
+        let package = read_package_file(file, current, &public_key()?)?;
+        let _guard = UPDATE_LOCK
+            .lock()
+            .map_err(|_| error("Update management is unavailable"))?;
+        if SHUTTING_DOWN.load(Ordering::Acquire) {
+            return Err(error(
+                "VEXSSH is closing. Check for updates after reopening it.",
+            ));
+        }
+        schedule_download(&paths, package, &version, previous.as_deref(), parent)?;
+        return status(&paths);
+    }
     let _guard = UPDATE_LOCK
         .lock()
         .map_err(|_| error("Update management is unavailable"))?;
-    let paths = paths(state)?;
     if action == "updates_prepare" {
         let request: PrepareRequest = serde_json::from_value(payload)
             .map_err(|_| error("Choose one local update package"))?;
@@ -591,7 +670,7 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             env!("CARGO_PKG_VERSION"),
             &public_key()?,
         )?;
-        prepare_at(&paths, package)?;
+        prepare_at(&paths, package, None)?;
         return status(&paths);
     }
     if !payload.as_object().is_some_and(|object| object.is_empty()) {
@@ -910,6 +989,7 @@ fn install_with(
 }
 
 pub fn on_exit(state: &AppState) {
+    SHUTTING_DOWN.store(true, Ordering::Release);
     let Ok(_guard) = UPDATE_LOCK.lock() else {
         return;
     };
@@ -1222,7 +1302,7 @@ mod tests {
                     None,
                 );
                 let verified = read_package(&archive, "1.0.0", &key).unwrap();
-                let pending = prepare_at(&fixture.paths, verified).unwrap();
+                let pending = prepare_at(&fixture.paths, verified, None).unwrap();
                 verify_stage(&fixture.paths, &pending, "1.0.0", &key, true).unwrap();
                 #[cfg(windows)]
                 install_with(&fixture.paths, &pending, replace_file).unwrap();
@@ -1242,6 +1322,62 @@ mod tests {
     }
 
     #[test]
+    fn downloaded_package_must_match_the_requested_version_before_replacing_or_arming_anything() {
+        let fixture = Fixture::new();
+        let existing = prepare_at(&fixture.paths, fixture.package(), None).unwrap();
+        let old_id = Some(existing.stage_id.as_str());
+        let parent = ParentIdentity {
+            pid: 49,
+            creation_time: 243,
+        };
+        let version = Version::new(99, 0, 0);
+        assert!(schedule_download(
+            &fixture.paths,
+            fixture.package(),
+            &Version::new(99, 0, 1),
+            old_id,
+            parent.clone()
+        )
+        .is_err());
+        assert!(schedule_download(
+            &fixture.paths,
+            fixture.package(),
+            &version,
+            None,
+            parent.clone()
+        )
+        .is_err());
+        let pending = read_pending(&fixture.paths).unwrap().unwrap();
+        assert_eq!(pending.stage_id, existing.stage_id);
+        assert!(pending.armed.is_none());
+
+        let pending = schedule_download(
+            &fixture.paths,
+            fixture.package(),
+            &version,
+            old_id,
+            parent.clone(),
+        )
+        .unwrap();
+        assert_eq!(pending.armed.as_ref(), Some(&parent));
+        let saved = read_pending(&fixture.paths).unwrap().unwrap();
+        assert_eq!(saved.stage_id, pending.stage_id);
+        assert_eq!(saved.armed.as_ref(), Some(&parent));
+        assert!(!stage_path(&fixture.paths, &existing.stage_id)
+            .unwrap()
+            .exists());
+        assert!(replaceable_stage(&fixture.paths, &parent).is_err());
+        verify_stage(
+            &fixture.paths,
+            &saved,
+            "1.0.0",
+            &fixture.key.verifying_key(),
+            true,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn signed_package_stages_without_arming_and_revalidates_bytes() {
         let fixture = Fixture::new();
         let package = fixture.package();
@@ -1252,7 +1388,7 @@ mod tests {
             None,
         );
         let package = read_package(&archive, "1.0.0", &fixture.key.verifying_key()).unwrap();
-        let pending = prepare_at(&fixture.paths, package).unwrap();
+        let pending = prepare_at(&fixture.paths, package, None).unwrap();
         assert!(pending.armed.is_none());
         assert!(read_pending(&fixture.paths)
             .unwrap()
@@ -1378,7 +1514,7 @@ mod tests {
     fn replacement_failure_restores_verified_original() {
         let fixture = Fixture::new();
         let original = fs::read(&fixture.paths.install).unwrap();
-        let pending = prepare_at(&fixture.paths, fixture.package()).unwrap();
+        let pending = prepare_at(&fixture.paths, fixture.package(), None).unwrap();
         let result = install_with(&fixture.paths, &pending, |target, _candidate, backup| {
             fs::rename(target, backup).unwrap();
             fs::write(target, b"failed partial replacement").unwrap();
@@ -1391,7 +1527,7 @@ mod tests {
     #[test]
     fn stale_partial_candidate_can_be_retried_without_touching_other_files() {
         let fixture = Fixture::new();
-        let pending = prepare_at(&fixture.paths, fixture.package()).unwrap();
+        let pending = prepare_at(&fixture.paths, fixture.package(), None).unwrap();
         let directory = fixture.paths.install.parent().unwrap();
         let candidate = directory.join(format!("VEXSSH-update-{}.tmp", pending.stage_id));
         let unrelated = directory.join("unrelated.tmp");
@@ -1447,7 +1583,7 @@ mod tests {
     fn native_atomic_replace_preserves_path_and_backup_without_launching() {
         let fixture = Fixture::new();
         let original = fs::read(&fixture.paths.install).unwrap();
-        let pending = prepare_at(&fixture.paths, fixture.package()).unwrap();
+        let pending = prepare_at(&fixture.paths, fixture.package(), None).unwrap();
         verify_stage(
             &fixture.paths,
             &pending,
@@ -1478,7 +1614,7 @@ mod tests {
     #[test]
     fn completed_stage_cleanup_removes_only_known_files_and_receipt_is_bounded() {
         let fixture = Fixture::new();
-        let mut pending = prepare_at(&fixture.paths, fixture.package()).unwrap();
+        let mut pending = prepare_at(&fixture.paths, fixture.package(), None).unwrap();
         let stage = stage_path(&fixture.paths, &pending.stage_id).unwrap();
         fs::write(stage.join(HELPER_NAME), b"test helper never executed").unwrap();
         fs::write(

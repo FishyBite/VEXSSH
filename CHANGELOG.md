@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-09
+
+### Added
+
+- Check for updates now downloads a newer stable Windows update from GitHub, verifies its signature and schedules it for the next time you close VEXSSH. You can restart to install immediately after saving your work, or cancel a scheduled update.
+- Stable releases include a signed Windows update ZIP for offline installation. Installed copies of 1.3.1 and 1.3.2 can use **Choose update package** to upgrade.
+
 ## [1.3.2] - 2026-12-09
 
 ### Fixed
@@ -106,7 +113,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.3...HEAD
+[1.3.3]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.3
 [1.3.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.2
 [1.3.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.1
 [1.3.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.0

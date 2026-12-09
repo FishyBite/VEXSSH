@@ -326,6 +326,11 @@ try {
                 return { encrypted: false, algorithm: "ssh-ed25519" };
               if (action === "diagnostics_report") return { ok: true };
               if (action === "updates_status") return structuredClone(state.update);
+              if (action === "updates_download_and_schedule") {
+                state.update.pending = { version: payload.tag.slice(1), size: 12000000, sha256: "a".repeat(64), installOnExit: true };
+                state.update.canCancel = true;
+                return structuredClone(state.update);
+              }
               if (action === "updates_prepare") {
                 if (state.holdUpdatePrepare) await new Promise(resolve => { state.releaseUpdatePrepare = resolve; });
                 if (state.updateError) throw new Error(state.updateError);

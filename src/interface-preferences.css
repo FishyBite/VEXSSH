@@ -7,5 +7,7 @@
 :root[data-density="compact"] .file-row { min-height: 27px; padding-block: 3px; }
 :root[data-density="compact"] .settings-content { gap: 10px; }
 .online-update { padding-block: 8px 16px; }
-.online-update > small { display: inline-block; color:var(--muted); margin-inline: 10px; }
+.online-update > p, .offline-update > p { color: var(--muted); }
+.offline-update { margin-block-start: 12px; }
+.offline-update summary { width: fit-content; cursor: pointer; }
 .release-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 19rem; overflow:auto; padding:12px; background:var(--card); }

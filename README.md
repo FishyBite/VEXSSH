@@ -100,7 +100,12 @@ Open **Download for Windows** to see the current release at the top of GitHub Re
 
 - **Online Setup** installs or upgrades VEXSSH, creates a desktop shortcut, and downloads WebView2 if needed.
 - **Portable** runs directly on a computer that already has WebView2.
+- **Update.zip** contains a signed update for an existing installation. Keep the ZIP intact.
 - **SHA256SUMS.txt** contains the checksums for that version.
+
+In the installed app, open **Settings → Updates → Check for updates**. Starting with 1.3.3, a check downloads any newer stable version and verifies its signature. Choose **Restart and install** when you're ready, or close VEXSSH normally to apply it later. A portable copy can open the release page for a new portable executable.
+
+To upgrade from 1.3.1 or 1.3.2, download the signed Windows x64 **Update.zip** from the new release, click **Choose update package**, then **Install when VEXSSH closes**. The online installer also upgrades an existing installation.
 
 The Windows 1.3.0 binaries are unsigned. Download the executable and `SHA256SUMS.txt` from the same release. Compute the digest and match it to the line for the same filename.
 

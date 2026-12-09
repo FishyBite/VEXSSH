@@ -161,6 +161,7 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
   await expect.poll(() => page.evaluate(() => localStorage.getItem("vexssh.workspace.v1") !== null)).toBe(true);
   await categories.getByRole("button", { name: "Updates", exact: true }).click();
   const updates = page.locator(".updates-panel");
+  await updates.getByText("Offline update", { exact: true }).click();
   const choose = updates.getByRole("button", { name: "Choose update package", exact: true });
   await page.evaluate(() => { window.fixture.holdUpdatePrepare = true; });
   const idleWidth = (await choose.boundingBox()).width;
