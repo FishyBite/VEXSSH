@@ -632,6 +632,8 @@
 .pane-endpoint { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .pane-endpoint :is(strong,span) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pane-endpoint .status-dot { flex-shrink: 0; }
+.pane-header-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.pane-header-actions .close-split-pane { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
 .pane-label select { flex-shrink: 0; width: auto; min-height: 24px; padding: 1px 4px; font: inherit; }
 .terminal-pane:not([data-pane-view="Terminal"]) > :not(.pane-label,.pane-tool-slot) { display: none; }
 .pane-tool-slot { flex: 1; min-height: 0; overflow: auto; background: var(--bg); color: var(--text); container-type: inline-size; }

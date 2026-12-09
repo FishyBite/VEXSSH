@@ -92,5 +92,49 @@ export async function exerciseMixedViews({ page, expect, fixture, nav }) {
   await mode(a, "Database");
   await expect(otherQuery).toHaveText("SELECT 'left'");
   await expect(query).toHaveText("SELECT 'preserved'");
+  const closePane = id => pane(id).getByRole("button", {name: /^Close pane for .*keep session open/});
+  const openSplit = async name => {
+    const trigger = page.getByRole("button", {name:"Split terminal",exact:true});
+    if (!await trigger.isVisible())
+      await page.getByRole("button", {name:"Terminal tools",exact:true}).click();
+    await trigger.click();
+    await page.getByRole("menuitemradio", {name,exact:true}).click();
+    await expect(divider).toBeVisible();
+  };
+  const view = page.getByRole("group",{name:"Session view"});
+  const single = page.locator(".terminal-panes.single-pane");
+
+  // Close the focused primary pane and keep the secondary database draft and focus.
+  await closePane(a).focus();
+  await page.keyboard.press("Enter");
+  await expect(divider).not.toBeVisible();
+  await expect(secondTab).toHaveAttribute("aria-selected","true");
+  const remainingQuery = page.getByRole("textbox",{name:"SQL query"});
+  await expect(remainingQuery).toHaveText("SELECT 'preserved'");
+  await expect(remainingQuery).toBeFocused();
+  await view.getByRole("button",{name:"Terminal",exact:true}).click();
+  await expect(shell(b)).toBeFocused();
+
+  // Close an inactive pane by pointer in a top/bottom split, then type immediately.
+  await openSplit("Split top and bottom");
+  await expect(page.locator(".terminal-panes.horizontal")).toBeVisible();
+  await closePane(a).click();
+  await expect(single).toBeVisible();
+  await expect(shell(b)).toBeFocused();
+  await page.keyboard.type("z");
+  await expect.poll(() => page.evaluate(() => window.fixture.calls.filter(c => c.args?.action === "ssh_write").at(-1)?.args.payload.sessionId)).toBe(b);
+  await expect(page.getByRole("tab",{name:first.name,exact:true})).toBeVisible();
+
+  // The survivor may also be SFTP. Keep the folder open and keyboard focus usable.
+  await openSplit("Split side by side");
+  await mode(a,"Files");
+  await expect(pane(a).locator('[data-file-side="remote"]')).toContainText(".profile");
+  await mode(b,"Terminal");
+  await closePane(b).click();
+  await expect(divider).not.toBeVisible();
+  await expect(page.getByRole("tab",{name:first.name,exact:true})).toHaveAttribute("aria-selected","true");
+  await expect(view.getByRole("button",{name:"SFTP",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(page.locator('[data-file-side="remote"] .file-list:visible')).toBeFocused();
+  await expect(page.getByRole("button",{name:/^Close pane for/})).toHaveCount(0);
   assert.deepEqual(await page.evaluate(() => [...window.fixture.sessions.keys()]), [a,b]);
 }

@@ -433,6 +433,30 @@ export function TerminalWorkspace({
       secondaryTabId: value === "none" ? "" : secondTab,
     }));
   }, [firstTab, secondTab, setLayout]);
+  const closeSplitPane = (id: string) => {
+    const remaining = pair?.find(session => session.id !== id);
+    if (!remaining) return;
+    const mode = sessionMode(remaining);
+    // Tool content moves from its split dock to the full view without remounting.
+    const tool = panesRef.current?.querySelector<HTMLElement>(
+      `[data-pane-dock="${CSS.escape(remaining.id)}"] .pane-tool-content`,
+    );
+    if (group && effectiveSessionGroup(remaining, config) !== group) setGroup("");
+    changeSplit("none");
+    openPaneView(remaining.id, mode);
+    if (mode === "Terminal") {
+      requestTerminalFocus(value => value + 1);
+    } else {
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || !canFocusShell()) return;
+        const visibleControl = (selector: string) => Array.from(tool?.querySelectorAll<HTMLElement>(selector) || [])
+          .find(control => control.getClientRects().length > 0);
+        const preferred = mode === "Files" ? '[data-file-side="remote"] .file-list' : '.cm-content[contenteditable="true"]';
+        const tab = topline.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(remaining.id)}"] [role="tab"]`);
+        (visibleControl(preferred) || visibleControl("button:enabled") || tab)?.focus({preventScroll: true});
+      });
+    }
+  };
   const toggleCommandBar = () => setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
   const beginRename = (session: Session) => {
     setRenaming(session);
@@ -1131,6 +1155,7 @@ export function TerminalWorkspace({
                     paneMode={mixed ? paneMode : "Terminal"}
                     address={host ? host.username + "@" + host.hostname : session.name}
                     onViewChange={mode => openPaneView(session.id, mode)}
+                    onClosePane={mixed && paneVisible ? () => closeSplitPane(session.id) : undefined}
                     onOpenPath={openPaneLink}
                     hostname={host?.hostname}
                     settings={terminalSettings(session, config, appearance)}
@@ -1337,7 +1362,7 @@ function SessionMenuItems({
 function TerminalPane({
   session,
   broadcast,
-  paneVisible, paneMode, address, onViewChange,
+  paneVisible, paneMode, address, onViewChange, onClosePane,
   onOpenPath,
   hostname,
   settings,
@@ -1360,6 +1385,7 @@ function TerminalPane({
   paneMode: PaneView;
   address: string;
   onViewChange: (mode: PaneView) => void;
+  onClosePane?: () => void;
   onOpenPath: (sessionId: string, target: TerminalPath) => void;
   hostname?: string;
   settings: Config["settings"];
@@ -1823,6 +1849,7 @@ function TerminalPane({
       }}
       onFocus={() => { if (!linkGesture.current) activate(); }}
       onPointerDownCapture={event => {
+        if (event.target instanceof Element && event.target.closest(".close-split-pane")) return;
         // Selecting a split pane can open its file drawer and move the terminal
         // underneath the pointer. Resolve a Ctrl+click on the original grid.
         linkGesture.current = !active && event.ctrlKey && event.button === 0 &&
@@ -1836,9 +1863,15 @@ function TerminalPane({
           <i className={`status-dot ${session.status === "connected" ? "online" : "offline"}`} aria-label={session.status}/>
           <strong>{session.name}</strong><span>{address}</span>
         </span>
-        <select aria-label={"View for " + session.name} value={paneMode} onChange={event => onViewChange(event.target.value as PaneView)}>
-          <option value="Terminal">Terminal</option><option value="Files">SFTP</option><option value="Database">Database</option>
-        </select>
+        <div className="pane-header-actions">
+          <select aria-label={"View for " + session.name} value={paneMode} onChange={event => onViewChange(event.target.value as PaneView)}>
+            <option value="Terminal">Terminal</option><option value="Files">SFTP</option><option value="Database">Database</option>
+          </select>
+          {onClosePane && <IconButton className="close-split-pane" label={`Close pane for ${session.name} (keep session open)`}
+            onFocus={event => event.stopPropagation()} onClick={onClosePane}>
+            <X size={15} aria-hidden="true"/>
+          </IconButton>}
+        </div>
       </div>
       <div className="pane-tool-slot" data-pane-dock={session.id} hidden={paneMode === "Terminal"}/>
       {hasTerminal && (session.status === "disconnected" || session.status === "error") && (
