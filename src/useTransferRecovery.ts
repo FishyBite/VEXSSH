@@ -34,7 +34,7 @@ export function useTransferRecovery(sessions: Session[], transfers: Transfer[] |
       }
       if (!enabled) { record.replaced = undefined; continue; }
       if (!record.replaced || !transfers) continue;
-      for (const job of resumableOnTab(session, transfers)) {
+      for (const job of resumableOnTab(session, transfers, record.replaced)) {
         if (job.sessionId !== record.replaced || job.status !== "failed" || record.tried.has(job.id)) continue;
         record.tried.add(job.id);
         void request("transfer_resume", {id:job.id, requiredSessionId:session.id, tabId:tab})

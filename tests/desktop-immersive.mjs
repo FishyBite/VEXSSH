@@ -109,6 +109,22 @@ export async function exerciseImmersive({page, expect, fixture}) {
     await expect(button("Reconnect",pane)).toBeVisible();
   };
   await drop(id,"error");
+  await page.evaluate(({id,tabId,hostId}) => {
+    const base = {sessionId:id, tabId, routeToken:hostId+":1", source:"/part", destination:"/saved/part",
+      direction:"download", protocol:"sftp", status:"failed", resumable:true,
+      totalBytes:100, transferredBytes:15, speedBytesPerSecond:0, etaSeconds:null, startedAt:1};
+    window.fixture.autoResumes = [];
+    const api = window.__TAURI_INTERNALS__, invoke = api.invoke.bind(api);
+    api.invoke = (command,args) => {
+      if (args?.action === "transfer_resume") {
+        window.fixture.autoResumes.push(args.payload);
+        return Promise.resolve({});
+      }
+      return invoke(command,args);
+    };
+    for (const transfer of [{id:"interrupted"}, {id:"cancelled",status:"cancelled"}, {id:"other-route",routeToken:"foreign"}])
+      window.fixture.emit("transfer-progress", {...base,...transfer});
+  }, {id,tabId,hostId:first.id});
   await expect(pane).toContainText("SSH connection lost");
   await expect(pane.locator(".xterm-rows")).toContainText(output);
   const before = await writes();
@@ -117,6 +133,8 @@ export async function exerciseImmersive({page, expect, fixture}) {
   await button("Reconnect",pane).click();
   await expect.poll(focusId).not.toBe(id);
   const nextId = await focusId();
+  await expect.poll(() => page.evaluate(() => window.fixture.autoResumes))
+    .toEqual([{id:"interrupted",requiredSessionId:nextId,tabId}]);
   await expect(trigger).toHaveCount(0);
   await expect(page.getByRole("tab")).toHaveCount(2);
   await pane.locator(".previous-shell-output summary").click();

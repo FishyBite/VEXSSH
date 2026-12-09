@@ -74,7 +74,6 @@ import { Button, IconButton, Empty, Field, Modal } from "./ui";
 import { EnvironmentBadge } from "./EnvironmentBadge";
 import { HostMark, sessionHostLabel } from "./HostIdentity";
 import { ResumeTransferButton } from "./ResumeTransferButton";
-import { useTransferRecovery } from "./useTransferRecovery";
 import { resumableOnTab } from "./transferRecovery";
 import { stableSessionOrder, type TabPlacement } from "./sessionOrder";
 import { useTabReorder } from "./useTabReorder";
@@ -238,7 +237,6 @@ export function TerminalWorkspace({
   useEffect(() => {
     if (broadcast.length && !targets.length) setBroadcast([]);
   }, [broadcast.length, targets.length]);
-  useTransferRecovery(sessions, transfers, notify);
   const capture = useTerminalRecording(sessions, notify);
   const topline = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);

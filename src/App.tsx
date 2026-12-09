@@ -87,6 +87,7 @@ import {
 import { Button, IconButton, Modal, Field, ErrorBox, Confirm } from "./ui";
 
 import type { TerminalAction } from "./TerminalWorkspace";
+import { useTransferRecovery } from "./useTransferRecovery";
 import { readLayout } from "./readTerminalLayout";
 import { flushLibraryEdits, replaceLibraries } from "./configLibraries";
 import { PaneDock, useToolSlots } from "./PaneDock";
@@ -407,6 +408,7 @@ export default function App() {
       error ? 10000 : 5000,
     );
   }, []);
+  useTransferRecovery(sessions, transfers, notify);
   const reload = useCallback(async () => {
     const stored = await request<Config & {libraries?: Record<string, unknown>}>("state_load");
     await replaceLibraries(stored.libraries);

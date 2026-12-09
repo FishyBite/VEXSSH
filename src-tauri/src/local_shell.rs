@@ -54,8 +54,10 @@ fn size(payload: &Value) -> Result<PtySize, String> {
 fn use_system_libraries() -> Result<(), String> {
     // portable-pty probes for an optional conpty.dll by basename. The single-file
     // Windows distribution relies on the OS copy, including when run from Downloads.
-    #[link(name="kernel32")]
-    extern "system" { fn SetDefaultDllDirectories(flags: u32) -> i32; }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
     if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
         return Err(std::io::Error::last_os_error().to_string());
