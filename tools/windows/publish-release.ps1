@@ -96,7 +96,6 @@ See [CHANGELOG.md](https://github.com/$env:GH_REPO/blob/$Tag/CHANGELOG.md) for c
 "@
     $draft = @{
         tag_name = $Tag
-        target_commitish = $Commit
         name = "VEXSSH $version"
         body = $notes
         draft = $true

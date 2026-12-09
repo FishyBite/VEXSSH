@@ -35,7 +35,7 @@ function Invoke-RestMethod($Method, $Uri, $Headers, $ContentType, $Body) {
     Assert ($Method -eq 'Post' -and $Uri -ceq "$apiRoot/releases") "Unexpected API write: $Method $Uri"
     Assert (-not $sim.release) 'Attempted to recreate an existing release.'
     $draft = $Body | ConvertFrom-Json -AsHashtable
-    Assert ($draft.draft -and $draft.tag_name -ceq $testTag -and $draft.target_commitish -ceq $builtCommit) 'Incorrect draft target.'
+    Assert ($draft.draft -and $draft.tag_name -ceq $testTag -and !$draft.ContainsKey('target_commitish')) 'Draft must reference the verified existing tag.'
     Assert (($draft.prerelease -is [bool]) -and $draft.prerelease -eq $isCandidate) 'Incorrect draft prerelease marker.'
     Assert ($draft.body.Contains("Notes for $testTag.") -and $draft.body.Contains("releases/download/$testTag/")) 'Wrong release notes.'
     Assert ($draft.body.Contains("$prefix-Update.zip") -eq !$isCandidate) 'Incorrect update download link.'
