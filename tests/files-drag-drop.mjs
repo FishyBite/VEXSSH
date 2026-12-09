@@ -35,7 +35,7 @@ const compiled = await build({
         if(action==='file_list'){
           const base=payload.side==='local'?'C:/local':'/srv/shared';
           const path=!payload.path||payload.path==='.'?base:payload.path;
-          const entries=state.overflowSide===payload.side?Array.from({length:40},(_,index)=>({...item(path,'folder-'+String(index+1).padStart(2,'0'),true),size:index+1})):[item(path,'docs',true),item(path,'one.txt'),item(path,'two.txt')];
+          const entries=path.endsWith('/large')?Array.from({length:3000},(_,i)=>item(path,'entry-'+String(i).padStart(4,'0'),true)):state.overflowSide===payload.side?Array.from({length:40},(_,index)=>({...item(path,'folder-'+String(index+1).padStart(2,'0'),true),size:index+1})):[item(path,'docs',true),item(path,'one.txt'),item(path,'two.txt')];
           const result={path,entries:[...(path.endsWith('/empty')?[]:entries),...(state.finished&&payload.side==='remote'?[item(path,'done.zip')]:[])]};
           if(path===state.failPath)throw new Error('Fixture listing unavailable');
           if(path===state.deferPath){state.deferPath=null;return new Promise(resolve=>state.releaseList=()=>resolve(result));}
@@ -182,6 +182,65 @@ async function run(name, exercise, options = {}) {
 
 try {
   await run("transfer history filters, dates, scoped actions, keyboard and narrow layout", page => exerciseTransferHistory(page, expect));
+  await run("large local and remote folders keep selection, scroll, keyboard traversal and drop targets", async page => {
+    const counts = {};
+    for (const side of ["local","remote"]) {
+      const panel = pane(page, side);
+      const path = side === "local" ? "C:/local/large" : "/srv/shared/large";
+      const address = directoryPath(page, side);
+      await address.fill(path);
+      await address.press("Enter");
+      const viewport = panel.locator(".file-list");
+      const rows = panel.locator(".file-row");
+      const first = panel.getByRole("checkbox", {name: "Select entry-0000", exact:true});
+      await expect(first).toBeVisible();
+      await first.check();
+      counts[side] = await rows.count();
+      assert(counts[side] < 80);
+      const tree = panel.locator(".folder-tree");
+      assert.equal(await tree.locator("li").count(), 0);
+      await tree.locator(":scope > summary").click();
+      await expect(tree.locator("li:has(> details)")).toHaveCount(100);
+      await tree.getByRole("button", {name: /Show more folders/}).click();
+      await expect(tree.locator("li:has(> details)")).toHaveCount(200);
+      await tree.locator(":scope > summary").click();
+
+      await viewport.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+      // scrollHeight uses estimated heights for unseen rows, so measure a visible item.
+      await expect.poll(async () => viewport.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const row = document.elementFromPoint(box.left + 40, box.top + box.height/2)?.closest(".file-row");
+        return Number(row?.dataset.index || 0);
+      })).toBeGreaterThan(500);
+      const number = await viewport.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return Number(document.elementFromPoint(box.left+40,box.top+box.height/2).closest(".file-row").dataset.index);
+      });
+      await rows.locator(`button[title="entry-${String(number).padStart(4,"0")}"]`).focus();
+      await page.keyboard.press("Tab");
+      const next = panel.getByRole("checkbox",{name:"Select entry-"+String(number+1).padStart(4,"0"),exact:true});
+      await expect(next).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(next).toBeChecked();
+      await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect(rows.last()).toHaveAttribute("aria-posinset","3000");
+      await expect.poll(async () => viewport.evaluate(el => {
+        const last = el.querySelector('[data-index="2999"]');
+        const listBox = el.getBoundingClientRect(), lastBox = last?.getBoundingClientRect();
+        return lastBox && lastBox.top < listBox.bottom && lastBox.bottom > listBox.top ? "visible" :
+          JSON.stringify({scroll:el.scrollTop,height:el.clientHeight,total:el.scrollHeight,listBox,lastBox});
+      })).toBe("visible");
+      await viewport.evaluate(el => { el.scrollTop = 0; });
+      await expect(first).toBeChecked();
+      assert(await rows.count() < 80);
+    }
+    const destination = pane(page,"remote").locator('.file-row[data-index="0"]');
+    const bounds = await destination.boundingBox();
+    const point = { x:bounds.x + bounds.width / 2, y:bounds.y + bounds.height / 2 };
+    await nativeDrop(page, point);
+    await expect.poll(async () => (await transfers(page)).at(-1)?.destination).toBe("/srv/shared/large/entry-0000/report.txt");
+    return {mountedRows:counts,entriesPerPane:3000};
+  });
   async function chooseLeft(page, name) {
     await page.getByRole("button", {name: /^Left endpoint,/}).click();
     const picker = page.getByRole("dialog", {name: "Choose left endpoint"});

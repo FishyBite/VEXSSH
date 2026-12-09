@@ -445,6 +445,8 @@ python tools/build_license_inventory.py --repo . --cargo-metadata $licenseMetada
 | [@radix-ui/react-use-size](https://www.npmjs.com/package/@radix-ui/react-use-size/v/1.1.5) | 1.1.5 | MIT | `74144f6a3a6cb515` |
 | [@radix-ui/react-visually-hidden](https://www.npmjs.com/package/@radix-ui/react-visually-hidden/v/1.2.13) | 1.2.13 | MIT | `74144f6a3a6cb515` |
 | [@radix-ui/rect](https://www.npmjs.com/package/@radix-ui/rect/v/1.1.3) | 1.1.3 | MIT | `74144f6a3a6cb515` |
+| [@tanstack/react-virtual](https://www.npmjs.com/package/@tanstack/react-virtual/v/3.14.32) | 3.14.32 | MIT | `277d2a8e459713d6` |
+| [@tanstack/virtual-core](https://www.npmjs.com/package/@tanstack/virtual-core/v/3.19.17) | 3.19.17 | MIT | `277d2a8e459713d6` |
 | [@tauri-apps/api](https://www.npmjs.com/package/@tauri-apps/api/v/2.12.4) | 2.12.4 | Apache-2.0 OR MIT | `4bf96504d6e83ce5`, `89ff9689dcf9dd53`, `7c667b0cf9860e6a` |
 | [@tauri-apps/plugin-dialog](https://www.npmjs.com/package/@tauri-apps/plugin-dialog/v/2.8.4) | 2.8.4 | MIT OR Apache-2.0 | `eb8a6c84630461b3` |
 | [@types/react](https://www.npmjs.com/package/@types/react/v/19.3.0) | 19.3.0 | MIT | `ff82c90f84945c60` |

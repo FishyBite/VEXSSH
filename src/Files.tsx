@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent,
@@ -57,6 +58,7 @@ import { css } from "@codemirror/lang-css";
 import type { FileEntry, Host, Session, Transfer } from "./types";
 import { formatBytes, message } from "./types";
 import { request } from "./api";
+import { DirectoryRows } from "./DirectoryRows";
 import { editLibrary, useLibraryList } from "./configLibraries";
 import { parentPath } from "./paths";
 import { fileSessionBinding } from "./fileSessions";
@@ -1098,6 +1100,7 @@ export function FilesView({
             ])}
             side={side}
             position={position[side]}
+            retainedPath={position.focus?.side === side ? position.focus.row : undefined}
             visible={visible}
             followTerminalFolder={followTerminalFolder}
             waitingForDirectory={followTerminalFolder && !reportedDirectory}
@@ -1692,6 +1695,7 @@ function language(path: string) {
 function FilePane({
   side,
   position,
+  retainedPath,
   visible,
   rememberFocus,
   followTerminalFolder,
@@ -1745,6 +1749,7 @@ function FilePane({
 }: {
   side: Side;
   position: PanePosition;
+  retainedPath?: string;
   visible: boolean;
   followTerminalFolder: boolean;
   waitingForDirectory: boolean;
@@ -1802,6 +1807,7 @@ function FilePane({
   const editingPath = useRef(false);
   const breadcrumbs = folderBreadcrumbs(data.path, side === "local" && !peerMode);
   const [filter, setFilter] = useState(position.filter);
+  const [treeOpen, setTreeOpen] = useState(false);
   const [sort, setSort] = useState(position.sort);
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -1814,7 +1820,8 @@ function FilePane({
   );
   // A background listing may finish while someone types the next address.
   useLayoutEffect(() => { if (!editingPath.current) setPath(data.path); }, [data.path]);
-  const chosen = data.entries.filter((e) => selected.includes(e.path));
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const chosen = useMemo(() => data.entries.filter(entry => selectedSet.has(entry.path)), [data.entries, selectedSet]);
   function changeFilter(value: string) {
     position.filter = value;
     setFilter(value);
@@ -1872,22 +1879,22 @@ function FilePane({
       )}
     </>
   );
-  let entries = data.entries.filter((e) =>
-    e.name.toLowerCase().includes(filter.toLowerCase()),
-  );
-  entries = [...entries].sort(
-    (a, b) =>
-      Number(b.isDir) - Number(a.isDir) ||
-      (sort === "name"
-        ? a.name.localeCompare(b.name)
-        : sort === "type"
-          ? (a.name.split(".").pop() || "").localeCompare(
-              b.name.split(".").pop() || "",
-            )
-          : sort === "size"
-            ? b.size - a.size
-            : b.modified - a.modified),
-  );
+  const entries = useMemo(() => {
+    const needle = filter.toLowerCase();
+    return data.entries.filter(e => e.name.toLowerCase().includes(needle)).sort(
+      (a, b) =>
+        Number(b.isDir) - Number(a.isDir) ||
+        (sort === "name"
+          ? a.name.localeCompare(b.name)
+          : sort === "type"
+            ? (a.name.split(".").pop() || "").localeCompare(
+                b.name.split(".").pop() || "",
+              )
+            : sort === "size"
+              ? b.size - a.size
+              : b.modified - a.modified),
+    );
+  }, [data.entries, filter, sort]);
   return (
     <div
       className="file-pane"
@@ -2131,29 +2138,15 @@ function FilePane({
       )}
       {enabled && !!data.skipped && <p className="file-inline-error" role="status">Some items have filenames that VEXSSH cannot display.</p>}
       {enabled && (
-        <details className="folder-tree">
+        <details className="folder-tree" onToggle={event => setTreeOpen(event.currentTarget.open)}>
           <summary>Folder tree</summary>
-          <nav aria-label={`${side} folder tree`}>
+          {treeOpen && <nav aria-label={`${side} folder tree`}>
             <button onClick={() => load(parentPath(data.path))}>
               <ArrowUp size={13} />
               Parent folder
             </button>
-            <ul>
-              {data.entries
-                .filter((entry) => entry.isDir)
-                .map((entry) => (
-                  <TreeFolder
-                    key={entry.path}
-                    entry={entry}
-                    load={listChildren}
-                    navigate={load}
-                  />
-                ))}
-            </ul>
-            {!data.entries.some((entry) => entry.isDir) && (
-              <small>No subfolders</small>
-            )}
-          </nav>
+            <TreeFolders key={data.path} entries={data.entries} load={listChildren} navigate={load}/>
+          </nav>}
         </details>
       )}
       {!enabled ? (
@@ -2214,7 +2207,7 @@ function FilePane({
                   disabled={busy}
                   checked={
                     !!entries.length &&
-                    entries.every((e) => selected.includes(e.path))
+                    entries.every((e) => selectedSet.has(e.path))
                   }
                   onChange={(e) =>
                     setSelected(
@@ -2297,10 +2290,11 @@ function FilePane({
                   )}
                 </div>
               )}
-              {entries.map((e) => (
+              <DirectoryRows entries={entries} scrollRef={listRef} estimate={36} retainedPath={retainedPath}
+                label={`${side} directory contents`} render={(e, rowProps) => (
                 <div
-                  key={e.path}
-                  className={`file-row ${selected.includes(e.path) ? "selected" : ""} ${draggedPaths.includes(e.path) ? "file-drag-source" : ""} ${nativeDrop?.destination === e.path ? "drop-target" : ""} ${comparison?.get(e.path) ? `file-compare-${comparison.get(e.path)}` : ""}`}
+                  key={e.path} {...rowProps}
+                  className={`file-row ${selectedSet.has(e.path) ? "selected" : ""} ${draggedPaths.includes(e.path) ? "file-drag-source" : ""} ${nativeDrop?.destination === e.path ? "drop-target" : ""} ${comparison?.get(e.path) ? `file-compare-${comparison.get(e.path)}` : ""}`}
                   data-file-path={e.path}
                   data-file-directory={String(e.isDir)}
                   draggable={false}
@@ -2309,7 +2303,7 @@ function FilePane({
                     type="checkbox"
                     aria-label={`Select ${e.name}`}
                     disabled={busy}
-                    checked={selected.includes(e.path)}
+                    checked={selectedSet.has(e.path)}
                     onChange={(event) =>
                       setSelected(
                         event.target.checked
@@ -2369,7 +2363,7 @@ function FilePane({
                     {clockDate(e.modified)}
                   </span>
                 </div>
-              ))}
+              )}/>
             </div>
           </ContextMenu.Trigger>
           {(side === "remote" || peerMode) &&
@@ -2503,6 +2497,22 @@ function FilePane({
     </div>
   );
 }
+function TreeFolders({ entries, load, navigate }: {
+  entries: FileEntry[];
+  load: (path: string) => Promise<PaneData>;
+  navigate: (path: string) => void;
+}) {
+  const folders = useMemo(() => entries.filter(entry => entry.isDir), [entries]);
+  const [limit, setLimit] = useState(100);
+  if (!folders.length) return <small>No subfolders</small>;
+  return <ul>
+    {folders.slice(0, limit).map(entry => <TreeFolder key={entry.path} entry={entry} load={load} navigate={navigate}/>)}
+    {folders.length > limit && <li><button onClick={() => setLimit(value => value + 100)}>
+      Show more folders ({folders.length - limit} remaining)
+    </button></li>}
+  </ul>;
+}
+
 function TreeFolder({
   entry,
   load,
@@ -2544,18 +2554,7 @@ function TreeFolder({
         </summary>
         {busy && <small>Loading…</small>}
         {error && <small className="danger-text">{error}</small>}
-        {children && (
-          <ul>
-            {children.map((child) => (
-              <TreeFolder
-                key={child.path}
-                entry={child}
-                load={load}
-                navigate={navigate}
-              />
-            ))}
-          </ul>
-        )}
+        {children && <TreeFolders entries={children} load={load} navigate={navigate}/>}
       </details>
     </li>
   );
