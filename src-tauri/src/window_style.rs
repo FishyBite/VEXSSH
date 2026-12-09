@@ -140,9 +140,10 @@ fn apply_on_main_thread(app: &tauri::AppHandle, theme: Theme) -> bool {
     let _ = window.set_background_color(Some(background(theme)));
     #[cfg(windows)]
     {
+        // Tauri and the app can wrap the same borrowed Win32 handle with different crate versions.
         window
             .hwnd()
-            .map(|hwnd| apply_native(hwnd, theme))
+            .map(|hwnd| apply_native(windows::Win32::Foundation::HWND(hwnd.0), theme))
             .unwrap_or(false)
     }
     #[cfg(not(windows))]
