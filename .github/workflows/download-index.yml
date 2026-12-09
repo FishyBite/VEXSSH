@@ -30,11 +30,13 @@ jobs:
             git checkout --detach FETCH_HEAD
             python3 -B tests/test_download_index.py
             python3 -B tests/test_release_navigation.py
+            python3 -B tests/test_release_manifest.py
             python3 -B tools/sync_release_navigation.py
             python3 tools/build_download_index.py
-            git add -- DOWNLOADS.md
+            python3 -B tools/build_release_manifest.py
+            git add -- DOWNLOADS.md release/latest.json
             if git diff --cached --quiet; then exit 0; fi
-            git commit -m 'Refresh Windows download links'
+            git commit -m 'Refresh Windows downloads and stable update manifest'
             if git push origin HEAD:refs/heads/main; then exit 0; fi
           done
           exit 1

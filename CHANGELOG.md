@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-09
+
+### Fixed
+
+- When GitHub limits update checks, VEXSSH reads the project's public stable release index and waits before querying the API again. Settings also provides a direct link to GitHub Releases.
+- Stable and release-candidate publication can resume a partially uploaded draft and verify each Windows download before publishing.
+
 ### Security
 
 - Update the Rust libraries used to read and generate OpenSSH keys and verify update signatures. This resolves the RSA, curve25519-dalek and crypto-bigint advisories reported for the 1.3.1 lockfile.
@@ -99,7 +106,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.2
 [1.3.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.1
 [1.3.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.0
 [1.1.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.1.0

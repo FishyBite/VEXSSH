@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { checkRelease } from "./releaseCheck";
+import { checkRelease, latestReleasePage } from "./releaseCheck";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CheckCircle2, PackageOpen, RefreshCw } from "lucide-react";
 import { version } from "../package.json";
@@ -63,7 +63,8 @@ export function UpdatesPanel() {
   return <div className="updates-panel">
     <p>VEXSSH {status?.currentVersion || version}</p>
     <div className="online-update"><Button busy={checking} onClick={() => void check()}><RefreshCw size={15}/>Check for updates</Button>
-      <small>Checks GitHub Releases on request.</small><ErrorBox error={onlineError}/>
+      <Button onClick={() => { void request("open_web_url", {url: latestReleasePage}).catch(e => setOnlineError(message(e))); }}>Open GitHub Releases</Button>
+      <ErrorBox error={onlineError}/>
       {release && <section aria-live="polite"><h3>{release.newer ? "Update available" : "You’re up to date"} · {release.tag}</h3>
         {release.notes && <pre className="release-notes">{release.notes}</pre>}
         <Button onClick={() => { void request("open_web_url", {url: release.url}).catch(e => setOnlineError(message(e))); }}>Open release on GitHub</Button>

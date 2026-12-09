@@ -1,5 +1,7 @@
 export const latestEndpoint = "https://api.github.com/repos/FishyBite/VEXSSH/releases/latest";
 const releases = "https://github.com/FishyBite/VEXSSH/releases";
+export const latestReleasePage = releases + "/latest";
+export const manifestEndpoint = "https://raw.githubusercontent.com/FishyBite/VEXSSH/main/release/latest.json";
 const versionPattern = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-z.-]+))?(?:\+[\da-z.-]+)?$/i;
 
 export function releaseInfo(input: unknown, current: string) {
@@ -19,10 +21,40 @@ export function releaseInfo(input: unknown, current: string) {
   return { tag: tag as string, newer, notes, url: releases + "/tag/" + encodeURIComponent(tag as string) };
 }
 
+let retryApiAt = 0;
+
+function retryTime(response: Response, now: number) {
+  const delay = response.headers.get("Retry-After");
+  let until = now + 60_000;
+  if (delay) {
+    const time = /^\d+$/.test(delay) ? now + Number(delay) * 1000 : Date.parse(delay);
+    if (Number.isFinite(time)) until = Math.max(until, time);
+  }
+  if (response.headers.get("X-RateLimit-Remaining") === "0") {
+    const reset = Number(response.headers.get("X-RateLimit-Reset")) * 1000;
+    if (Number.isFinite(reset)) until = Math.max(until, reset);
+  }
+  return until;
+}
+
 export async function checkRelease(version: string, signal: AbortSignal) {
-  const response = await fetch(latestEndpoint, { headers: { Accept: "application/vnd.github+json" }, credentials: "omit",
-    cache: "no-cache", redirect: "error", referrerPolicy: "no-referrer", signal });
-  if (!response.ok) throw new Error(response.status === 403 || response.status === 429
-    ? "GitHub rate-limited this check. Try again later." : `Could not check GitHub Releases (HTTP ${response.status}).`);
-  return releaseInfo(await response.json(), version);
+  const options: RequestInit = { credentials: "omit", cache: "no-cache", redirect: "error", referrerPolicy: "no-referrer", signal };
+  if (Date.now() >= retryApiAt) {
+    const response = await fetch(latestEndpoint, { ...options, headers: { Accept: "application/vnd.github+json" } });
+    if (response.ok) return releaseInfo(await response.json(), version);
+    const limited = response.status === 429 || (response.status === 403 &&
+      (response.headers.get("X-RateLimit-Remaining") === "0" || response.headers.has("Retry-After") ||
+        /rate limit/i.test(await response.text())));
+    if (!limited) throw new Error(`Could not check GitHub Releases (HTTP ${response.status}).`);
+    retryApiAt = retryTime(response, Date.now());
+  }
+  try {
+    const response = await fetch(manifestEndpoint, options);
+    if (!response.ok) throw new Error();
+    return releaseInfo(await response.json(), version);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const time = new Date(retryApiAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    throw new Error(`GitHub limited this check and the release index is unavailable. Open GitHub Releases now or retry after ${time}.`);
+  }
 }
