@@ -14,6 +14,21 @@ export type FolderScope = {
 export type FolderStore = { version: 1; scopes: FolderScope[] };
 export type Comparison = "only-here" | "different-type" | "different-size" | "same-metadata";
 
+export function folderBreadcrumbs(path: string, local: boolean) {
+  // A UNC share is one navigable root. SFTP always treats "/" as its separator.
+  const root = local
+    ? path.match(/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?)/i)?.[0] || ""
+    : "";
+  const prefix = root || (path.startsWith("/") ? "/" : "");
+  if (!prefix) return [];
+  const crumbs = [{ label: prefix, path: prefix }];
+  const segments = local ? /[^\\/]+/g : /[^/]+/g;
+  for (const match of path.slice(prefix.length).matchAll(segments)) {
+    crumbs.push({ label: match[0], path: path.slice(0, prefix.length + match.index + match[0].length) });
+  }
+  return crumbs;
+}
+
 const validPath = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= pathLimit && !value.includes("\0");
 const paths = (value: unknown, limit: number) =>

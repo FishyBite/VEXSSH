@@ -28,7 +28,9 @@ struct Theme {
 
 fn parse_rgb<'de, D: Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
     let value = String::deserialize(input)?;
-    let digits = value.strip_prefix('#').filter(|hex| hex.len() == 6)
+    let digits = value
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)
         .ok_or_else(|| serde::de::Error::custom("Expected a six-digit hex color"))?;
     u32::from_str_radix(digits, 16).map_err(serde::de::Error::custom)
 }
@@ -45,8 +47,12 @@ struct ThemeRequest {
 }
 
 fn parse_theme(payload: Value) -> Result<Theme, String> {
-    let request: ThemeRequest = serde_json::from_value(payload).map_err(|_| "Choose a window theme")?;
-    THEMES.get(&request.theme).copied().ok_or_else(|| "Unknown window theme".into())
+    let request: ThemeRequest =
+        serde_json::from_value(payload).map_err(|_| "Choose a window theme")?;
+    THEMES
+        .get(&request.theme)
+        .copied()
+        .ok_or_else(|| "Unknown window theme".into())
 }
 
 #[cfg(any(windows, test))]
@@ -189,15 +195,41 @@ fn present(app: &tauri::AppHandle, fallback: bool) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+fn workspace_url(url: &tauri::Url, development: Option<&tauri::Url>) -> bool {
+    let bundled = match (url.scheme(), url.host_str()) {
+        ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost")) => {
+            url.port().is_none()
+        }
+        _ => false,
+    };
+    let dev = development.is_some_and(|expected| {
+        url.scheme() == expected.scheme()
+            && url.host_str() == expected.host_str()
+            && url.port_or_known_default() == expected.port_or_known_default()
+    });
+    (bundled || dev)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "/" | "/index.html")
+}
+
 pub fn initialize(app: &tauri::AppHandle) -> tauri::Result<()> {
     let config = app.state::<crate::AppState>().config().ok();
-    let mode = config.as_ref().and_then(|config| config.pointer("/settings/theme")).and_then(Value::as_str);
+    let mode = config
+        .as_ref()
+        .and_then(|config| config.pointer("/settings/theme"))
+        .and_then(Value::as_str);
     let initial_id = mode.filter(|id| THEMES.contains_key(*id)).unwrap_or("dark");
     let theme = THEMES[initial_id];
-    let scheme = if theme.scheme == Scheme::Light { "light" } else { "dark" };
+    let scheme = if theme.scheme == Scheme::Light {
+        "light"
+    } else {
+        "dark"
+    };
     let system = mode == Some("system");
     // Document-creation scripts run before the HTML element exists in some WebViews.
-    let initialize_theme = format!(r#"(() => {{
+    let initialize_theme = format!(
+        r#"(() => {{
         const mode = {system} ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : '{scheme}';
         function apply() {{
             document.documentElement.dataset.theme = mode;
@@ -208,7 +240,8 @@ pub fn initialize(app: &tauri::AppHandle) -> tauri::Result<()> {
             if (document.documentElement) {{ apply(); observer.disconnect(); }}
         }});
         observer.observe(document, {{ childList: true }});
-    }})()"#);
+    }})()"#
+    );
     let main = &app.config().app.windows[0];
     let builder = tauri::WebviewWindowBuilder::from_config(app, main)?;
     let profile = app.state::<crate::AppState>().data_dir();
@@ -218,13 +251,22 @@ pub fn initialize(app: &tauri::AppHandle) -> tauri::Result<()> {
         }
         _ => builder,
     };
+    let development = if tauri::is_dev() {
+        app.config().build.dev_url.clone()
+    } else {
+        None
+    };
     let window = builder
+        .on_navigation(move |url| workspace_url(url, development.as_ref()))
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .background_color(background(theme))
         .initialization_script(initialize_theme)
         .build()?;
     let native_theme = if system && matches!(window.theme(), Ok(tauri::Theme::Light)) {
         THEMES["light"]
-    } else { theme };
+    } else {
+        theme
+    };
     apply_on_main_thread(app, native_theme);
     app.manage(StartupWindow {
         revealed: AtomicBool::new(false),
@@ -246,6 +288,36 @@ pub fn set_theme(app: &tauri::AppHandle, payload: Value) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_is_limited_to_the_workspace_document() {
+        let dev = tauri::Url::parse("http://localhost:1420/").unwrap();
+        for address in [
+            "http://tauri.localhost/",
+            "https://tauri.localhost/index.html#terminal",
+            "tauri://localhost/",
+            "http://localhost:1420/",
+        ] {
+            assert!(workspace_url(
+                &tauri::Url::parse(address).unwrap(),
+                Some(&dev)
+            ));
+        }
+        for address in [
+            "https://example.invalid/",
+            "https://tauri.localhost.example.invalid/",
+            "http://tauri.localhost:1420/",
+            "http://localhost:1421/",
+            "http://tauri.localhost/user-data.html",
+            "about:blank",
+        ] {
+            assert!(!workspace_url(
+                &tauri::Url::parse(address).unwrap(),
+                Some(&dev)
+            ));
+        }
+        assert!(!workspace_url(&dev, None));
+    }
 
     #[test]
     fn accepts_only_resolved_themes_without_native_parameters() {

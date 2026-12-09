@@ -58,6 +58,9 @@ pub struct Inner {
     pub tunnels: Mutex<HashMap<String, Tunnel>>,
 }
 
+#[path = "workspace_management.rs"]
+mod workspace_management;
+
 impl AppState {
     pub fn new(directory: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -88,9 +91,12 @@ impl AppState {
         self.inner.directory.clone()
     }
     pub fn db(&self) -> Result<Connection, String> {
-        let file = if crate::profile_paths::legacy(&self.inner.directory) { "nexssh.sqlite3" } else { "vexssh.sqlite3" };
-        let db = Connection::open(self.inner.directory.join(file))
-            .map_err(|e| e.to_string())?;
+        let file = if crate::profile_paths::legacy(&self.inner.directory) {
+            "nexssh.sqlite3"
+        } else {
+            "vexssh.sqlite3"
+        };
+        let db = Connection::open(self.inner.directory.join(file)).map_err(|e| e.to_string())?;
         db.busy_timeout(std::time::Duration::from_secs(10))
             .map_err(|e| e.to_string())?;
         Ok(db)
@@ -109,12 +115,24 @@ impl AppState {
         }
     }
     pub fn save_config(&self, value: Value) -> Result<(), String> {
-        self.write_config(value, false)
+        self.write_config(value, false, None)
     }
     pub fn restore_config(&self, value: Value) -> Result<(), String> {
-        self.write_config(value, true)
+        self.write_config(value, true, None)
     }
-    fn write_config(&self, mut value: Value, restoring: bool) -> Result<(), String> {
+    pub fn save_checked_config(
+        &self,
+        value: Value,
+        expected_spaces: Option<&Value>,
+    ) -> Result<(), String> {
+        self.write_config(value, false, expected_spaces)
+    }
+    fn write_config(
+        &self,
+        mut value: Value,
+        restoring: bool,
+        expected_spaces: Option<&Value>,
+    ) -> Result<(), String> {
         if !value.is_object() || !value["hosts"].is_array() {
             return Err("Configuration must contain a hosts array".into());
         }
@@ -123,12 +141,30 @@ impl AppState {
         strip_secrets(&mut value);
         let _guard = self.inner.config_lock.lock().map_err(|e| e.to_string())?;
         let mut db = self.db()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         if !restoring {
             // A settings or host form may hold a snapshot older than a library edit.
-            value["libraries"] = Self::load_config(&tx)?.get("libraries").cloned().unwrap_or(json!({}));
+            let previous = Self::load_config(&tx)?;
+            if let Some(expected) = expected_spaces {
+                let ids: Vec<_> = previous["workspaces"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|w| &w["id"])
+                    .collect();
+                if *expected != json!(ids) {
+                    return Err(
+                        "Workspaces changed in another window. Reload before saving.".into(),
+                    );
+                }
+            }
+            value["libraries"] = previous.get("libraries").cloned().unwrap_or(json!({}));
         } else if let Some(libraries) = value.get("libraries") {
-            let entries = libraries.as_object().ok_or("Invalid configuration libraries")?;
+            let entries = libraries
+                .as_object()
+                .ok_or("Invalid configuration libraries")?;
             for (key, entry) in entries {
                 validate_library(key, entry)?;
             }
@@ -149,19 +185,26 @@ impl AppState {
     /// windows can reapply their edit on the returned value without losing entries.
     pub fn edit_library(&self, payload: Value) -> Result<Value, String> {
         let key = crate::required(&payload, "key")?;
-        let mut next = payload.get("next").cloned().ok_or("Missing library value")?;
+        let mut next = payload
+            .get("next")
+            .cloned()
+            .ok_or("Missing library value")?;
         validate_library(key, &next)?;
         strip_secrets(&mut next);
         let _guard = self.inner.config_lock.lock().map_err(|e| e.to_string())?;
         let mut db = self.db()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         let mut config = Self::load_config(&tx)?;
         let current = &config["libraries"][key];
         if current != &payload["expected"] {
             return Ok(json!({"applied":false, "value":current}));
         }
         if next.is_null() {
-            if let Some(map) = config["libraries"].as_object_mut() { map.remove(key); }
+            if let Some(map) = config["libraries"].as_object_mut() {
+                map.remove(key);
+            }
         } else {
             config["libraries"][key] = next;
         }
@@ -244,11 +287,16 @@ impl AppState {
     pub fn open_session(&self, id: &str) -> Result<ssh2::Session, String> {
         crate::ssh::open_session(self, id).map_err(|e| e.message())
     }
-    pub fn open_cancellable_for(&self, session_id: &str, attempt: &crate::ssh_attempt::Attempt) -> Result<ssh2::Session, String> {
+    pub fn open_cancellable_for(
+        &self,
+        session_id: &str,
+        attempt: &crate::ssh_attempt::Attempt,
+    ) -> Result<ssh2::Session, String> {
         let binding = self.session_binding(session_id)?;
         let _guard = self.inner.config_lock.lock().map_err(|e| e.to_string())?;
         self.check_binding(&binding)?;
-        crate::ssh::open_cancellable_session(self, &binding.host_id, attempt).map_err(|e| e.message())
+        crate::ssh::open_cancellable_session(self, &binding.host_id, attempt)
+            .map_err(|e| e.message())
     }
     pub fn sessions_list(&self) -> Result<Value, String> {
         Ok(Value::Array(
@@ -288,46 +336,84 @@ fn validate_library(key: &str, value: &Value) -> Result<(), String> {
         return Err("Invalid library key".into());
     }
     let layout = key == "terminal.layout.v1";
-    if !layout && key != "files.pairs.v1" && !["layouts.v1.", "db.queries.v1.", "db.history.v1.", "db.profiles.v1.", "hosts.activity.v1."].iter().any(|prefix| key.starts_with(prefix)) {
+    if !layout
+        && key != "files.pairs.v1"
+        && ![
+            "layouts.v1.",
+            "db.queries.v1.",
+            "db.history.v1.",
+            "db.profiles.v1.",
+            "hosts.activity.v1.",
+        ]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+    {
         return Err("Unknown configuration library".into());
     }
-    if !value.is_null() && !(if layout { value.is_object() } else { value.is_array() }) {
+    if !value.is_null()
+        && !(if layout {
+            value.is_object()
+        } else {
+            value.is_array()
+        })
+    {
         return Err("Invalid configuration library contents".into());
     }
     if let Some(entries) = value.as_array() {
         let mut ids = std::collections::HashSet::new();
         for entry in entries {
-            let id = crate::required(entry,"id")?;
-            if !ids.insert(id) { return Err("Duplicate configuration library entry".into()); }
-            if key.starts_with("hosts.activity.v1.") && (entry.as_object().is_none_or(|record| record.len() != 2) ||
-                !["rdp:", "serial:", "db:"].iter().any(|prefix| id.starts_with(prefix)) ||
-                chrono::DateTime::parse_from_rfc3339(crate::required(entry, "at")?).is_err()) {
+            let id = crate::required(entry, "id")?;
+            if !ids.insert(id) {
+                return Err("Duplicate configuration library entry".into());
+            }
+            if key.starts_with("hosts.activity.v1.")
+                && (entry.as_object().is_none_or(|record| record.len() != 2)
+                    || !["rdp:", "serial:", "db:"]
+                        .iter()
+                        .any(|prefix| id.starts_with(prefix))
+                    || chrono::DateTime::parse_from_rfc3339(crate::required(entry, "at")?).is_err())
+            {
                 return Err("Invalid profile activity record".into());
             }
             if key.starts_with("db.history.v1.") {
-                crate::required(entry,"at")?;
-                if !entry["snippet"].is_string() || !entry["ms"].is_u64() || !matches!(entry["status"].as_str(), Some("success" | "error")) ||
-                    entry.get("error").is_some_and(|v| !v.is_string()) {
+                crate::required(entry, "at")?;
+                if !entry["snippet"].is_string()
+                    || !entry["ms"].is_u64()
+                    || !matches!(entry["status"].as_str(), Some("success" | "error"))
+                    || entry.get("error").is_some_and(|v| !v.is_string())
+                {
                     return Err("Invalid query history entry".into());
                 }
             } else {
-                crate::required(entry,"name")?;
+                crate::required(entry, "name")?;
             }
             if key.starts_with("db.queries.v1.") && !entry["text"].is_string() {
                 return Err("Invalid saved query text".into());
             }
             if key == "files.pairs.v1" {
-                for field in ["hostId","binding","local","remote"] { crate::required(entry, field)?; }
+                for field in ["hostId", "binding", "local", "remote"] {
+                    crate::required(entry, field)?;
+                }
             }
             if key.starts_with("layouts.v1.") {
-                let panes = entry["panes"].as_array().filter(|p| p.len() == 2).ok_or("Invalid saved split panes")?;
-                if !matches!(entry["split"].as_str(), Some("vertical" | "horizontal")) || !entry["ratio"].is_number() {
+                let panes = entry["panes"]
+                    .as_array()
+                    .filter(|p| p.len() == 2)
+                    .ok_or("Invalid saved split panes")?;
+                if !matches!(entry["split"].as_str(), Some("vertical" | "horizontal"))
+                    || !entry["ratio"].is_number()
+                {
                     return Err("Invalid saved split layout".into());
                 }
                 for pane in panes {
-                    for field in ["hostId","tabId","binding","routeToken"] { crate::required(pane,field)?; }
-                    if !matches!(pane["view"].as_str(),Some("Terminal" | "Database" | "Files")) ||
-                       pane.get("folders").is_some_and(|v| !v.is_object()) {
+                    for field in ["hostId", "tabId", "binding", "routeToken"] {
+                        crate::required(pane, field)?;
+                    }
+                    if !matches!(
+                        pane["view"].as_str(),
+                        Some("Terminal" | "Database" | "Files")
+                    ) || pane.get("folders").is_some_and(|v| !v.is_object())
+                    {
                         return Err("Invalid saved pane view".into());
                     }
                 }
@@ -339,11 +425,16 @@ fn validate_library(key: &str, value: &Value) -> Result<(), String> {
 
 fn validate_config(value: &mut Value) -> Result<(), String> {
     if let Some(hosts) = value["hosts"].as_array() {
-        for host in hosts { crate::terminal_tools::validate_profile(host)?; }
+        for host in hosts {
+            crate::terminal_tools::validate_profile(host)?;
+        }
     }
     if let Some(profiles) = value.get("rdpProfiles") {
         let mut ids = std::collections::HashSet::new();
-        for profile in profiles.as_array().ok_or("Remote Desktop profiles must be a list")? {
+        for profile in profiles
+            .as_array()
+            .ok_or("Remote Desktop profiles must be a list")?
+        {
             let id = crate::required(profile, "id")?;
             if !ids.insert(id) {
                 return Err("Duplicate Remote Desktop profile ID".into());
@@ -510,12 +601,19 @@ mod tests {
         assert_eq!(state.host("router").unwrap()["name"], "Lab router");
         assert_eq!(
             crate::security::known_fingerprint(&state, "router", "router.invalid", 22)
-                .unwrap().as_deref(),
+                .unwrap()
+                .as_deref(),
             Some("fixture-fingerprint")
         );
-        let bytes: Vec<u8> = state.db().unwrap().query_row(
-            "SELECT ciphertext FROM secrets WHERE id='host:router'", [], |row| row.get(0)
-        ).unwrap();
+        let bytes: Vec<u8> = state
+            .db()
+            .unwrap()
+            .query_row(
+                "SELECT ciphertext FROM secrets WHERE id='host:router'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(bytes, [1, 2, 3, 4]);
     }
 
@@ -585,7 +683,14 @@ mod tests {
         assert_eq!(token, restored.route_token().unwrap());
         crate::security::trust_host(&state, "jump", "127.0.0.1", 22002, "SHA256:jump-rotated")
             .unwrap();
-        assert_ne!(token, state.capture_binding("target").unwrap().route_token().unwrap());
+        assert_ne!(
+            token,
+            state
+                .capture_binding("target")
+                .unwrap()
+                .route_token()
+                .unwrap()
+        );
         crate::security::trust_host(&state, "jump", "127.0.0.1", 22002, "SHA256:jump-original")
             .unwrap();
         config["hosts"][0]["name"] = json!("Renamed display label");

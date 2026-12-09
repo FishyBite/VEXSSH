@@ -1,6 +1,7 @@
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { DropdownMenu } from "radix-ui";
 import {
-  ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Check, CircleAlert, CircleX,
+  ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Check, ChevronLeft, ChevronRight, CircleAlert, CircleX,
   Clock3, Copy, FolderOpen, Inbox, ListFilter, Play, RefreshCw, RotateCcw, Search,
   Trash2, X,
 } from "lucide-react";
@@ -22,10 +23,16 @@ const activeStatuses = new Set(["active", "queued", "running", "conflict"]);
 const historyStatuses = new Set(["completed", "failed", "cancelled", "skipped"]);
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const pageSize = 24;
+
+function retryable(status: string) {
+  return status === "failed" || status === "cancelled";
+}
 
 function matchesStatus(item: Transfer, filter: typeof statusFilters[number]) {
   if (filter === "All") return true;
   if (filter === "Active") return activeStatuses.has(item.status);
+  if (filter === "Failed") return retryable(item.status);
   return item.status === filter.toLowerCase();
 }
 
@@ -50,16 +57,19 @@ function formatDuration(seconds: number) {
 type RowAction = "transfer_open_folder" | "copy" | "transfer_retry" | "transfer_resume" |
   "transfer_cancel" | "transfer_remove" | "transfer_retransfer";
 
-const TransferCard = memo(function TransferCard({ item, busy, act, review }: {
-  item: Transfer;
-  busy: boolean;
+type CardActions = {
   act: (action: RowAction, item: Transfer) => void;
   review: (id: string) => void;
+};
+
+const TransferCard = memo(function TransferCard({ item, busy, act, review }: CardActions & {
+  item: Transfer;
+  busy: boolean;
 }) {
   const {status, direction} = item;
   const active = activeStatuses.has(status);
   const completed = status === "completed";
-  const retryable = status === "failed" || status === "cancelled";
+  const canRetry = retryable(status);
   const destination = actualDestination(item);
   const filename = item.source.split(/[\\/]/).filter(Boolean).at(-1) || item.source;
   const date = transferTime(item) ? new Date(transferTime(item)) : null;
@@ -98,8 +108,8 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: {
           {direction !== "relay" && actionButton("Open local folder", "transfer_open_folder", FolderOpen)}
           {actionButton("Copy remote path", "copy", Copy)}
           {completed && actionButton("Re-transfer", "transfer_retransfer", RotateCcw)}
-          {retryable && item.resumable && actionButton("Resume", "transfer_resume", Play)}
-          {retryable && actionButton(item.resumable ? "Restart" : "Retry", "transfer_retry", RotateCcw)}
+          {canRetry && item.resumable && actionButton("Resume", "transfer_resume", Play)}
+          {canRetry && actionButton(item.resumable ? "Restart" : "Retry", "transfer_retry", RotateCcw)}
           {active && actionButton("Cancel transfer", "transfer_cancel", X)}
           {historyStatuses.has(status) && actionButton("Remove from list", "transfer_remove", Trash2)}
         </div>
@@ -123,6 +133,47 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: {
   </article>;
 });
 
+function TransferHistory({ items, busyIds, act, review }: CardActions & { items: Transfer[]; busyIds: Set<string> }) {
+  const [requestedPage, setRequestedPage] = useState(0);
+  const navigation = useRef<HTMLElement>(null);
+  const lastPage = Math.ceil(items.length / pageSize) - 1;
+  const page = Math.min(requestedPage, lastPage);
+  const start = page * pageSize;
+  const end = Math.min(start + pageSize, items.length);
+  const today = dateFormat.format(new Date());
+  const groups = new Map<string, Transfer[]>();
+  for (const item of items.slice(start, end)) {
+    const timestamp = transferTime(item);
+    const key = timestamp ? dateFormat.format(timestamp) : "Date unavailable";
+    const group = groups.get(key);
+    if (group) group.push(item); else groups.set(key, [item]);
+  }
+
+  function controls(atEnd: boolean) {
+    if (lastPage === 0) return null;
+    const changePage = (next: number) => {
+      setRequestedPage(next);
+      if (atEnd || next === 0 || next === lastPage) {
+        navigation.current?.focus({ preventScroll: true });
+      }
+      if (atEnd) navigation.current?.scrollIntoView({ block: "start" });
+    };
+    return <nav className="transfer-pagination" aria-label={atEnd ? "End of transfer history page" : "Transfer history pages"}
+      ref={atEnd ? undefined : navigation} tabIndex={-1}>
+      <span aria-live={atEnd ? undefined : "polite"}>{start + 1}–{end} of {items.length}</span>
+      <Button variant="ghost" aria-label="Previous transfers" disabled={page === 0} onClick={() => changePage(page - 1)}><ChevronLeft size={16}/></Button>
+      <Button variant="ghost" aria-label="Next transfers" disabled={page === lastPage} onClick={() => changePage(page + 1)}><ChevronRight size={16}/></Button>
+    </nav>;
+  }
+
+  return <>{controls(false)}
+    {[...groups].map(([date, entries]) => <section className="transfer-day" key={date}>
+      <h2>{date === today ? "Today" : date}</h2>
+      {entries.map(item => <TransferCard key={item.id} item={item} busy={busyIds.has(item.id)} act={act} review={review}/>)}
+    </section>)}
+    {controls(true)}</>;
+}
+
 export default function Transfers({ transfers, sessionId, refresh, notify }: {
   transfers: Transfer[];
   sessionId?: string;
@@ -136,23 +187,55 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
   const [rotation, setRotation] = useState(0);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const pending = useRef(new Set<string>());
+  const [retrying, setRetrying] = useState(false);
   const [clearIds, setClearIds] = useState<string[]>([]);
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const clearButton = useRef<HTMLButtonElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const conflicts = useConflictReview(transfers, true, refresh);
   const needle = search.trim().toLowerCase();
-  const matches = transfers.filter(item => (direction === "all" || item.direction === direction) &&
+  const matches = useMemo(() => transfers.filter(item => (direction === "all" || item.direction === direction) &&
     (!needle || [item.source, item.destination, actualDestination(item), item.sourceHostName, item.destinationHostName]
-      .some(value => value?.toLowerCase().includes(needle))));
-  const shown = matches.filter(item => matchesStatus(item, status)).sort((a,b) => transferTime(b) - transferTime(a));
+      .some(value => value?.toLowerCase().includes(needle)))), [transfers, direction, needle]);
+  const shown = useMemo(() => matches.filter(item => matchesStatus(item, status)).sort((a,b) => transferTime(b) - transferTime(a)), [matches, status]);
   const completed = shown.filter(item => item.status === "completed");
+  const failed = shown.filter(item => retryable(item.status));
   const filtered = !!needle || direction !== "all" || status !== "All";
-  const today = dateFormat.format(new Date());
-  const groups = new Map<string, Transfer[]>();
-  for (const item of shown) {
-    const key = transferTime(item) ? dateFormat.format(transferTime(item)) : "Date unavailable";
-    const group = groups.get(key);
-    if (group) group.push(item); else groups.set(key, [item]);
-  }
+  const directionLabel = directionFilters.find(filter => filter.value === direction)?.label;
+  const retryDisabled = retrying || failed.every(item => busyIds.has(item.id));
+  const confirmClear = () => setClearIds(completed.map(item => item.id));
   function reset() { setSearch(""); setDirection("all"); setStatus("All"); }
+
+  async function retryFailed() {
+    const items = failed.filter(item => !pending.current.has(item.id));
+    if (!items.length || retrying) return;
+    for (const item of items) pending.current.add(item.id);
+    setBusyIds(new Set(pending.current));
+    setRetrying(true);
+    let queued = 0;
+    let firstError = "";
+    try {
+      for (const item of items) {
+        try {
+          // Preserve any resumable SFTP partial. The backend checks the original server binding.
+          await request(item.resumable ? "transfer_resume" : "transfer_retry", {
+            id: item.id, ...(item.direction !== "relay" && sessionId ? {preferredSessionId: sessionId} : {}),
+          });
+          queued++;
+        } catch (reason) {
+          if (!firstError) firstError = message(reason);
+        }
+      }
+      notify(`Queued ${queued} of ${items.length} transfers.${firstError ? " " + firstError : ""}`, queued !== items.length);
+      await refresh();
+    } catch (reason) {
+      notify(message(reason), true);
+    } finally {
+      for (const item of items) pending.current.delete(item.id);
+      setBusyIds(new Set(pending.current));
+      setRetrying(false);
+    }
+  }
 
   async function reload() {
     if (refreshing) return;
@@ -198,30 +281,58 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
           {directionFilters.map(filter => <button type="button" key={filter.value} aria-pressed={direction === filter.value}
             onClick={() => setDirection(filter.value)}>{"icon" in filter && <filter.icon size={13} aria-hidden="true"/>}{filter.label}</button>)}
         </div>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <Button ref={optionsButton} className="transfer-options" data-filtered={direction !== "all"}
+              aria-label={direction === "all" ? "Transfer filters and actions" : `Transfer filters and actions, ${directionLabel}`}>
+              <ListFilter size={15}/>{direction === "all" ? "Filters & actions" : directionLabel}
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="ui-menu transfer-options-menu" align="end" sideOffset={6} collisionPadding={8}>
+            <DropdownMenu.Label>Direction</DropdownMenu.Label>
+            <DropdownMenu.RadioGroup aria-label="Direction" value={direction} onValueChange={setDirection}>
+              {directionFilters.map(filter => <DropdownMenu.RadioItem key={filter.value} value={filter.value}>
+                {filter.label}<DropdownMenu.ItemIndicator><Check size={14}/></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+            <DropdownMenu.Separator className="ui-menu-separator"/>
+            {failed.length > 0 && <DropdownMenu.Item disabled={retryDisabled} onSelect={() => void retryFailed()}>
+              <RotateCcw size={14}/>Retry all failed
+            </DropdownMenu.Item>}
+            <DropdownMenu.Item disabled={!completed.length} onSelect={confirmClear}><Trash2 size={14}/>Clear completed</DropdownMenu.Item>
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </div>
       <div className="transfer-filter-row">
         <label className="transfer-search"><Search size={16} aria-hidden="true"/>
-          <input type="search" aria-label="Filter by file name or path" value={search} placeholder="Filter by file name or path…"
+          <input ref={searchField} type="search" aria-label="Filter by file name or path" value={search} placeholder="Filter by file name or path…"
             onChange={event => setSearch(event.target.value)}/>
         </label>
         <div className="transfer-history-actions">
-          <span aria-live="polite">{shown.length}{filtered && ` of ${transfers.length}`} {transfers.length === 1 ? "transfer" : "transfers"}</span>
-          <Button variant="ghost" disabled={!completed.length} onClick={() => setClearIds(completed.map(item => item.id))}>
+          <span className="transfer-count" aria-live="polite">{shown.length}{filtered && ` of ${transfers.length}`} {transfers.length === 1 ? "transfer" : "transfers"}</span>
+          {failed.length > 0 && <Button variant="ghost" busy={retrying} disabled={retryDisabled}
+            title="Retry failed and cancelled transfers in this view, resuming partial files when possible" onClick={() => void retryFailed()}>
+            <RotateCcw size={14} aria-hidden="true"/>Retry all failed
+          </Button>}
+          <Button ref={clearButton} variant="ghost" disabled={!completed.length} onClick={confirmClear}>
             <Trash2 size={14} aria-hidden="true"/>Clear completed
           </Button>
         </div>
       </div>
     </div>
-    {shown.length > 0 ? [...groups].map(([date, items]) => <section className="transfer-day" key={date}>
-      <h2>{date === today ? "Today" : date}</h2>
-      {items.map(item => <TransferCard key={item.id} item={item} busy={busyIds.has(item.id)} act={act} review={conflicts.review}/>)}
-    </section>) : <Empty icon={filtered ? <ListFilter size={26}/> : <Inbox size={27}/>}
+    {shown.length > 0 ? <TransferHistory key={JSON.stringify([status, direction, needle])} items={shown}
+      busyIds={busyIds} act={act} review={conflicts.review}/> : <Empty icon={filtered ? <ListFilter size={26}/> : <Inbox size={27}/>}
       title={filtered ? "No matching transfers" : "No transfers yet"}
       description={filtered ? "Try a different file name, path, or filter." : "Transfers appear here when you send or receive files in the file manager."}
       action={filtered && <Button onClick={reset}>Reset filters</Button>}/>}
     <Confirm open={clearIds.length > 0} title="Clear completed transfers?"
       description={`Remove ${clearIds.length} completed ${clearIds.length === 1 ? "transfer" : "transfers"} from this list. Your files stay in their folders.`}
       confirmLabel="Clear completed" onClose={() => setClearIds([])}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        const target = [optionsButton.current, clearButton.current].find(button => button?.getClientRects().length && !button.disabled);
+        (target || searchField.current)?.focus({ preventScroll: true });
+      }}
       onConfirm={async () => { await request("transfer_clear_completed", {ids: clearIds}); await refresh(); }}/>
     {conflicts.modal}
   </section>;

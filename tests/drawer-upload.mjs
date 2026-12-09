@@ -18,6 +18,7 @@ const fixture = await build({
       "  if(action==='transfer_reveal') return true;",
       "  if(action!=='file_list') throw Error('Unexpected action '+action);",
       "  const path = payload.path==='.' ? '/home' : payload.path;",
+      "  if(path==='/large') return {path,entries:Array.from({length:3000},(_,i)=>({name:'file-'+i,path:'/large/file-'+i,isDir:false,isSymlink:false,size:12}))};",
       "  return {path, entries:['folder','ordinary.txt',...f.uploaded].map((name,i)=>({name, path:path+'/'+name,isDir:i===0,isSymlink:false,size:12}))}; };",
       "function App(){const [id,change]=useState('first'), [transfers,setTransfers]=useState([]); f.switch=change;",
       " f.finishDownload=record=>setTransfers(old=>[record,...old.filter(x=>x.id!==record.id)]);",
@@ -318,6 +319,29 @@ try {
   await atFrame();
   assert.equal((await transfers()).length, 8);
   await expect(address).toHaveValue("/not-yet-opened");
+  await address.fill("/large"); await address.press("Enter");
+  const rows = drawer.locator(".drawer-entry-row");
+  const filter = drawer.getByRole("textbox", {name:"Filter remote files"});
+  await expect(drawer.getByRole("button",{name:"Select file-0",exact:true})).toBeVisible();
+  assert(await rows.count() < 80);
+  await filter.press("ArrowUp");
+  const last = drawer.getByRole("button",{name:"Select file-2999",exact:true});
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await last.press("Space");
+  await expect(last).toHaveAttribute("aria-pressed","true");
+  await last.press("Home");
+  const first = drawer.getByRole("button",{name:"Select file-0",exact:true});
+  await expect(first).toBeFocused();
+  await first.press("End");
+  await expect(last).toHaveAttribute("aria-pressed","true");
+  await last.press("ArrowUp");
+  await expect(drawer.getByRole("button",{name:"Select file-2998",exact:true})).toBeFocused();
+  await filter.fill("file-1752");
+  await filter.press("ArrowDown");
+  await expect(drawer.getByRole("button",{name:"Select file-1752",exact:true})).toBeFocused();
+  assert.equal(await rows.count(), 1);
+  console.log("PASS 3,000 drawer files, bounded rendering, keyboard jumps and retained selection.");
   assert.deepEqual(errors, []);
   console.log(
     "PASS drawer native SFTP upload batch, DPI, directory hint, duplicate and stale drops, completion refresh and retained focus.",

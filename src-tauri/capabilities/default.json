@@ -4,13 +4,18 @@
   "description": "Local desktop window and native file selection",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "allow-request",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-is-maximized",
+    "core:window:allow-is-fullscreen",
     "core:window:allow-close",
     "core:window:allow-destroy",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
-    "dialog:default"
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

@@ -30,7 +30,10 @@ struct RelayReader<'a> {
 
 impl Read for RelayReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.limit.grant(buffer.len(), self.cancel).map_err(std::io::Error::other)?;
+        let n = self
+            .limit
+            .grant(buffer.len(), self.cancel)
+            .map_err(std::io::Error::other)?;
         self.file.read(&mut buffer[..n])
     }
 }
@@ -126,7 +129,11 @@ pub(super) fn discard_verified(
     let digest = if upload {
         remote_hash(session, sftp, staged, cancel, download_limit)?
     } else {
-        checksum(fs::File::open(&path).map_err(|e| e.to_string())?, cancel, None)?
+        checksum(
+            fs::File::open(&path).map_err(|e| e.to_string())?,
+            cancel,
+            None,
+        )?
     };
     if digest == partial.prefix_sha256 {
         if upload {
@@ -187,12 +194,14 @@ pub(super) fn copy(
     progress: &mut Progress<'_>,
 ) -> Result<(), String> {
     let upload = progress.transfer.direction != "download";
-    let (source_session, source_sftp) = relay_source.map(|(session, sftp)| (session, sftp)).unwrap_or((session, sftp));
+    let (source_session, source_sftp) = relay_source
+        .map(|(session, sftp)| (session, sftp))
+        .unwrap_or((session, sftp));
     let remote_source = relay_source.is_some() || !upload;
     let download_limit = &progress.state.inner.sftp_bandwidth.download;
     let verify_source = || -> Result<(), String> {
-        let source =
-            conflict::inspect(source_sftp, remote_source, &entry.source)?.ok_or("Source no longer exists")?;
+        let source = conflict::inspect(source_sftp, remote_source, &entry.source)?
+            .ok_or("Source no longer exists")?;
         if !source.regular
             || source.size != Some(entry.size)
             || (entry.modified.is_some() && source.modified != entry.modified)
@@ -205,7 +214,13 @@ pub(super) fn copy(
     };
     verify_source()?;
     let source_hash = if remote_source {
-        remote_hash(source_session, source_sftp, &entry.source, progress.cancelled, download_limit)?
+        remote_hash(
+            source_session,
+            source_sftp,
+            &entry.source,
+            progress.cancelled,
+            download_limit,
+        )?
     } else {
         checksum(
             fs::File::open(&entry.source).map_err(|e| e.to_string())?,
@@ -257,7 +272,9 @@ pub(super) fn copy(
     if upload {
         let mut source: Box<dyn Read + '_> = if relay_source.is_some() {
             Box::new(RelayReader {
-                file: source_sftp.open(Path::new(&entry.source)).map_err(|e| format!("Could not read source host: {e}"))?,
+                file: source_sftp
+                    .open(Path::new(&entry.source))
+                    .map_err(|e| format!("Could not read source host: {e}"))?,
                 limit: download_limit,
                 cancel: progress.cancelled,
             })
@@ -276,7 +293,8 @@ pub(super) fn copy(
         }
         let digest = hash_prefix(&mut source, offset, progress.cancelled)?;
         if has_stage
-            && remote_hash(session, sftp, staged, progress.cancelled, download_limit)? != hex(&digest)
+            && remote_hash(session, sftp, staged, progress.cancelled, download_limit)?
+                != hex(&digest)
         {
             return Err("Partial file contents changed. Start a new transfer.".into());
         }

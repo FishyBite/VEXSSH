@@ -8,8 +8,11 @@ use rand::RngCore;
 use serde_json::{json, Value};
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
 
 const MAX_CONFIG_BACKUP: usize = 64 * 1024 * 1024;
+const VAULT_MISSING_KEY: &str = "The Windows credential vault key is missing. To recover saved credentials, restore the original Windows credential vault entry for this profile.";
+type VaultKey = Zeroizing<[u8; 32]>;
 
 fn check_backup_size(size: usize) -> Result<(), String> {
     if size > MAX_CONFIG_BACKUP {
@@ -18,23 +21,93 @@ fn check_backup_size(size: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn master_key(state: &AppState) -> Result<Vec<u8>, String> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK.lock().map_err(|e| e.to_string())?;
-    let service = if crate::profile_paths::legacy(&state.inner.directory) { "NEXSSH" } else { "VEXSSH" };
-    let entry = keyring::Entry::new(service, "vault-master-key-v1").map_err(|e| e.to_string())?;
-    match entry.get_password() {
-        Ok(encoded) => STANDARD.decode(encoded).map_err(|e| e.to_string()),
-        Err(keyring::Error::NoEntry) => {
-            let mut key = vec![0; 32];
-            rand::rngs::OsRng.fill_bytes(&mut key);
-            entry
-                .set_password(&STANDARD.encode(&key))
-                .map_err(|e| format!("Windows credential vault is unavailable: {e}"))?;
-            Ok(key)
-        }
-        Err(error) => Err(format!("Windows credential vault is unavailable: {error}")),
+#[cfg(not(test))]
+fn credential_entry(state: &AppState) -> Result<keyring::Entry, String> {
+    let service = if crate::profile_paths::legacy(&state.inner.directory) {
+        "NEXSSH"
+    } else {
+        "VEXSSH"
+    };
+    keyring::Entry::new(service, "vault-master-key-v1")
+        .map_err(|e| format!("Windows credential vault is unavailable: {e}"))
+}
+
+#[cfg(not(test))]
+fn read_master_key(state: &AppState) -> Result<Option<VaultKey>, String> {
+    let encoded = match credential_entry(state)?.get_password() {
+        Ok(value) => Zeroizing::new(value),
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(error) => return Err(format!("Windows credential vault is unavailable: {error}")),
+    };
+    let decoded = Zeroizing::new(
+        STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|_| "The Windows credential vault key is invalid.")?,
+    );
+    let mut key = Zeroizing::new([0; 32]);
+    if decoded.len() != key.len() {
+        return Err("The Windows credential vault key is invalid.".into());
     }
+    key.copy_from_slice(&decoded);
+    Ok(Some(key))
+}
+
+#[cfg(not(test))]
+fn store_master_key(state: &AppState, key: &VaultKey) -> Result<(), String> {
+    let encoded = Zeroizing::new(STANDARD.encode(key.as_slice()));
+    credential_entry(state)?
+        .set_password(&encoded)
+        .map_err(|e| format!("Windows credential vault is unavailable: {e}"))
+}
+
+#[cfg(test)]
+type TestKeys = std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, VaultKey>>;
+
+#[cfg(test)]
+fn test_vault_keys() -> &'static TestKeys {
+    static KEYS: std::sync::OnceLock<TestKeys> = std::sync::OnceLock::new();
+    KEYS.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+fn read_master_key(state: &AppState) -> Result<Option<VaultKey>, String> {
+    Ok(test_vault_keys()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&state.inner.directory)
+        .cloned())
+}
+
+#[cfg(test)]
+fn store_master_key(state: &AppState, key: &VaultKey) -> Result<(), String> {
+    test_vault_keys()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(state.inner.directory.clone(), key.clone());
+    Ok(())
+}
+
+// The immediate transaction serializes initial key creation with other writers
+// to the same database, including a concurrently open installer/portable build.
+fn master_key_for_write(
+    state: &AppState,
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<VaultKey, String> {
+    if let Some(key) = read_master_key(state)? {
+        return Ok(key);
+    }
+    let has_secrets: bool = tx
+        .query_row("SELECT EXISTS(SELECT 1 FROM secrets)", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    if has_secrets {
+        return Err(VAULT_MISSING_KEY.into());
+    }
+    let mut key = Zeroizing::new([0; 32]);
+    rand::rngs::OsRng
+        .try_fill_bytes(key.as_mut())
+        .map_err(|_| "Unable to generate a secure vault key.")?;
+    store_master_key(state, &key)?;
+    Ok(key)
 }
 
 fn encrypt(key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
@@ -55,29 +128,46 @@ fn decrypt(key: &[u8], encrypted: &[u8]) -> Result<Vec<u8>, String> {
         .decrypt(Nonce::from_slice(&encrypted[..12]), &encrypted[12..])
         .map_err(|_| "Unable to decrypt data. Check the password and backup file.".into())
 }
-pub fn save_secret(state: &AppState, id: &str, value: &Value) -> Result<(), String> {
-    let encrypted = encrypt(&master_key(state)?, value.to_string().as_bytes())?;
-    let db = state.db()?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, ciphertext BLOB NOT NULL)",
+
+fn backup_key(password: &str, salt: &[u8]) -> Result<VaultKey, String> {
+    let mut key = Zeroizing::new([0; 32]);
+    let parameters = argon2::Params::new(19 * 1024, 2, 1, Some(32))
+        .map_err(|_| "Backup key derivation settings are unavailable.")?;
+    argon2::Argon2::new(
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        parameters,
     )
-    .map_err(|e| e.to_string())?;
-    db.execute("INSERT INTO secrets(id,ciphertext) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext", rusqlite::params![id,encrypted]).map_err(|e| e.to_string())?;
-    Ok(())
+    .hash_password_into(password.as_bytes(), salt, key.as_mut())
+    .map_err(|_| "Unable to derive the backup key.")?;
+    Ok(key)
+}
+pub fn save_secret(state: &AppState, id: &str, value: &Value) -> Result<(), String> {
+    let mut db = state.db()?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let key = master_key_for_write(state, &tx)?;
+    let plaintext = Zeroizing::new(serde_json::to_vec(value).map_err(|e| e.to_string())?);
+    let encrypted = encrypt(key.as_slice(), &plaintext)?;
+    tx.execute("INSERT INTO secrets(id,ciphertext) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext", rusqlite::params![id,encrypted]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 pub fn load_secret(state: &AppState, id: &str) -> Result<Option<Value>, String> {
     let db = state.db()?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, ciphertext BLOB NOT NULL)",
-    )
-    .map_err(|e| e.to_string())?;
     let encrypted = db.query_row("SELECT ciphertext FROM secrets WHERE id=?1", [id], |row| {
         row.get::<_, Vec<u8>>(0)
     });
     match encrypted {
-        Ok(data) => serde_json::from_slice(&decrypt(&master_key(state)?, &data)?)
-            .map(Some)
-            .map_err(|e| e.to_string()),
+        Ok(data) => {
+            let key = read_master_key(state)?.ok_or(VAULT_MISSING_KEY)?;
+            let plaintext = Zeroizing::new(decrypt(key.as_slice(), &data).map_err(|_| {
+                "Unable to decrypt the saved credential with this Windows vault key."
+            })?);
+            serde_json::from_slice(&plaintext)
+                .map(Some)
+                .map_err(|_| "The saved credential is damaged.".into())
+        }
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(error) => Err(error.to_string()),
     }
@@ -113,17 +203,19 @@ pub fn trust_host(
 pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value, String> {
     match action {
         "identity_inspect" => {
-            let bytes = if let Some(id) = payload["keyId"].as_str().filter(|id| !id.is_empty()) {
-                load_secret(state, &format!("key:{id}"))?
-                    .ok_or("The selected SSH key is unavailable")?["privateKey"]
-                    .as_str()
-                    .ok_or("Stored key is invalid")?
-                    .as_bytes()
-                    .to_vec()
-            } else {
-                read_limited(required(&payload, "path")?, 1024 * 1024)
-                    .map_err(|error| format!("Unable to read private key file: {error}"))?
-            };
+            let bytes = Zeroizing::new(
+                if let Some(id) = payload["keyId"].as_str().filter(|id| !id.is_empty()) {
+                    load_secret(state, &format!("key:{id}"))?
+                        .ok_or("The selected SSH key is unavailable")?["privateKey"]
+                        .as_str()
+                        .ok_or("Stored key is invalid")?
+                        .as_bytes()
+                        .to_vec()
+                } else {
+                    read_limited(required(&payload, "path")?, 1024 * 1024)
+                        .map_err(|error| format!("Unable to read private key file: {error}"))?
+                },
+            );
             let key = parse_identity(&bytes)?;
             Ok(json!({"encrypted":key.is_encrypted(),"algorithm":key.algorithm().to_string()}))
         }
@@ -148,8 +240,10 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let name = required(&payload, "name")?;
             let passphrase = payload["passphrase"].as_str().filter(|s| !s.is_empty());
             let mut key = if action == "keys_import" {
-                let bytes = read_limited(required(&payload, "path")?, 1024 * 1024)
-                    .map_err(|error| format!("Unable to read private key file: {error}"))?;
+                let bytes = Zeroizing::new(
+                    read_limited(required(&payload, "path")?, 1024 * 1024)
+                        .map_err(|error| format!("Unable to read private key file: {error}"))?,
+                );
                 let key = parse_identity(&bytes)?;
                 if key.is_encrypted() {
                     key.decrypt(passphrase.ok_or("This private key requires a passphrase")?)
@@ -179,15 +273,16 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             }
             let private_key = key.to_openssh(LineEnding::LF).map_err(|e| e.to_string())?;
             let id = uuid::Uuid::new_v4().to_string();
-            let encrypted = encrypt(
-                &master_key(state)?,
-                json!({"privateKey":private_key.as_str()})
-                    .to_string()
-                    .as_bytes(),
-            )?;
             let metadata = json!({"id":id,"name":name,"type":algorithm,"fingerprint":fingerprint,"publicKey":public_key,"passphraseRequired":passphrase.is_some(),"createdAt":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()});
             let mut db = state.db()?;
-            let transaction = db.transaction().map_err(|e| e.to_string())?;
+            let transaction = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| e.to_string())?;
+            let vault_key = master_key_for_write(state, &transaction)?;
+            let secret = std::collections::BTreeMap::from([("privateKey", private_key.as_str())]);
+            let serialized =
+                Zeroizing::new(serde_json::to_vec(&secret).map_err(|e| e.to_string())?);
+            let encrypted = encrypt(vault_key.as_slice(), &serialized)?;
             transaction
                 .execute(
                     "INSERT INTO secrets(id,ciphertext) VALUES(?1,?2)",
@@ -282,18 +377,16 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let mut config = state.config()?;
             crate::storage::strip_secrets(&mut config);
             let envelope = json!({"format":"vexssh-config","version":1,"config":config});
-            let bytes = serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())?;
+            let bytes =
+                Zeroizing::new(serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())?);
             check_backup_size(bytes.len())?;
             let bytes = if let Some(password) =
                 payload["password"].as_str().filter(|s| !s.is_empty())
             {
                 let mut salt = [0; 16];
                 rand::rngs::OsRng.fill_bytes(&mut salt);
-                let mut key = [0; 32];
-                argon2::Argon2::default()
-                    .hash_password_into(password.as_bytes(), &salt, &mut key)
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_vec_pretty(&json!({"format":"vexssh-encrypted","version":1,"salt":STANDARD.encode(salt),"data":STANDARD.encode(encrypt(&key,&bytes)?)})).map_err(|e|e.to_string())?
+                let key = backup_key(password, &salt)?;
+                Zeroizing::new(serde_json::to_vec_pretty(&json!({"format":"vexssh-encrypted","version":1,"salt":STANDARD.encode(salt),"data":STANDARD.encode(encrypt(key.as_slice(),&bytes)?)})).map_err(|e|e.to_string())?)
             } else {
                 bytes
             };
@@ -304,10 +397,16 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
         }
         "backup_import" => {
             let path = required(&payload, "path")?;
+            let data = Zeroizing::new(read_limited(path, MAX_CONFIG_BACKUP as u64)?);
             let mut envelope: Value =
-                serde_json::from_slice(&read_limited(path, MAX_CONFIG_BACKUP as u64)?)
-                    .map_err(|e| e.to_string())?;
-            if matches!(envelope["format"].as_str(), Some("vexssh-encrypted" | "nexssh-encrypted")) {
+                serde_json::from_slice(&data).map_err(|_| "Unable to read the backup file.")?;
+            if matches!(
+                envelope["format"].as_str(),
+                Some("vexssh-encrypted" | "nexssh-encrypted")
+            ) {
+                if envelope["version"] != 1 {
+                    return Err("Unsupported encrypted backup version.".into());
+                }
                 let password = required(&payload, "password")?;
                 let salt = STANDARD
                     .decode(required(&envelope, "salt")?)
@@ -315,17 +414,19 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
                 if salt.len() != 16 {
                     return Err("Invalid backup salt".into());
                 }
-                let mut key = [0; 32];
-                argon2::Argon2::default()
-                    .hash_password_into(password.as_bytes(), &salt, &mut key)
-                    .map_err(|e| e.to_string())?;
+                let key = backup_key(password, &salt)?;
                 let data = STANDARD
                     .decode(required(&envelope, "data")?)
                     .map_err(|e| e.to_string())?;
-                envelope =
-                    serde_json::from_slice(&decrypt(&key, &data)?).map_err(|e| e.to_string())?;
+                let plaintext = Zeroizing::new(decrypt(key.as_slice(), &data)?);
+                envelope = serde_json::from_slice(&plaintext)
+                    .map_err(|_| "Unable to read the decrypted backup.")?;
             }
-            if !matches!(envelope["format"].as_str(), Some("vexssh-config" | "nexssh-config")) || envelope["version"] != 1 {
+            if !matches!(
+                envelope["format"].as_str(),
+                Some("vexssh-config" | "nexssh-config")
+            ) || envelope["version"] != 1
+            {
                 return Err("Unsupported backup format".into());
             }
             state.restore_config(envelope["config"].clone())?;
@@ -344,7 +445,11 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             let path = required(&payload, "path")?;
             let file: Value = serde_json::from_slice(&read_limited(path, 16 * 1024 * 1024)?)
                 .map_err(|e| e.to_string())?;
-            if !matches!(file["format"].as_str(), Some("vexssh-snippets" | "nexssh-snippets")) || file["version"] != 1 {
+            if !matches!(
+                file["format"].as_str(),
+                Some("vexssh-snippets" | "nexssh-snippets")
+            ) || file["version"] != 1
+            {
                 return Err("Unsupported snippet file format".into());
             }
             let imported = file["snippets"].as_array().ok_or("Missing snippets")?;
@@ -419,12 +524,17 @@ pub(crate) fn parse_identity(bytes: &[u8]) -> Result<PrivateKey, String> {
 fn write_new(path: &str, data: &[u8]) -> Result<(), String> {
     use std::{io::Write, path::Path};
     let target = Path::new(path);
-    let parent = target.parent().filter(|parent| !parent.as_os_str().is_empty())
+    let parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    staged.write_all(data).and_then(|_| staged.as_file().sync_all())
+    staged
+        .write_all(data)
+        .and_then(|_| staged.as_file().sync_all())
         .map_err(|e| e.to_string())?;
-    staged.persist_noclobber(target)
+    staged
+        .persist_noclobber(target)
         .map_err(|e| format!("Choose a new output filename: {}", e.error))?;
     Ok(())
 }
@@ -432,6 +542,48 @@ fn write_new(path: &str, data: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_pins_reopen_and_remain_scoped_to_the_profile_and_endpoint() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = AppState::new(directory.path().into()).unwrap();
+        trust_host(&state, "first", "sftp.example.invalid", 22, "fixture-first").unwrap();
+        trust_host(
+            &state,
+            "second",
+            "sftp.example.invalid",
+            22,
+            "fixture-second",
+        )
+        .unwrap();
+        drop(state);
+
+        let state = AppState::new(directory.path().into()).unwrap();
+        assert_eq!(
+            known_fingerprint(&state, "first", "sftp.example.invalid", 22)
+                .unwrap()
+                .as_deref(),
+            Some("fixture-first"),
+        );
+        assert_eq!(
+            known_fingerprint(&state, "first", "sftp.example.invalid", 2222).unwrap(),
+            None
+        );
+        assert_eq!(
+            known_fingerprint(&state, "first", "other.example.invalid", 22).unwrap(),
+            None
+        );
+        dispatch(&state, "known_hosts_delete", json!({"hostId": "first"})).unwrap();
+        assert_eq!(
+            known_fingerprint(&state, "first", "sftp.example.invalid", 22).unwrap(),
+            None
+        );
+        assert!(
+            known_fingerprint(&state, "second", "sftp.example.invalid", 22)
+                .unwrap()
+                .is_some()
+        );
+    }
     #[test]
     fn export_size_limit_matches_restore_envelope_limit() {
         assert!(check_backup_size(MAX_CONFIG_BACKUP).is_ok());
@@ -459,6 +611,122 @@ mod tests {
         modified[15] ^= 1;
         assert!(decrypt(&key, &modified).is_err());
         assert!(decrypt(&[8; 32], &encrypted).is_err());
+    }
+
+    #[test]
+    fn vault_roundtrips_legacy_ciphertext_and_preserves_it_when_key_is_missing() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = AppState::new(directory.path().into()).unwrap();
+        let old_key = Zeroizing::new([3; 32]);
+        let old_content = json!({"password": "vault-test-only"});
+        let ciphertext = encrypt(old_key.as_slice(), old_content.to_string().as_bytes()).unwrap();
+        let read_ciphertext = || -> Vec<u8> {
+            state
+                .db()
+                .unwrap()
+                .query_row(
+                    "SELECT ciphertext FROM secrets WHERE id='host:test'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        state
+            .db()
+            .unwrap()
+            .execute(
+                "INSERT INTO secrets(id,ciphertext) VALUES('host:test',?1)",
+                [&ciphertext],
+            )
+            .unwrap();
+        assert_eq!(
+            load_secret(&state, "host:test").unwrap_err(),
+            VAULT_MISSING_KEY
+        );
+        assert_eq!(
+            save_secret(&state, "host:new", &old_content).unwrap_err(),
+            VAULT_MISSING_KEY
+        );
+        assert!(read_master_key(&state).unwrap().is_none());
+        assert_eq!(read_ciphertext(), ciphertext);
+        store_master_key(&state, &old_key).unwrap();
+        assert_eq!(
+            load_secret(&state, "host:test").unwrap(),
+            Some(old_content.clone())
+        );
+        save_secret(&state, "host:new", &old_content).unwrap();
+        assert_eq!(load_secret(&state, "host:new").unwrap(), Some(old_content));
+        assert_eq!(read_ciphertext(), ciphertext);
+    }
+
+    #[test]
+    fn concurrent_first_writes_share_one_key_for_the_same_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = AppState::new(directory.path().into()).unwrap();
+        let gate = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for index in 0..4 {
+                let state = &state;
+                let gate = &gate;
+                scope.spawn(move || {
+                    gate.wait();
+                    save_secret(state, &format!("host:{index}"), &json!({"value":index})).unwrap();
+                });
+            }
+        });
+        for index in 0..4 {
+            assert_eq!(
+                load_secret(&state, &format!("host:{index}")).unwrap(),
+                Some(json!({"value":index}))
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_backups_preserve_config_and_accept_the_previous_format() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = AppState::new(directory.path().into()).unwrap();
+        let target = directory.path().join("config.json");
+        let password = "backup-test-only";
+        let original = state.config().unwrap();
+        dispatch(
+            &state,
+            "backup_export",
+            json!({"path": target, "password": password}),
+        )
+        .unwrap();
+        let restore = |password: &str| {
+            dispatch(
+                &state,
+                "backup_import",
+                json!({"path": target, "password": password}),
+            )
+        };
+        assert_eq!(restore(password).unwrap(), original);
+        assert!(restore("wrong-password-test").is_err());
+        assert_eq!(state.config().unwrap(), original);
+
+        let salt = [11; 16];
+        let mut old_key = Zeroizing::new([0; 32]);
+        argon2::Argon2::default()
+            .hash_password_into(password.as_bytes(), &salt, old_key.as_mut())
+            .unwrap();
+        let data =
+            serde_json::to_vec(&json!({"format":"nexssh-config", "version":1, "config":original}))
+                .unwrap();
+        let mut encrypted = encrypt(old_key.as_slice(), &data).unwrap();
+        let previous = |version: u8, data: &[u8]| {
+            json!({"format":"nexssh-encrypted", "version":version,
+            "salt":STANDARD.encode(salt),"data":STANDARD.encode(data)})
+        };
+        std::fs::write(&target, previous(1, &encrypted).to_string()).unwrap();
+        assert_eq!(restore(password).unwrap(), original);
+        std::fs::write(&target, previous(2, &encrypted).to_string()).unwrap();
+        assert!(restore(password).unwrap_err().contains("version"));
+        encrypted[13] ^= 1;
+        std::fs::write(&target, previous(1, &encrypted).to_string()).unwrap();
+        assert!(restore(password).is_err());
+        assert_eq!(state.config().unwrap(), original);
     }
     #[test]
     fn private_key_encoding_errors_are_actionable_and_do_not_echo_content() {

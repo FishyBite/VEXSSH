@@ -7,6 +7,10 @@ pub(super) const REQUIRED: &str = "A password is required for this saved databas
 fn vault_id(profile: &Value) -> Result<String, String> {
     let workspace = required(profile, "workspaceId")?;
     let profile_id = required(profile, "profileId")?;
+    stored_password_id(workspace, profile_id)
+}
+
+pub(crate) fn stored_password_id(workspace: &str, profile_id: &str) -> Result<String, String> {
     let identity = serde_json::to_vec(&(workspace, profile_id)).map_err(|e| e.to_string())?;
     Ok(format!("db:{:x}", Sha256::digest(identity)))
 }
@@ -22,7 +26,10 @@ fn target(state: &AppState, p: &Value) -> Result<Value, String> {
         }
         None => {
             if p["sshHostId"].as_str().is_some_and(|s| !s.is_empty()) {
-                return Err("Connect to the saved SSH host before storing or using its database password.".into());
+                return Err(
+                    "Connect to the saved SSH host before storing or using its database password."
+                        .into(),
+                );
             }
             None
         }
@@ -41,16 +48,25 @@ pub(super) fn read(state: &AppState, p: &Value) -> Result<String, String> {
     if secret["target"] != target {
         return Err(REQUIRED.into());
     }
-    Ok(required(&secret, "password").map_err(|_| REQUIRED)?.to_owned())
+    Ok(required(&secret, "password")
+        .map_err(|_| REQUIRED)?
+        .to_owned())
 }
 
 pub(super) fn write(state: &AppState, p: &Value) -> Result<(), String> {
     let password = required(p, "password")?;
-    security::save_secret(state, &vault_id(p)?, &json!({"password":password, "target":target(state,p)?}))
+    security::save_secret(
+        state,
+        &vault_id(p)?,
+        &json!({"password":password, "target":target(state,p)?}),
+    )
 }
 
 pub(super) fn forget(state: &AppState, p: &Value) -> Result<(), String> {
-    state.db()?.execute("DELETE FROM secrets WHERE id=?1", [vault_id(p)?]).map_err(|e| e.to_string())?;
+    state
+        .db()?
+        .execute("DELETE FROM secrets WHERE id=?1", [vault_id(p)?])
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -66,18 +82,37 @@ mod tests {
             "port":3306,"database":"qa","username":"qa","tls":true,"password":"fixture-only-password"});
         write(&state, &p).unwrap();
         let restored = AppState::new(directory.path().into()).unwrap();
-        assert_eq!(read(&restored,&p).unwrap(), "fixture-only-password");
-        for (key, value) in [("workspaceId", json!("other")), ("profileId",json!("copy")), ("engine",json!("mysql")),
-            ("host",json!("other")), ("port",json!(3307)), ("username",json!("other")), ("tls",json!(false)),
-            ("database",json!("other")), ("authSource",json!("new")), ("mongoSrv",json!(true)), ("sshHostId",json!("new"))] {
+        assert_eq!(read(&restored, &p).unwrap(), "fixture-only-password");
+        for (key, value) in [
+            ("workspaceId", json!("other")),
+            ("profileId", json!("copy")),
+            ("engine", json!("mysql")),
+            ("host", json!("other")),
+            ("port", json!(3307)),
+            ("username", json!("other")),
+            ("tls", json!(false)),
+            ("database", json!("other")),
+            ("authSource", json!("new")),
+            ("mongoSrv", json!(true)),
+            ("sshHostId", json!("new")),
+        ] {
             let mut updated = p.clone();
             updated[key] = value;
-            assert!(read(&restored,&updated).is_err(), "{key}");
+            assert!(read(&restored, &updated).is_err(), "{key}");
         }
-        let bytes: Vec<u8> = restored.db().unwrap().query_row("SELECT ciphertext FROM secrets WHERE id=?1",
-            [vault_id(&p).unwrap()], |row| row.get(0)).unwrap();
-        assert!(!bytes.windows(b"fixture-only-password".len()).any(|part| part == b"fixture-only-password"));
+        let bytes: Vec<u8> = restored
+            .db()
+            .unwrap()
+            .query_row(
+                "SELECT ciphertext FROM secrets WHERE id=?1",
+                [vault_id(&p).unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!bytes
+            .windows(b"fixture-only-password".len())
+            .any(|part| part == b"fixture-only-password"));
         forget(&restored, &p).unwrap();
-        assert_eq!(read(&restored,&p).unwrap_err(), REQUIRED);
+        assert_eq!(read(&restored, &p).unwrap_err(), REQUIRED);
     }
 }

@@ -1,3 +1,4 @@
+use crate::recording::Recording;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,7 +13,6 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
-use crate::recording::Recording;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

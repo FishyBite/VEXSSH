@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { recordHostActivity } from "./hostActivity";
-import { ChevronRight, Database, FolderTree, Pencil, Plus, RefreshCw, Search, Table2, Trash2, Unplug } from "lucide-react";
+import { ChevronRight, Database, FolderTree, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Search, Table2, Trash2, Unplug } from "lucide-react";
+import { SplitDivider } from "./SplitDivider";
 import { request } from "./api";
 import { Button, Confirm, Empty, ErrorBox, IconButton, PageHeader } from "./ui";
 import { message, uid, type Host, type ProfileRequest, type Session } from "./types";
@@ -42,6 +43,8 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
   const [closing, setClosing] = useState("");
   const pending = useRef<AbortController | null>(null);
   const [opening, setOpening] = useState("");
+  const [sidebarRatio, setSidebarRatio] = useState(25);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const handles = useRef(new Set<string>());
   const present = useRef(true);
   const binding = context && bindHost(context, sessions);
@@ -193,8 +196,9 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
     {opening && !form && <div className="db-file-banner" role="status">Connecting to {opening}… <Button onClick={() => pending.current?.abort()}>Cancel</Button></div>}
     {incoming && <p className="db-file-banner" role="status">Choose a SQL connection for <strong>{incoming.name}</strong>.
       <Button onClick={() => onFileConsumed?.(incoming.id)}>Dismiss</Button></p>}
-    <div className={"db-layout" + (!selected ? " db-picking" : "")}>
-      <section className="db-profiles" aria-label="Saved database connections">
+    <div className={"db-layout" + (!selected ? " db-picking" : !sidebarOpen ? " db-sidebar-collapsed" : "")}
+      style={{ "--db-sidebar-width": sidebarRatio + "%" } as CSSProperties}>
+      <section className="db-profiles" aria-label="Saved database connections" hidden={!!selected && !sidebarOpen}>
         {!!selected && <h2><Database size={16} /> Connections <small>{choices.length}</small></h2>}
         {!choices.length && <Empty icon={<Database size={26}/>} title="No saved connections"
           description={context ? "Create a connection for this host or open a local SQLite file." : "Choose New connection to open a database."} />}
@@ -222,11 +226,13 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
           });
         })}</div>
       </section>
+      {selected && sidebarOpen && <SplitDivider direction="vertical" label="Resize database sidebar" ratio={sidebarRatio} onResize={setSidebarRatio}/>}
       {connections.map(c => {
         const live = !c.sshId || sessions.some(s => s.id === c.sshId && s.status === "connected");
         const file = selected === c.slot && incoming && !["redis","mongodb"].includes(presetFor(c.profile).engine) ? incoming : undefined;
         return <DatabaseSession key={c.slot} workspace={workspace} connection={c} visible={c.slot === selected} routeLost={!live}
           closing={closing === c.slot} file={file} onFileConsumed={onFileConsumed} onDirtyChange={markDirty}
+          sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(open => !open)}
           onDisconnect={() => dirtySlots.has(c.slot) ? setDiscardConnection(c) : void disconnect(c)}
           onReconnect={() => openProfile(c.profile, c)} />;
       })}
@@ -262,8 +268,9 @@ interface SessionProps {
   workspace: string; connection: Connection; visible: boolean; routeLost: boolean; closing: boolean;
   file?: DatabaseFileRequest; onFileConsumed?: (id:string)=>void; onDisconnect:()=>void; onReconnect:()=>void;
   onDirtyChange: (slot: string, dirty: boolean) => void;
+  sidebarOpen: boolean; onToggleSidebar: () => void;
 }
-function DatabaseSession({ workspace, connection:c, visible, routeLost, closing, file, onFileConsumed, onDisconnect, onReconnect, onDirtyChange }: SessionProps) {
+function DatabaseSession({ workspace, connection:c, visible, routeLost, closing, file, onFileConsumed, onDisconnect, onReconnect, onDirtyChange, sidebarOpen, onToggleSidebar }: SessionProps) {
   const { profile, id, readOnly } = c;
   const { engine } = presetFor(profile);
   const relational = engine !== "mongodb" && engine !== "redis";
@@ -299,7 +306,7 @@ function DatabaseSession({ workspace, connection:c, visible, routeLost, closing,
     if (list) list.push(o); else groups.set(o.schema,[o]);
   }
   return <div className="db-session" hidden={!visible}>
-    <aside className="db-objects" aria-label={"Objects for " + profile.name}>
+    <aside className="db-objects" id={"db-objects-" + c.slot} aria-label={"Objects for " + profile.name} hidden={!sidebarOpen}>
       <header><h2><FolderTree size={16}/> Objects</h2>
         <IconButton label="Refresh objects" disabled={fetching || unavailable || busy} onClick={() => setRefresh(x => x+1)}><RefreshCw size={14}/></IconButton></header>
       <label className="db-search"><Search size={14}/><input type="search" aria-label="Filter database objects" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter objects…"/></label>
@@ -314,6 +321,8 @@ function DatabaseSession({ workspace, connection:c, visible, routeLost, closing,
         {profile.production && <small className="db-prod">Production</small>}{readOnly && <small>Read-only</small>}</h2>
         <small title={target}>{engines[engine].name} · {target}{engine !== "sqlite" && " · " + c.route}</small></div>
         <div className="toolbar">
+          <IconButton label={sidebarOpen ? "Hide Objects sidebar" : "Show Objects sidebar"} aria-expanded={sidebarOpen} aria-controls={"db-objects-" + c.slot}
+            onClick={onToggleSidebar}>{sidebarOpen ? <PanelLeftClose size={16}/> : <PanelLeftOpen size={16}/>}</IconButton>
           <IconButton label="Reconnect database" disabled={closing || (busy && !routeLost)} onClick={onReconnect}><RefreshCw size={15}/></IconButton>
           <IconButton label="Disconnect database" disabled={busy || closing} onClick={onDisconnect}><Unplug size={16}/></IconButton>
         </div></header>

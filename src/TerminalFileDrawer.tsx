@@ -1,5 +1,6 @@
 import {
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -24,6 +25,7 @@ import { drawerDownloadPlan, type DrawerDownloadHistory } from "./drawerDownload
 import { queueFileTransfers } from "./queueFileTransfers";
 import { sessionTabId } from "./terminalLayout";
 import { request } from "./api";
+import { DirectoryRows, type DirectoryRowNavigation } from "./DirectoryRows";
 import { message, type FileEntry, type Host, type Session, type Transfer } from "./types";
 import { HostMark, sessionHostLabel } from "./HostIdentity";
 import { fileDropHeading } from "./fileTransferDrag";
@@ -32,7 +34,7 @@ import { useDrawerUpload } from "./useDrawerUpload";
 import { Button, IconButton } from "./ui";
 import "./terminal-file-drawer.css";
 
-type Listing = { path: string; entries: FileEntry[] };
+type Listing = { path: string; entries: FileEntry[]; skipped?: number };
 type Destination = { path: string };
 type Response = { destination: Destination; listing?: Listing; error?: string };
 const noTransfers: Transfer[] = [];
@@ -103,6 +105,7 @@ export function TerminalFileDrawer({
   const tabKey = sessionTabId(session);
   const [refresh, setRefresh] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const rowNavigation = useRef<DirectoryRowNavigation>(null);
   const listingLife = useRef<AbortController | null>(null);
   const focusAfterNavigation = useRef(false);
   const inFlight = useRef(new Set<Promise<void>>());
@@ -113,6 +116,7 @@ export function TerminalFileDrawer({
     listingLife.current?.abort();
     focusAfterNavigation.current = focusList;
     if (focusList) listRef.current?.focus({ preventScroll: true });
+    if (listRef.current) listRef.current.scrollTop = 0;
     setAddress(path);
     setSelectedPaths([]);
     selectionAnchor.current = "";
@@ -184,11 +188,13 @@ export function TerminalFileDrawer({
   const ready = response?.destination === destination ? response : undefined;
   const listing = ready?.listing;
   const path = listing?.path || destination.path;
-  const visibleEntries = listing?.entries.filter((entry) =>
-    entry.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
-  ) ?? [];
-  const selectedSet = new Set(selectedPaths);
-  const selectedEntries = listing?.entries.filter((entry) => !entry.isDir && selectedSet.has(entry.path)) ?? [];
+  const visibleEntries = useMemo(() => {
+    const needle = filter.toLocaleLowerCase();
+    return listing?.entries.filter(entry => entry.name.toLocaleLowerCase().includes(needle)) ?? [];
+  }, [listing, filter]);
+  const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
+  const selectedEntries = useMemo(() =>
+    listing?.entries.filter(entry => !entry.isDir && selectedSet.has(entry.path)) ?? [], [listing, selectedSet]);
   const selected = selectedEntries.length === 1 ? selectedEntries[0] : undefined;
   const tabDownloads = history.get(tabKey);
   const lastDownload = transfers.find((transfer) =>
@@ -299,11 +305,9 @@ export function TerminalFileDrawer({
       event.nativeEvent.isComposing
     )
       return;
-    const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>(".drawer-entry"),
-    );
-    const index = rows.indexOf(document.activeElement as HTMLButtonElement);
-    let next: HTMLButtonElement | undefined;
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".drawer-entry-row");
+    const index = row ? Number(row.dataset.index) : -1;
+    let next: number | undefined;
     if (event.key === "Enter" && visibleEntries.length) {
       event.preventDefault();
       activate(visibleEntries[Math.max(index, 0)]);
@@ -327,11 +331,11 @@ export function TerminalFileDrawer({
       return;
     }
     if (event.key === "ArrowDown")
-      next = rows[Math.min(index + 1, rows.length - 1)];
+      next = Math.min(index + 1, visibleEntries.length - 1);
     else if (event.key === "ArrowUp")
-      next = rows[index < 0 ? rows.length - 1 : Math.max(index - 1, 0)];
-    else if (event.key === "Home") next = rows[0];
-    else if (event.key === "End") next = rows.at(-1);
+      next = index < 0 ? visibleEntries.length - 1 : Math.max(index - 1, 0);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = visibleEntries.length - 1;
     else if (event.key === "ArrowLeft" && listing && listing.path !== "/") {
       event.preventDefault();
       navigate(
@@ -340,9 +344,9 @@ export function TerminalFileDrawer({
       );
       return;
     }
-    if (next) {
+    if (next !== undefined && next >= 0) {
       event.preventDefault();
-      next.focus();
+      rowNavigation.current?.focus(next, ".drawer-entry");
     }
   }
 
@@ -421,8 +425,7 @@ export function TerminalFileDrawer({
               listRef.current?.focus();
             } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              const rows = listRef.current?.querySelectorAll<HTMLButtonElement>(".drawer-entry");
-              if (rows?.length) rows[event.key === "ArrowDown" ? 0 : rows.length - 1].focus();
+              rowNavigation.current?.focus(event.key === "ArrowDown" ? 0 : visibleEntries.length - 1, ".drawer-entry");
             } else if (event.key === "Enter" && visibleEntries.length) {
               event.preventDefault();
               activate(visibleEntries[0]);
@@ -447,12 +450,14 @@ export function TerminalFileDrawer({
         >
           {!ready && <p role="status">Loading folder…</p>}
           {ready?.error && <p role="alert">{ready.error}</p>}
-          {listing && listing.entries.length === 0 && (
+          {!!listing?.skipped && <p role="status">Some items have filenames that VEXSSH cannot display.</p>}
+          {listing && !listing.skipped && listing.entries.length === 0 && (
             <p>This folder is empty.</p>
           )}
           {listing && listing.entries.length > 0 && !visibleEntries.length && <p role="status">No matching files.</p>}
-          {visibleEntries.map((entry) => (
-            <div key={entry.path} className="drawer-entry-row">
+          <DirectoryRows entries={visibleEntries} scrollRef={listRef} navigation={rowNavigation} estimate={32}
+            label="Remote directory contents" render={(entry, rowProps) => (
+            <div key={entry.path} {...rowProps} className="drawer-entry-row">
             <button
               type="button"
               tabIndex={-1}
@@ -488,7 +493,7 @@ export function TerminalFileDrawer({
               checked={selectedSet.has(entry.path)} aria-label={"Include " + entry.name + " in selection"}
               onChange={() => selectFile(entry, true, false)} />}
             </div>
-          ))}
+          )}/>
         </div>
         {hover && (
           <div className="drawer-drop-hint" role="status">

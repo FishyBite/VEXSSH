@@ -3,6 +3,7 @@ on:
   release:
     types: [published, edited, unpublished, deleted]
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: windows-download-index

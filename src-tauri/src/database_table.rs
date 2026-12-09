@@ -14,7 +14,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, String>;
 
-pub(super) fn restrict_sqlite(db: &Connection) -> Result<()> {
+pub(super) fn restrict_sqlite(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF")
         .map_err(ioerr)?;
     db.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
@@ -43,8 +43,8 @@ pub(super) fn restrict_sqlite(db: &Connection) -> Result<()> {
             Authorization::Allow
         }
         _ => Authorization::Deny,
-    }));
-    Ok(())
+    }))
+    .map_err(ioerr)
 }
 pub(super) fn csv_target(path: &Path, dbs: &[PathBuf]) -> Result<tempfile::NamedTempFile> {
     export_target(path, dbs, "csv")
@@ -56,7 +56,10 @@ fn export_target(path: &Path, dbs: &[PathBuf], extension: &str) -> Result<tempfi
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.eq_ignore_ascii_case(extension))
     {
-        return Err(format!("Choose an absolute {} file path.", extension.to_uppercase()));
+        return Err(format!(
+            "Choose an absolute {} file path.",
+            extension.to_uppercase()
+        ));
     }
     let parent =
         std::fs::canonicalize(path.parent().ok_or("Missing destination folder")?).map_err(ioerr)?;
@@ -248,23 +251,43 @@ fn cell(v: ValueRef<'_>, full: bool) -> (Option<String>, bool) {
 }
 pub(super) fn export_result(p: &Value, dbs: &[PathBuf]) -> Result<Value> {
     let ext = crate::required(p, "format")?;
-    if !matches!(ext, "csv" | "json") { return Err("Choose CSV or JSON.".into()); }
+    if !matches!(ext, "csv" | "json") {
+        return Err("Choose CSV or JSON.".into());
+    }
     let columns = p["columns"].as_array().ok_or("Missing result columns")?;
     let rows = p["rows"].as_array().ok_or("Missing result rows")?;
-    if columns.is_empty() || columns.len() > 32_767 || !columns.iter().all(Value::is_string) || rows.len() > ROW_LIMIT ||
-        rows.iter().any(|r| !r.as_array().is_some_and(|cells| cells.len() == columns.len() && cells.iter().all(|c| c.is_null() || c.is_string()))) {
+    if columns.is_empty()
+        || columns.len() > 32_767
+        || !columns.iter().all(Value::is_string)
+        || rows.len() > ROW_LIMIT
+        || rows.iter().any(|r| {
+            !r.as_array().is_some_and(|cells| {
+                cells.len() == columns.len() && cells.iter().all(|c| c.is_null() || c.is_string())
+            })
+        })
+    {
         return Err("Invalid query result grid.".into());
     }
     let path = Path::new(crate::required(p, "path")?);
     let mut temp = export_target(path, dbs, ext)?;
     if ext == "csv" {
-        csv_record(&mut temp, columns.iter().map(|c| c.as_str().unwrap().to_string()))?;
+        csv_record(
+            &mut temp,
+            columns.iter().map(|c| c.as_str().unwrap().to_string()),
+        )?;
         for row in rows {
-            csv_record(&mut temp, row.as_array().unwrap().iter().map(|c| c.as_str().unwrap_or("").to_string()))?;
+            csv_record(
+                &mut temp,
+                row.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_str().unwrap_or("").to_string()),
+            )?;
         }
     } else {
         // A column array preserves duplicate SQL aliases and NULL cells.
-        serde_json::to_writer_pretty(&mut temp, &json!({"columns":columns, "rows":rows})).map_err(ioerr)?;
+        serde_json::to_writer_pretty(&mut temp, &json!({"columns":columns, "rows":rows}))
+            .map_err(ioerr)?;
     }
     temp.as_file().sync_all().map_err(ioerr)?;
     temp.persist(path).map_err(ioerr)?;

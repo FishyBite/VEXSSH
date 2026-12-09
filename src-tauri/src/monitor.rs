@@ -2,7 +2,7 @@ use crate::{required, AppState};
 use serde_json::{json, Value};
 use std::io::Read;
 
-const SCRIPT: &str = r#"export LC_ALL=C; printf 'HOST\n'; hostname; printf 'OS\n'; uname -srm; printf 'UPTIME\n'; cat /proc/uptime; printf 'LOAD\n'; cat /proc/loadavg; printf 'CPU1\n'; head -n 1 /proc/stat; sleep 0.25; printf 'CPU2\n'; head -n 1 /proc/stat; printf 'RAM\n'; cat /proc/meminfo; printf 'DISK\n'; df -Pk /; printf 'NETWORK\n'; cat /proc/net/dev; printf 'PROCESSES\n'
+const SCRIPT: &str = r#"export LC_ALL=C; printf 'HOST\n'; hostname; printf 'OS\n'; uname -srm; printf 'UPTIME\n'; cat /proc/uptime; printf 'LOAD\n'; cat /proc/loadavg; printf 'CPU1\n'; head -n 1 /proc/stat; sleep 0.25; printf 'CPU2\n'; head -n 1 /proc/stat; printf 'RAM\n'; cat /proc/meminfo; printf 'DISK\n'; df -Pk /; printf 'MOUNTS\n'; df -Pk; printf 'NETWORK\n'; cat /proc/net/dev; printf 'PROCESSES\n'
 ps -eo pid=,user:32=,pcpu=,pmem=,comm= --sort=-pcpu | head -n 512 | while read -r pid owner cpu mem command; do
     IFS= read -r stat 2>/dev/null < "/proc/$pid/stat" || continue
     set -- ${stat##*) }
@@ -75,17 +75,32 @@ pub fn read(state: &AppState, payload: Value) -> Result<Value, String> {
     let mut output = String::new();
     channel
         .by_ref()
-        .take(1024 * 1024)
+        .take(1024 * 1024 + 1)
         .read_to_string(&mut output)
         .map_err(|e| e.to_string())?;
+    if output.len() > 1024 * 1024 {
+        return Err("Server monitoring sample exceeds 1 MiB".into());
+    }
     channel.wait_close().map_err(|e| e.to_string())?;
     parse(&output)
 }
 fn section<'a>(output: &'a str, name: &str, next: &str) -> Result<&'a str, String> {
-    output
-        .split_once(&format!("{name}\n"))
-        .and_then(|(_, tail)| tail.split_once(&format!("{next}\n")))
-        .map(|(value, _)| value.trim())
+    let start = format!("{name}\n");
+    let after = output.strip_prefix(&start).or_else(|| {
+        output
+            .split_once(&format!("\n{start}"))
+            .map(|(_, rest)| rest)
+    });
+    after
+        .and_then(|tail| {
+            let next = format!("{next}\n");
+            if tail.starts_with(&next) {
+                Some("")
+            } else {
+                tail.split_once(&format!("\n{next}"))
+                    .map(|(value, _)| value.trim_end())
+            }
+        })
         .ok_or_else(|| {
             format!("Monitoring requires Linux /proc and standard shell utilities. Missing {name}.")
         })
@@ -110,6 +125,50 @@ fn cpu_sample(line: &str) -> Result<(u64, u64), String> {
         .ok_or("CPU idle counter exceeds supported range")?;
     Ok((total, idle))
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MountUsage<'a> {
+    filesystem: &'a str,
+    mount_point: &'a str,
+    total: u64,
+    used: u64,
+    percent: u32,
+}
+
+// The device and mount path may both contain whitespace. Locate the numeric
+// columns, then keep the original names, including spaces inside a path.
+fn mount_usage(line: &str) -> Option<MountUsage<'_>> {
+    let mut fields = line.split_ascii_whitespace();
+    let mut blocks = fields.next()?;
+    let mut used = fields.next()?;
+    let mut available = fields.next()?;
+    for capacity in fields {
+        if let Some(percent) = capacity
+            .strip_suffix('%')
+            .and_then(|v| v.parse::<u32>().ok())
+        {
+            let start = blocks.as_ptr() as usize - line.as_ptr() as usize;
+            let end = capacity.as_ptr() as usize - line.as_ptr() as usize + capacity.len();
+            let filesystem = line[..start].trim();
+            let mount_point = line[end..].trim_start();
+            if !filesystem.is_empty()
+                && mount_point.starts_with('/')
+                && available.parse::<i128>().is_ok()
+            {
+                return Some(MountUsage {
+                    filesystem,
+                    mount_point,
+                    total: blocks.parse::<u64>().ok()?.checked_mul(1024)?,
+                    used: used.parse::<u64>().ok()?.checked_mul(1024)?,
+                    percent,
+                });
+            }
+        }
+        (blocks, used, available) = (used, available, capacity);
+    }
+    None
+}
+
 fn parse(output: &str) -> Result<Value, String> {
     let first = cpu_sample(section(output, "CPU1", "CPU2")?)?;
     let second = cpu_sample(section(output, "CPU2", "RAM")?)?;
@@ -129,25 +188,14 @@ fn parse(output: &str) -> Result<Value, String> {
     };
     let total = memory("MemTotal:")?;
     let available = memory("MemAvailable:")?;
-    let disk = section(output, "DISK", "NETWORK")?
+    let disk = section(output, "DISK", "MOUNTS")?
         .lines()
-        .last()
-        .ok_or("Missing disk data")?
-        .split_whitespace()
+        .find_map(mount_usage)
+        .ok_or("Unable to parse root filesystem usage")?;
+    let mounts = section(output, "MOUNTS", "NETWORK")?
+        .lines()
+        .filter_map(mount_usage)
         .collect::<Vec<_>>();
-    if disk.len() < 6 {
-        return Err("Unable to parse server disk usage".into());
-    }
-    let disk_total = disk[1]
-        .parse::<u64>()
-        .map_err(|e| e.to_string())?
-        .checked_mul(1024)
-        .ok_or("Disk capacity exceeds supported range")?;
-    let disk_used = disk[2]
-        .parse::<u64>()
-        .map_err(|e| e.to_string())?
-        .checked_mul(1024)
-        .ok_or("Disk usage exceeds supported range")?;
     let mut rx = 0u64;
     let mut tx = 0u64;
     for line in section(output, "NETWORK", "PROCESSES")?.lines() {
@@ -182,7 +230,7 @@ fn parse(output: &str) -> Result<Value, String> {
         .filter(|value| value.is_finite() && *value >= 0.0)
         .ok_or("Missing or invalid uptime")?;
     Ok(
-        json!({"hostname":section(output,"HOST","OS")?,"os":section(output,"OS","UPTIME")?,"uptime":uptime,"load":load,"cpu":cpu.clamp(0.0,100.0),"ram":{"used":total.saturating_sub(available),"total":total},"disk":{"used":disk_used,"total":disk_total},"network":{"rx":rx,"tx":tx},"processes":processes(output.split_once("PROCESSES\n").map(|(_,value)|value).unwrap_or(""))}),
+        json!({"hostname":section(output,"HOST","OS")?,"os":section(output,"OS","UPTIME")?,"uptime":uptime,"load":load,"cpu":cpu.clamp(0.0,100.0),"ram":{"used":total.saturating_sub(available),"total":total},"disk":{"used":disk.used,"total":disk.total},"mounts":mounts,"network":{"rx":rx,"tx":tx},"processes":processes(output.split_once("PROCESSES\n").map(|(_,value)|value).unwrap_or(""))}),
     )
 }
 #[cfg(test)]
@@ -208,7 +256,7 @@ mod tests {
             ]
         );
     }
-    const SAMPLE: &str = "HOST\nfixture\nOS\nLinux 6.8 x86_64\nUPTIME\n1234.5 4567.8\nLOAD\n0.25 0.50 1.00 1/10 100\nCPU1\ncpu 100 10 20 800 20 0 0 50 10 1\nCPU2\ncpu 150 10 40 820 20 0 0 60 10 1\nRAM\nMemTotal: 8192 kB\nMemAvailable: 2048 kB\nDISK\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 10000 5000 5000 50% /\nNETWORK\nInter-| Receive | Transmit\n lo: 50 0 0 0 0 0 0 0 50 0 0 0 0 0 0 0\n eth0: 1200 0 0 0 0 0 0 0 3400 0 0 0 0 0 0 0\nPROCESSES\nPID COMMAND %CPU %MEM\n1 init 0 0\n";
+    const SAMPLE: &str = "HOST\nfixture\nOS\nLinux 6.8 x86_64\nUPTIME\n1234.5 4567.8\nLOAD\n0.25 0.50 1.00 1/10 100\nCPU1\ncpu 100 10 20 800 20 0 0 50 10 1\nCPU2\ncpu 150 10 40 820 20 0 0 60 10 1\nRAM\nMemTotal: 8192 kB\nMemAvailable: 2048 kB\nDISK\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 10000 5000 5000 50% /\nMOUNTS\n/dev/root 10000 5000 5000 50% /\nNETWORK\nInter-| Receive | Transmit\n lo: 50 0 0 0 0 0 0 0 50 0 0 0 0 0 0 0\n eth0: 1200 0 0 0 0 0 0 0 3400 0 0 0 0 0 0 0\nPROCESSES\nPID COMMAND %CPU %MEM\n1 init 0 0\n";
     #[test]
     fn parses_counter_format_and_units() {
         let sample = parse(SAMPLE).unwrap();
@@ -226,6 +274,36 @@ mod tests {
         assert!(parse(&SAMPLE.replace("0.25 0.50 1.00", "unavailable 0.50 1.00")).is_err());
         assert!(parse(&SAMPLE.replace("0.25 0.50 1.00 1/10 100", "0.25")).is_err());
         assert!(parse(&SAMPLE.replace("0.25 0.50 1.00", "NaN 0.50 1.00")).is_err());
+    }
+    #[test]
+    fn lists_mounts_independently_of_root_and_keeps_spaces() {
+        let output = SAMPLE.replace(
+            "MOUNTS\n/dev/root 10000 5000 5000 50% /",
+            "MOUNTS\nFilesystem 1024-blocks Used Available Capacity Mounted on\n\
+             /dev/mapper/data disk 230 220 10 96% /mnt/Server  files\n\
+             //server/share 100 25 75 25% /srv/NETWORK\n\
+             overlay 10000 5000 5000 50% /bind/root",
+        );
+        let sample = parse(&output).unwrap();
+        let mounts = sample["mounts"].as_array().unwrap();
+        assert_eq!(mounts.len(), 3);
+        assert_eq!(mounts[0]["filesystem"], "/dev/mapper/data disk");
+        assert_eq!(mounts[0]["mountPoint"], "/mnt/Server  files");
+        assert_eq!(mounts[0]["total"], 230 * 1024);
+        assert_eq!(mounts[0]["percent"], 96);
+        assert_eq!(sample["disk"]["total"], 10000 * 1024);
+    }
+    #[test]
+    fn skips_invalid_mounts_without_losing_root_metrics() {
+        let output = SAMPLE.replace(
+            "MOUNTS\n/dev/root 10000 5000 5000 50% /",
+            "MOUNTS\nbad row\n/dev/data 18446744073709551615 1 0 100% /data\n\
+             /dev/data 60 x 5 92% /data\n/dev/data 60 65 -5 109% /data",
+        );
+        let sample = parse(&output).unwrap();
+        assert_eq!(sample["mounts"].as_array().unwrap().len(), 1);
+        assert_eq!(sample["mounts"][0]["percent"], 109);
+        assert!(parse(&SAMPLE.replace("DISK\nFilesystem", "XXXX\nFilesystem")).is_err());
     }
     #[test]
     fn incomplete_memory_sample_is_an_error() {

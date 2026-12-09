@@ -8,6 +8,7 @@
 
 <p align="center"><strong><a href="https://github.com/FishyBite/VEXSSH/releases">Download for Windows</a></strong> · <a href="#preview">Screenshots</a></p>
 
+[![Windows CI](https://github.com/FishyBite/VEXSSH/actions/workflows/ci.yml/badge.svg)](https://github.com/FishyBite/VEXSSH/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/FishyBite/VEXSSH)](https://github.com/FishyBite/VEXSSH/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -117,7 +118,7 @@ An existing Windows installation can retain its profile under `%APPDATA%\com.nex
 
 Remembered SSH and database credentials and imported private keys are encrypted with AES-256-GCM. Windows Credential Manager holds the key for that profile. Host details, fingerprints, layouts, file paths and explicitly saved queries are ordinary workstation data. Avoid putting passwords in host notes, startup commands, saved SQL or snippets. Opt-in terminal recordings are plain-text files at the destination you choose.
 
-Configuration exports can be encrypted with a separate password. They include configuration, layouts, saved queries and existing query history, which can contain SQL literals and database errors. Save access to original private keys and credentials separately. The VEXSSH update check runs when you click it.
+Configuration exports can be encrypted with a separate password. They include configuration, layouts, saved queries and existing query history, which in earlier builds could contain SQL literals and database errors. Save access to original private keys and credentials separately. The VEXSSH update check runs when you click it.
 
 Uninstall with **Settings → Apps → Installed apps → VEXSSH**. Back up any data you need before removing a leftover profile folder or Windows Credential Manager entry.
 
@@ -149,7 +150,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --locked --release --features t
 
 The executable is written to `src-tauri/target/release/vexssh.exe`. The frontend uses React and TypeScript. Tauri and Rust handle the desktop app, and a Go helper provides database drivers.
 
-Maintainers can build the installer with Inno Setup. [Windows packaging](tools/windows/README.md) · [Database driver notices](tools/dbbridge/THIRD-PARTY-NOTICES.txt) · [Release notes](https://github.com/FishyBite/VEXSSH/releases)
+Maintainers can build the installer with Inno Setup. [Windows packaging](tools/windows/README.md) · [Third-party licenses](THIRD_PARTY_LICENSES.md) · [Changelog](CHANGELOG.md)
 
 ## FAQ
 

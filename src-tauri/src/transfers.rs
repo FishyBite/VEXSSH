@@ -88,6 +88,7 @@ struct JobControl {
     host_id: String,
     direction: String,
     batch: String,
+    route_hosts: Vec<String>,
     conflict: Option<(String, bool)>,
     decision: Option<Choice>,
 }
@@ -108,6 +109,23 @@ pub fn shutdown() {
             job.cancelled.store(true, Ordering::Release);
         }
         condition.notify_all();
+    }
+}
+
+pub(crate) fn cancel_for_hosts(hosts: &std::collections::HashSet<String>) {
+    let (lock, condition) = queue();
+    let queue_state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    queue_state.cancel_for_hosts(hosts);
+    condition.notify_all();
+}
+
+impl Queue {
+    fn cancel_for_hosts(&self, hosts: &std::collections::HashSet<String>) {
+        for job in self.jobs.values() {
+            if job.route_hosts.iter().any(|host| hosts.contains(host)) {
+                job.cancelled.store(true, Ordering::Release);
+            }
+        }
     }
 }
 fn now() -> u64 {
@@ -148,7 +166,7 @@ fn initialize(state: &AppState) -> Result<(), String> {
                 &format!("UPDATE {table} SET record=?1,updated_at=?2 WHERE id=?3"),
                 params![
                     serde_json::to_string(&record).map_err(|e| e.to_string())?,
-                    now(),
+                    i64::try_from(now()).map_err(|e| e.to_string())?,
                     record.id
                 ],
             )
@@ -160,12 +178,17 @@ fn initialize(state: &AppState) -> Result<(), String> {
 }
 
 fn history_table(state: &AppState) -> &'static str {
-    if crate::profile_paths::legacy(&state.inner.directory) { "nexssh_transfers" } else { "vexssh_transfers" }
+    if crate::profile_paths::legacy(&state.inner.directory) {
+        "nexssh_transfers"
+    } else {
+        "vexssh_transfers"
+    }
 }
 
 fn persist(state: &AppState, transfer: &Transfer) -> Result<(), String> {
     let table = history_table(state);
-    state.db()?.execute(&format!("INSERT INTO {table}(id,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at"),params![transfer.id,serde_json::to_string(transfer).map_err(|e|e.to_string())?,now()]).map_err(|e|e.to_string())?;
+    let timestamp = i64::try_from(now()).map_err(|e| e.to_string())?;
+    state.db()?.execute(&format!("INSERT INTO {table}(id,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at"),params![transfer.id,serde_json::to_string(transfer).map_err(|e|e.to_string())?,timestamp]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -309,11 +332,17 @@ fn collect_remote(
     });
     if stat.is_dir() {
         for (child, _) in sftp.readdir(Path::new(source)).map_err(|e| e.to_string())? {
-            let name = child.strip_prefix(source)
-                .ok().and_then(|name| name.to_str()).ok_or("Invalid remote filename")?;
+            let name = child
+                .strip_prefix(source)
+                .ok()
+                .and_then(|name| name.to_str())
+                .ok_or("Invalid remote filename")?;
             let child_source = files::remote_join(source, name)?;
             let child_destination = if remote_destination {
-                PathBuf::from(files::remote_join(destination.to_str().ok_or("Invalid remote path")?, name)?)
+                PathBuf::from(files::remote_join(
+                    destination.to_str().ok_or("Invalid remote path")?,
+                    name,
+                )?)
             } else {
                 files::validate_local_name(name)?;
                 destination.join(name)
@@ -486,7 +515,13 @@ fn already_completed(
     }
     let source_hash = if let Some(source_sftp) = source_sftp {
         files::remote_regular(source_sftp, Path::new(&entry.source))?;
-        checksum(source_sftp.open(Path::new(&entry.source)).map_err(|e| e.to_string())?, progress.cancelled, download_limit)?
+        checksum(
+            source_sftp
+                .open(Path::new(&entry.source))
+                .map_err(|e| e.to_string())?,
+            progress.cancelled,
+            download_limit,
+        )?
     } else {
         if !fs::symlink_metadata(&entry.source)
             .map_err(|e| e.to_string())?
@@ -638,8 +673,12 @@ fn copy_scp(
 }
 
 fn validate_relay_path(path: &str) -> Result<(), String> {
-    let absolute = path.strip_prefix('/').ok_or("Host-to-host transfers require absolute remote paths")?;
-    if absolute.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+    let absolute = path
+        .strip_prefix('/')
+        .ok_or("Host-to-host transfers require absolute remote paths")?;
+    if absolute
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
         || path.contains(['\\', '\0', '\n', '\r'])
     {
         return Err("Choose a file or folder with a valid absolute remote path".into());
@@ -649,8 +688,10 @@ fn validate_relay_path(path: &str) -> Result<(), String> {
 
 fn reject_overlapping_relay(transfer: &Transfer) -> Result<(), String> {
     let fingerprint = |binding: Option<&crate::storage::SessionBinding>| {
-        binding.and_then(|binding| binding.route.first())
-            .and_then(|host| host["fingerprint"].as_str()).map(str::to_owned)
+        binding
+            .and_then(|binding| binding.route.first())
+            .and_then(|host| host["fingerprint"].as_str())
+            .map(str::to_owned)
     };
     if fingerprint(transfer.source_binding.as_ref()) == fingerprint(transfer.binding.as_ref()) {
         let source = Path::new(&transfer.source);
@@ -674,11 +715,17 @@ fn execute(
     let sftp = session.sftp().map_err(|e| e.to_string())?;
     let relay = transfer.direction == "relay";
     let relay_source = if relay {
-        let binding = transfer.source_binding.as_ref().ok_or("Source host binding is missing")?;
-        let source_session = state.open_bound_session(binding)
+        let binding = transfer
+            .source_binding
+            .as_ref()
+            .ok_or("Source host binding is missing")?;
+        let source_session = state
+            .open_bound_session(binding)
             .map_err(|e| format!("Could not open source host: {e}"))?;
         source_session.set_timeout(15_000);
-        let source_sftp = source_session.sftp().map_err(|e| format!("Could not open source SFTP: {e}"))?;
+        let source_sftp = source_session
+            .sftp()
+            .map_err(|e| format!("Could not open source SFTP: {e}"))?;
         Some((source_session, source_sftp))
     } else {
         None
@@ -687,7 +734,11 @@ fn execute(
 
     if transfer.restart_requested {
         resume::discard_verified(
-            &session, &sftp, transfer, cancelled, &state.inner.sftp_bandwidth.download,
+            &session,
+            &sftp,
+            transfer,
+            cancelled,
+            &state.inner.sftp_bandwidth.download,
         )?;
         transfer.partial = None;
         transfer.restart_requested = false;
@@ -798,7 +849,14 @@ fn execute(
             progress.advance(entry.size)?;
             continue;
         }
-        if !entry.directory && already_completed(&sftp, &entry, (direction != "upload").then_some(source_sftp), &progress)? {
+        if !entry.directory
+            && already_completed(
+                &sftp,
+                &entry,
+                (direction != "upload").then_some(source_sftp),
+                &progress,
+            )?
+        {
             progress.advance(entry.size)?;
             continue;
         }
@@ -835,7 +893,14 @@ fn execute(
                 local_directory(Path::new(&entry.destination))?;
             }
         } else if protocol == "sftp" {
-            resume::copy(&session, &sftp, relay_source.as_ref(), &entry, expected.as_ref(), &mut progress)?;
+            resume::copy(
+                &session,
+                &sftp,
+                relay_source.as_ref(),
+                &entry,
+                expected.as_ref(),
+                &mut progress,
+            )?;
         } else {
             copy_scp(&session, &sftp, &entry, expected.as_ref(), &mut progress)?;
         }
@@ -868,10 +933,33 @@ fn enqueue(
     mut transfer: Transfer,
     retry_existing: bool,
 ) -> Result<Value, String> {
+    // Serialize admission with workspace deletion so a validated request cannot
+    // appear in the queue just after the deletion has cancelled its jobs.
+    let _profile_guard = state.inner.config_lock.lock().map_err(|e| e.to_string())?;
+    let binding = transfer
+        .binding
+        .as_ref()
+        .ok_or("This transfer has no verified server binding")?;
+    let mut route_hosts = Vec::new();
+    for route in std::iter::once(binding).chain(transfer.source_binding.iter()) {
+        state.check_binding(route)?;
+        route_hosts.push(route.host_id.clone());
+        route_hosts.extend(
+            route
+                .route
+                .iter()
+                .filter_map(|hop| hop["id"].as_str().map(str::to_owned)),
+        );
+    }
     let cancelled = Arc::new(AtomicBool::new(false));
     let (lock, condition) = queue();
     let mut queue_state = lock.lock().map_err(|e| e.to_string())?;
-    if retry_existing && !matches!(get_transfer(state, &transfer.id)?.status.as_str(), "failed" | "cancelled") {
+    if retry_existing
+        && !matches!(
+            get_transfer(state, &transfer.id)?.status.as_str(),
+            "failed" | "cancelled"
+        )
+    {
         return Err("This transfer is no longer available to retry".into());
     }
     if queue_state.jobs.len() >= 256 {
@@ -893,6 +981,7 @@ fn enqueue(
             direction: transfer.direction.clone(),
             host_id: transfer.host_id.clone(),
             batch: conflict::scope(&transfer),
+            route_hosts,
             conflict: None,
             decision: None,
         },
@@ -1008,7 +1097,12 @@ pub fn dispatch(
     match action {
         "transfer_list" => {
             let db = state.db()?;
-            let mut statement=db.prepare(&format!("SELECT record FROM {} ORDER BY updated_at DESC, rowid DESC LIMIT 1000", history_table(state))).map_err(|e|e.to_string())?;
+            let mut statement = db
+                .prepare(&format!(
+                    "SELECT record FROM {} ORDER BY updated_at DESC, rowid DESC LIMIT 1000",
+                    history_table(state)
+                ))
+                .map_err(|e| e.to_string())?;
             let rows = statement
                 .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|e| e.to_string())?;
@@ -1041,9 +1135,14 @@ pub fn dispatch(
             let direction = files::text(&payload, "direction")?;
             let protocol = files::text(&payload, "protocol")?;
             let relay = direction == "relay";
-            if !["upload", "download", "relay"].contains(&direction) || !["sftp", "scp"].contains(&protocol) || (relay && protocol != "sftp")
+            if !["upload", "download", "relay"].contains(&direction)
+                || !["sftp", "scp"].contains(&protocol)
+                || (relay && protocol != "sftp")
             {
-                return Err("Choose SFTP for host-to-host transfers, or SFTP/SCP for local transfers".into());
+                return Err(
+                    "Choose SFTP for host-to-host transfers, or SFTP/SCP for local transfers"
+                        .into(),
+                );
             }
             let session_id = files::text(&payload, "sessionId")?;
             let binding = state.session_binding(session_id)?;
@@ -1052,23 +1151,36 @@ pub fn dispatch(
             if source.contains(['\r', '\n']) || destination.contains(['\r', '\n']) {
                 return Err("Paths containing line breaks cannot be transferred".into());
             }
-            let (source_session_id, source_binding, source_host_name, destination_host_name) = if relay {
-                validate_relay_path(source)?;
-                validate_relay_path(destination)?;
-                let source_id = files::text(&payload, "sourceSessionId")?;
-                let source_binding = state.session_binding(source_id)?;
-                if source_binding.host_id == binding.host_id {
-                    return Err("Select two different hosts for this transfer".into());
-                }
-                let config = state.config()?;
-                let display_name = |id: &str| config["hosts"].as_array().and_then(|hosts|
-                    hosts.iter().find(|host| host["id"].as_str() == Some(id)))
-                    .and_then(|host| host["name"].as_str()).unwrap_or(id).to_owned();
-                let source_name = display_name(&source_binding.host_id);
-                (Some(source_id.to_owned()), Some(source_binding), Some(source_name), Some(display_name(&binding.host_id)))
-            } else {
-                (None, None, None, None)
-            };
+            let (source_session_id, source_binding, source_host_name, destination_host_name) =
+                if relay {
+                    validate_relay_path(source)?;
+                    validate_relay_path(destination)?;
+                    let source_id = files::text(&payload, "sourceSessionId")?;
+                    let source_binding = state.session_binding(source_id)?;
+                    if source_binding.host_id == binding.host_id {
+                        return Err("Select two different hosts for this transfer".into());
+                    }
+                    let config = state.config()?;
+                    let display_name = |id: &str| {
+                        config["hosts"]
+                            .as_array()
+                            .and_then(|hosts| {
+                                hosts.iter().find(|host| host["id"].as_str() == Some(id))
+                            })
+                            .and_then(|host| host["name"].as_str())
+                            .unwrap_or(id)
+                            .to_owned()
+                    };
+                    let source_name = display_name(&source_binding.host_id);
+                    (
+                        Some(source_id.to_owned()),
+                        Some(source_binding),
+                        Some(source_name),
+                        Some(display_name(&binding.host_id)),
+                    )
+                } else {
+                    (None, None, None, None)
+                };
             enqueue(
                 state,
                 app,
@@ -1080,7 +1192,10 @@ pub fn dispatch(
                     host_id: binding.host_id.clone(),
                     binding: Some(binding),
                     source_host_id: source_binding.as_ref().map(|b| b.host_id.clone()),
-                    source_session_id, source_binding, source_host_name, destination_host_name,
+                    source_session_id,
+                    source_binding,
+                    source_host_name,
+                    destination_host_name,
                     source: source.into(),
                     destination: destination.into(),
                     direction: direction.into(),
@@ -1146,9 +1261,16 @@ pub fn dispatch(
             transfer.restart_requested = action == "transfer_retry" && transfer.partial.is_some();
             if let Some(required) = payload["requiredSessionId"].as_str() {
                 let binding = state.session_binding(required)?;
-                if Some(&binding) != transfer.binding.as_ref() ||
-                    transfer.tab_id.as_deref().is_some_and(|tab| Some(tab) != payload["tabId"].as_str()) {
-                    return Err("Reconnect the originating tab to the same verified server before resuming".into());
+                if Some(&binding) != transfer.binding.as_ref()
+                    || transfer
+                        .tab_id
+                        .as_deref()
+                        .is_some_and(|tab| Some(tab) != payload["tabId"].as_str())
+                {
+                    return Err(
+                        "Reconnect the originating tab to the same verified server before resuming"
+                            .into(),
+                    );
                 }
                 transfer.route_token = Some(binding.route_token()?);
                 transfer.session_id = required.to_owned();
@@ -1185,6 +1307,43 @@ pub fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_removal_cancels_matching_transfer_routes_only() {
+        let affected = uuid::Uuid::new_v4().to_string();
+        let host = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        let mock_job = |routes: Vec<String>| JobControl {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            destination: String::new(),
+            host_id: String::new(),
+            direction: "relay".into(),
+            batch: String::new(),
+            route_hosts: routes,
+            conflict: None,
+            decision: None,
+        };
+        let mut queue_state = Queue::default();
+        queue_state.jobs.insert(
+            affected.clone(),
+            mock_job(vec!["peer".into(), host.clone()]),
+        );
+        queue_state
+            .jobs
+            .insert(other.clone(), mock_job(vec!["unrelated-host".into()]));
+        queue_state.cancel_for_hosts(&std::collections::HashSet::from([host]));
+        assert!(queue_state
+            .jobs
+            .remove(&affected)
+            .unwrap()
+            .cancelled
+            .load(Ordering::Acquire));
+        assert!(!queue_state
+            .jobs
+            .remove(&other)
+            .unwrap()
+            .cancelled
+            .load(Ordering::Acquire));
+    }
 
     #[test]
     fn relay_new_entry_modes_allow_copy_and_resume_without_widening_other_access() {
@@ -1199,7 +1358,16 @@ mod tests {
 
     #[test]
     fn relay_checks_remote_paths_and_canonical_overlaps_on_host_aliases() {
-        for path in ["/", "//etc/passwd", "relative", "/dir/../name", "/dir/./name", "/prefix/", "/bad\\name", "/bad\nname"] {
+        for path in [
+            "/",
+            "//etc/passwd",
+            "relative",
+            "/dir/../name",
+            "/dir/./name",
+            "/prefix/",
+            "/bad\\name",
+            "/bad\nname",
+        ] {
             assert!(validate_relay_path(path).is_err(), "{path:?}");
         }
         assert!(validate_relay_path("/homes/build/a file.tar").is_ok());
@@ -1210,7 +1378,8 @@ mod tests {
             "source":"/srv/config","destination":"/srv/config/sub/config","direction":"relay",
             "protocol":"sftp","status":"queued","startedAt":0,"totalBytes":0,
             "transferredBytes":0,"speedBytesPerSecond":0
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(reject_overlapping_relay(&transfer).is_err());
         transfer.destination = "/srv/config-backup".into();
         assert!(reject_overlapping_relay(&transfer).is_ok());
@@ -1232,9 +1401,12 @@ mod tests {
             "destination":requested,"direction":"download","protocol":"sftp","status":"completed",
             "totalBytes":5,"transferredBytes":5,"speedBytesPerSecond":0,"startedAt":0,
             "completedFiles":{},"renamedPaths":{}
-        })).unwrap();
+        }))
+        .unwrap();
         let actual = saved.to_str().unwrap().to_owned();
-        transfer.renamed_paths.insert(transfer.destination.clone(), actual.clone());
+        transfer
+            .renamed_paths
+            .insert(transfer.destination.clone(), actual.clone());
         assert!(downloaded_file(&transfer).is_err());
         transfer.completed_files.insert(actual, "file stamp".into());
         assert_eq!(downloaded_file(&transfer).unwrap(), saved);

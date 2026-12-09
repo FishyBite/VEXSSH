@@ -178,6 +178,7 @@ export function Confirm({
   description,
   onConfirm,
   onClose,
+  onCloseAutoFocus,
   danger = false,
   confirmLabel = "Confirm",
 }: {
@@ -186,6 +187,7 @@ export function Confirm({
   description: string;
   onConfirm: () => Promise<unknown> | unknown;
   onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
   danger?: boolean;
   confirmLabel?: string;
 }) {
@@ -198,6 +200,7 @@ export function Confirm({
   return (
     <Modal
       open={open}
+      onCloseAutoFocus={onCloseAutoFocus}
       onDialogShortcut={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();

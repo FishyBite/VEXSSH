@@ -1,6 +1,30 @@
 .files-page .file-pane {
   min-width: 0;
 }
+.file-breadcrumbs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0 10px 4px;
+  gap: 2px;
+}
+.file-breadcrumbs > span {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+}
+.file-breadcrumbs button {
+  padding: 3px 5px;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+.file-breadcrumbs button:enabled:hover { background: var(--hover); color: var(--text); }
+.file-breadcrumbs button[aria-current] { opacity: 1; color: var(--text); }
+.file-image-preview { padding: 16px; text-align: center; overflow: auto; }
+.file-image-preview img { max-width: 100%; max-height: 64vh; object-fit: contain; }
 .files-page .page-header {
   flex-wrap: wrap;
 }
@@ -88,7 +112,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--input-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--card);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -99,7 +123,7 @@
   border-bottom: 1px solid var(--border);
 }
 .file-log-panel header {
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   background: var(--sidebar);
 }
 .file-log-tools input {
@@ -121,9 +145,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 4px 7px;
-  font:
-    12px/1.5 Consolas,
-    monospace;
+  font: 12px/1.5 var(--ui-mono);
   user-select: text;
 }
 .file-log-lines button[aria-pressed="true"] {
@@ -298,7 +320,7 @@
   padding: 10px 12px;
   pointer-events: none;
   border: 1px solid var(--input-border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--elevated);
   color: var(--text);
   box-shadow: 0 6px 22px #0005;
@@ -335,7 +357,7 @@
   gap: 3px;
   padding: 8px 10px;
   border: 1px solid var(--accent);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--elevated);
   color: var(--text);
   font-size: 12px;
@@ -404,7 +426,7 @@
   text-align: left;
   gap: 9px;
   padding: 11px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   transition: background-color 120ms ease;
 }
 .folder-location > button:first-child:hover {

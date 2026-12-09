@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyConfig, type Host, type Session } from "./types";
-import { restoreWorkspace, serializeWorkspace } from "./workspaceState";
+import { renameWorkspace, restoreWorkspace, serializeWorkspace } from "./workspaceState";
 
 const config = { ...emptyConfig, hosts: [{ id: "host1", name: "Server", hostname: "example.test" } as Host] };
 const session: Session = { id: "native-id", tabId: "durable-tab", hostId: "host1", name: "Operations", status: "connected", latencyMs: 12, fontSize: 18 };
@@ -25,4 +25,12 @@ describe("workspace restoration", () => {
     expect(restoreWorkspace(raw, config).sessions).toHaveLength(1);
     expect(restoreWorkspace(raw, { ...config, settings: { ...config.settings, restoreWorkspace: false } }).sessions).toEqual([]);
   });
+});
+
+it("renames the default workspace without breaking its saved ID or accepting blank names", () => {
+  const renamed = renameWorkspace(config, "default", "  Support  ");
+  expect(renamed.workspaces[0]).toEqual({id:"default", name:"Support"});
+  expect(renamed.hosts).toBe(config.hosts);
+  expect(() => renameWorkspace(config, "default", " ")).toThrow();
+  expect(() => renameWorkspace(config, "gone", "Ops")).toThrow();
 });

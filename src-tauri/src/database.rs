@@ -1,9 +1,10 @@
-#[path = "database_table.rs"]
-mod table;
 #[path = "database_credentials.rs"]
 mod credentials;
+pub(crate) use credentials::stored_password_id;
+#[path = "database_table.rs"]
+mod table;
 use crate::{required, tunnels, AppState};
-use rusqlite::{types::ValueRef, Connection, OpenFlags};
+use rusqlite::{fallible_iterator::FallibleIterator, types::ValueRef, Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -76,14 +77,20 @@ struct Opening {
 
 impl Opening {
     fn check(&self) -> Result<(), String> {
-        if self.cancelled.load(Ordering::Acquire) { Err("Database connection cancelled.".into()) } else { Ok(()) }
+        if self.cancelled.load(Ordering::Acquire) {
+            Err("Database connection cancelled.".into())
+        } else {
+            Ok(())
+        }
     }
 
     fn stop(&self) {
         self.cancelled.store(true, Ordering::Release);
         if let Ok(slot) = self.child.lock() {
             if let Some(child) = slot.as_ref() {
-                if let Ok(mut child) = child.lock() { let _ = child.kill(); }
+                if let Ok(mut child) = child.lock() {
+                    let _ = child.kill();
+                }
             }
         }
     }
@@ -172,7 +179,9 @@ impl Worker {
             .read_until(b'\n', &mut reply)
             .map_err(|_| failed())?;
         if reply.last() != Some(&b'\n') {
-            if let Ok(mut child) = self.child.lock() { let _ = child.kill(); }
+            if let Ok(mut child) = self.child.lock() {
+                let _ = child.kill();
+            }
             return Err(failed());
         }
         let reply: Value = serde_json::from_slice(&reply).map_err(|_| failed())?;
@@ -201,7 +210,12 @@ impl Drop for Worker {
     }
 }
 
-fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) -> Result<Value, String> {
+fn connect(
+    state: &AppState,
+    mut profile: Value,
+    id: &str,
+    opening: &Opening,
+) -> Result<Value, String> {
     opening.check()?;
     let engine = required(&profile, "engine")?.to_owned();
     let ssh = profile["sshSessionId"]
@@ -211,7 +225,9 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
     let mut tunnel = None;
     let sessions = &state.inner.databases;
     if let Some(expected) = profile["sshHostId"].as_str().filter(|id| !id.is_empty()) {
-        let session_id = ssh.as_deref().ok_or("Connect to the saved SSH host first.")?;
+        let session_id = ssh
+            .as_deref()
+            .ok_or("Connect to the saved SSH host first.")?;
         if state.session_binding(session_id)?.host_id != expected {
             return Err("The selected SSH session belongs to a different jump host.".into());
         }
@@ -229,7 +245,7 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
                 );
             }
             let path = required(&profile, "path")?;
-            let conn = if path == ":memory:" {
+            let mut conn = if path == ":memory:" {
                 Connection::open_in_memory()
             } else if read_only {
                 Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -241,7 +257,7 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
             }
             .map_err(ioerr)?;
             // SQLite can also silently downgrade OPEN_READ_WRITE when the file is read-only.
-            read_only |= conn.is_readonly(rusqlite::DatabaseName::Main).map_err(ioerr)?;
+            read_only |= conn.is_readonly("main").map_err(ioerr)?;
             conn.busy_timeout(Duration::from_secs(5)).map_err(ioerr)?;
             conn.query_row("PRAGMA schema_version", [], |_| Ok(()))
                 .map_err(ioerr)?;
@@ -249,7 +265,7 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
                 sqlite_path = Some(std::fs::canonicalize(path).map_err(ioerr)?);
             }
             if read_only {
-                table::restrict_sqlite(&conn)?;
+                table::restrict_sqlite(&mut conn)?;
             }
             Backend::Sqlite(conn)
         }
@@ -293,7 +309,9 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
     let pending = sessions.opening.lock().map_err(ioerr)?;
     let commit = || -> Result<(), String> {
         opening.check()?;
-        if let Some(ssh_id) = &ssh { state.session_binding(ssh_id)?; }
+        if let Some(ssh_id) = &ssh {
+            state.session_binding(ssh_id)?;
+        }
         if profile["rememberPassword"] == true {
             credentials::write(state, &profile)?;
         } else if profile["forgetPassword"] == true {
@@ -304,7 +322,9 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
     if let Err(error) = commit() {
         drop(pending);
         drop(backend);
-        if let Some(id) = tunnel { let _ = tunnels::stop_rule(state, &id); }
+        if let Some(id) = tunnel {
+            let _ = tunnels::stop_rule(state, &id);
+        }
         return Err(error);
     }
     sessions.connections.lock().map_err(ioerr)?.insert(
@@ -324,34 +344,60 @@ fn connect(state: &AppState, mut profile: Value, id: &str, opening: &Opening) ->
 pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value, String> {
     let sessions = &state.inner.databases;
     if action == "db_password_save" || action == "db_password_forget" {
-        if action == "db_password_save" { credentials::write(state, &payload)?; }
-        else { credentials::forget(state, &payload)?; }
+        if action == "db_password_save" {
+            credentials::write(state, &payload)?;
+        } else {
+            credentials::forget(state, &payload)?;
+        }
         return Ok(Value::Null);
     }
     if action == "db_prepare_connect" {
         let id = uuid::Uuid::new_v4().to_string();
-        sessions.opening.lock().map_err(ioerr)?.insert(id.clone(), Arc::new(Opening::default()));
+        sessions
+            .opening
+            .lock()
+            .map_err(ioerr)?
+            .insert(id.clone(), Arc::new(Opening::default()));
         return Ok(json!({"id":id}));
     }
     if action == "db_cancel_connect" {
         let id = required(&payload, "id")?;
         {
             let mut opening = sessions.opening.lock().map_err(ioerr)?;
-            if let Some(attempt) = opening.remove(id) { attempt.stop(); }
+            if let Some(attempt) = opening.remove(id) {
+                attempt.stop();
+            }
         }
         return dispatch(state, "db_disconnect", payload);
     }
     if action == "db_connect" {
         if let Some(id) = payload["attemptId"].as_str().map(str::to_owned) {
-            let attempt = sessions.opening.lock().map_err(ioerr)?.get(&id).cloned().ok_or("Database connection cancelled.")?;
+            let attempt = sessions
+                .opening
+                .lock()
+                .map_err(ioerr)?
+                .get(&id)
+                .cloned()
+                .ok_or("Database connection cancelled.")?;
             let result = connect(state, payload, &id, &attempt);
             sessions.opening.lock().map_err(ioerr)?.remove(&id);
             return result;
         }
-        return connect(state, payload, &uuid::Uuid::new_v4().to_string(), &Opening::default());
+        return connect(
+            state,
+            payload,
+            &uuid::Uuid::new_v4().to_string(),
+            &Opening::default(),
+        );
     }
     if action == "db_export_result" {
-        let files: Vec<_> = sessions.connections.lock().map_err(ioerr)?.values().filter_map(|s| s.sqlite_path.clone()).collect();
+        let files: Vec<_> = sessions
+            .connections
+            .lock()
+            .map_err(ioerr)?
+            .values()
+            .filter_map(|s| s.sqlite_path.clone())
+            .collect();
         return table::export_result(&payload, &files);
     }
     let id = required(&payload, "id")?;
@@ -427,7 +473,11 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
             if required(&payload, "query")?.len() > MAX_QUERY {
                 return Err("Enter a query smaller than 128 KiB.".into());
             }
-            request["action"] = json!(if action == "db_query" {"query"} else {"explain"});
+            request["action"] = json!(if action == "db_query" {
+                "query"
+            } else {
+                "explain"
+            });
         }
         "db_update_cell" | "db_table_page" | "db_export_csv" | "db_preview" => {
             request["object"] = json!({"name":required(&payload,"name")?,"schema":payload["schema"].as_str().unwrap_or("main"),"kind":payload["kind"].as_str().unwrap_or("table")});
@@ -467,14 +517,15 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
     if stopped.load(Ordering::Acquire) {
         return Err("Query cancelled.".into());
     }
-    if let Backend::Sqlite(db) = &*backend {
+    if let Backend::Sqlite(db) = &mut *backend {
         let deadline = std::time::Instant::now()
             + Duration::from_secs(if export.is_some() { 300 } else { 30 });
         let stop = stopped.clone();
         db.progress_handler(
             1000,
             Some(move || stop.load(Ordering::Acquire) || std::time::Instant::now() >= deadline),
-        );
+        )
+        .map_err(ioerr)?;
     }
     let result = match &mut *backend {
         Backend::Driver(worker) if _job.is_some() => {
@@ -509,7 +560,10 @@ pub fn dispatch(state: &AppState, action: &str, payload: Value) -> Result<Value,
         Backend::Sqlite(db) if action == "db_explain" => {
             let query = required(&payload, "query")?;
             let first = query.split_ascii_whitespace().next().unwrap_or("");
-            if !["SELECT", "WITH"].iter().any(|word| first.eq_ignore_ascii_case(word)) {
+            if !["SELECT", "WITH"]
+                .iter()
+                .any(|word| first.eq_ignore_ascii_case(word))
+            {
                 return Err("Explain requires one SELECT statement.".into());
             }
             sqlite_query(db, &format!("EXPLAIN QUERY PLAN {query}"))
@@ -540,7 +594,7 @@ fn sqlite_query(db: &Connection, query: &str) -> Result<Value, String> {
     if batch.next().map_err(ioerr)?.is_some() {
         return Err("Run one SQL statement at a time.".into());
     }
-    let columns: Vec<_> = stmt.column_names().into_iter().map(str::to_owned).collect();
+    let columns: Vec<_> = stmt.column_names().map(str::to_owned).collect();
     if columns.is_empty() {
         let before = db.total_changes();
         stmt.execute([]).map_err(ioerr)?;
@@ -606,7 +660,10 @@ mod tests {
             match listener.accept() {
                 Ok((sock, _)) => break sock,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(std::time::Instant::now() < deadline && !worker.is_finished(), "driver did not reach the local fixture");
+                    assert!(
+                        std::time::Instant::now() < deadline && !worker.is_finished(),
+                        "driver did not reach the local fixture"
+                    );
                     std::thread::sleep(Duration::from_millis(15));
                 }
                 Err(error) => panic!("{error}"),
@@ -628,24 +685,48 @@ mod tests {
     fn sqlite_plan_and_result_exports_preserve_grid_and_database() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("readonly.json");
-        Connection::open(&path).unwrap().execute_batch("CREATE TABLE t(id INT)").unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE t(id INT)")
+            .unwrap();
         let state = AppState::new(dir.path().join("app")).unwrap();
-        let id = dispatch(&state,"db_connect",json!({"engine":"sqlite","path":path,"readOnly":true})).unwrap()["id"].clone();
-        let plan = dispatch(&state,"db_explain",json!({"id":id,"query":"SELECT * FROM t"})).unwrap();
+        let id = dispatch(
+            &state,
+            "db_connect",
+            json!({"engine":"sqlite","path":path,"readOnly":true}),
+        )
+        .unwrap()["id"]
+            .clone();
+        let plan = dispatch(
+            &state,
+            "db_explain",
+            json!({"id":id,"query":"SELECT * FROM t"}),
+        )
+        .unwrap();
         assert!(plan["rows"].to_string().contains("SCAN"));
-        assert!(dispatch(&state,"db_explain",json!({"id":id,"query":"SELECT * FROM t; DROP TABLE t"})).is_err());
-        let mut export = json!({"format":"json","columns":["a","a"],"rows":[["x,\"quoted\"",null]],"path":path});
-        assert!(dispatch(&state,"db_export_result",export.clone()).is_err());
+        assert!(dispatch(
+            &state,
+            "db_explain",
+            json!({"id":id,"query":"SELECT * FROM t; DROP TABLE t"})
+        )
+        .is_err());
+        let mut export =
+            json!({"format":"json","columns":["a","a"],"rows":[["x,\"quoted\"",null]],"path":path});
+        assert!(dispatch(&state, "db_export_result", export.clone()).is_err());
         let json_path = dir.path().join("results.json");
         export["path"] = json!(json_path);
-        dispatch(&state,"db_export_result",export.clone()).unwrap();
+        dispatch(&state, "db_export_result", export.clone()).unwrap();
         let stored: Value = serde_json::from_slice(&std::fs::read(json_path).unwrap()).unwrap();
         assert_eq!(stored["rows"], export["rows"]);
         assert_eq!(stored["columns"], export["columns"]);
         let csv_path = dir.path().join("results.csv");
-        export["path"] = json!(csv_path); export["format"] = json!("csv");
-        dispatch(&state,"db_export_result",export).unwrap();
-        assert_eq!(std::fs::read_to_string(csv_path).unwrap(), "\"a\",\"a\"\r\n\"x,\"\"quoted\"\"\",\"\"\r\n");
+        export["path"] = json!(csv_path);
+        export["format"] = json!("csv");
+        dispatch(&state, "db_export_result", export).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(csv_path).unwrap(),
+            "\"a\",\"a\"\r\n\"x,\"\"quoted\"\"\",\"\"\r\n"
+        );
     }
 
     #[cfg(windows)]
@@ -653,8 +734,11 @@ mod tests {
     fn sqlite_file_permissions_determine_live_connection_mode() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("records.sqlite");
-        Connection::open(&path).unwrap()
-            .execute_batch("CREATE TABLE records(id INTEGER PRIMARY KEY); INSERT INTO records VALUES(1);")
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE records(id INTEGER PRIMARY KEY); INSERT INTO records VALUES(1);",
+            )
             .unwrap();
         let original = std::fs::metadata(&path).unwrap().permissions();
         let mut readonly = original.clone();
@@ -665,8 +749,17 @@ mod tests {
         let profile = json!({"engine":"sqlite", "path":path, "readOnly":false});
         let session = dispatch(&state, "db_connect", profile.clone()).unwrap();
         let id = &session["id"];
-        let read = dispatch(&state, "db_query", json!({"id":id, "query":"SELECT id FROM records"})).unwrap();
-        let write = dispatch(&state, "db_query", json!({"id":id, "query":"CREATE TEMP TABLE draft(id INT)"}));
+        let read = dispatch(
+            &state,
+            "db_query",
+            json!({"id":id, "query":"SELECT id FROM records"}),
+        )
+        .unwrap();
+        let write = dispatch(
+            &state,
+            "db_query",
+            json!({"id":id, "query":"CREATE TEMP TABLE draft(id INT)"}),
+        );
         dispatch(&state, "db_disconnect", json!({"id":id})).unwrap();
         std::fs::set_permissions(&path, original).unwrap();
         let writable = dispatch(&state, "db_connect", profile).unwrap();

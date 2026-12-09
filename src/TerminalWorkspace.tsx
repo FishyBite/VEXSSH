@@ -43,7 +43,8 @@ import type { Session, Config, Transfer } from "./types";
 import { message } from "./types";
 import { getTerminalTheme } from "./terminalThemes";
 import { applyTerminalFont } from "./applyTerminalFont";
-import { protectsKeyboardInput } from "./sessionShortcuts";
+import { protectsKeyboardInput, shouldPasteOnRightClick } from "./sessionShortcuts";
+import { TerminalTabSwitcher } from "./TerminalTabSwitcher";
 import { request, subscribe } from "./api";
 import { readClipboardText, writeClipboardText } from "./clipboard";
 import { editLibrary } from "./configLibraries";
@@ -424,14 +425,39 @@ export function TerminalWorkspace({
     setLayout((value) => ({ ...value, fullscreen: !value.fullscreen }));
     requestTerminalFocus(value => value + 1);
   }, []);
-  const changeSplit = (value: "none" | "horizontal" | "vertical") => {
+  const changeSplit = useCallback((value: "none" | "horizontal" | "vertical") => {
     setLayout((current) => ({
       ...current,
       split: value,
       primaryTabId: value === "none" ? "" : firstTab,
       secondaryTabId: value === "none" ? "" : secondTab,
     }));
+  }, [firstTab, secondTab, setLayout]);
+  const closeSplitPane = (id: string) => {
+    const remaining = pair?.find(session => session.id !== id);
+    if (!remaining) return;
+    const mode = sessionMode(remaining);
+    // Tool content moves from its split dock to the full view without remounting.
+    const tool = panesRef.current?.querySelector<HTMLElement>(
+      `[data-pane-dock="${CSS.escape(remaining.id)}"] .pane-tool-content`,
+    );
+    if (group && effectiveSessionGroup(remaining, config) !== group) setGroup("");
+    changeSplit("none");
+    openPaneView(remaining.id, mode);
+    if (mode === "Terminal") {
+      requestTerminalFocus(value => value + 1);
+    } else {
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || !canFocusShell()) return;
+        const visibleControl = (selector: string) => Array.from(tool?.querySelectorAll<HTMLElement>(selector) || [])
+          .find(control => control.getClientRects().length > 0);
+        const preferred = mode === "Files" ? '[data-file-side="remote"] .file-list' : '.cm-content[contenteditable="true"]';
+        const tab = topline.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(remaining.id)}"] [role="tab"]`);
+        (visibleControl(preferred) || visibleControl("button:enabled") || tab)?.focus({preventScroll: true});
+      });
+    }
   };
+  const toggleCommandBar = () => setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
   const beginRename = (session: Session) => {
     setRenaming(session);
     setName(session.name);
@@ -491,6 +517,31 @@ export function TerminalWorkspace({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [visible, mixed, workspaceShown, immersive, windowFullscreen, toggleFullscreen]);
+  const canBroadcast = sessions.filter(s => s.status === "connected").length >= 2;
+  const canSplit = !!pair;
+  useEffect(() => {
+    if (!visible || activeMode !== "Terminal" || !focused) return;
+    const onToolShortcut = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || !event.shiftKey || !canFocusShell()) return;
+      const key = event.key.toUpperCase();
+      const composer = document.getElementById("command-" + active);
+      const insideComposer = key === "J" && event.target === composer && composerVisible;
+      if (insideComposer ? event.isComposing || event.altKey || event.metaKey || event.defaultPrevented : protectsKeyboardInput(event)) return;
+      if (key !== "J" && !(key === "D" && canSplit) && !(key === "B" && canBroadcast)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (key === "D") changeSplit(split === "none" ? "vertical" : "none");
+      if (key === "B") setPickingBroadcast(true);
+      if (key === "J") {
+        setLayout(value => ({ ...value, composerVisible: !value.composerVisible }));
+        if (composerVisible) requestTerminalFocus(n => n + 1);
+        else requestAnimationFrame(() => composer?.focus());
+      }
+    };
+    window.addEventListener("keydown", onToolShortcut, true);
+    return () => window.removeEventListener("keydown", onToolShortcut, true);
+  }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, setLayout]);
   return (
     <div
       className={`terminal-workspace ${workspaceShown ? "is-visible" : ""} ${!mixed && (filesVisible || databaseVisible) ? "files-mode" : ""}`}
@@ -684,6 +735,12 @@ export function TerminalWorkspace({
             </div>
           )}
         </div>
+        <TerminalTabSwitcher sessions={sessions} hosts={config.hosts} active={active} strip={tabReorder.stripRef}
+          filtered={groupedSessions.length < sessions.length} select={id => {
+            if (!groupedSessions.some(item => item.id === id)) setGroup("");
+            setActive(id);
+            if (visible) requestTerminalFocus(value => value + 1);
+          }}/>
         <SessionViewSwitch
           files={filesVisible}
           database={databaseVisible}
@@ -809,6 +866,7 @@ export function TerminalWorkspace({
                     <Button
                       variant="ghost"
                       aria-label="Split terminal"
+                      title="Toggle side-by-side split (Ctrl+Shift+D)"
                       disabled={!pair}
                     >
                       <Columns2 size={15} />
@@ -864,15 +922,9 @@ export function TerminalWorkspace({
                   className="command-toggle"
                   aria-expanded={composerVisible}
                   aria-controls={`command-composer-${active}`}
-                  onClick={() =>
-                    setLayout((value) => ({
-                      ...value,
-                      composerVisible: !value.composerVisible,
-                    }))
-                  }
-                  title={
-                    composerVisible ? "Hide command bar" : "Show command bar"
-                  }
+                  onClick={toggleCommandBar}
+                  title={(composerVisible ? "Hide command bar" : "Show command bar") + " (Ctrl+Shift+J)"}
+                  aria-keyshortcuts="Control+Shift+J"
                 >
                   <TerminalSquare size={15} />
                   <span>Command</span>
@@ -992,7 +1044,7 @@ export function TerminalWorkspace({
                           </DropdownMenu.SubContent>
                         </DropdownMenu.Portal>
                       </DropdownMenu.Sub>
-                      <DropdownMenu.Item disabled={sessions.filter(s=>s.status === "connected").length < 2} onSelect={()=>setPickingBroadcast(true)}>
+                      <DropdownMenu.Item disabled={!canBroadcast} aria-keyshortcuts="Control+Shift+B" onSelect={()=>setPickingBroadcast(true)}>
                         <Radio size={15}/>Broadcast input…
                       </DropdownMenu.Item>
                       <DropdownMenu.Item disabled={focused.status !== "connected"} onSelect={()=>void capture.toggle(focused)}>
@@ -1103,6 +1155,7 @@ export function TerminalWorkspace({
                     paneMode={mixed ? paneMode : "Terminal"}
                     address={host ? host.username + "@" + host.hostname : session.name}
                     onViewChange={mode => openPaneView(session.id, mode)}
+                    onClosePane={mixed && paneVisible ? () => closeSplitPane(session.id) : undefined}
                     onOpenPath={openPaneLink}
                     hostname={host?.hostname}
                     settings={terminalSettings(session, config, appearance)}
@@ -1309,7 +1362,7 @@ function SessionMenuItems({
 function TerminalPane({
   session,
   broadcast,
-  paneVisible, paneMode, address, onViewChange,
+  paneVisible, paneMode, address, onViewChange, onClosePane,
   onOpenPath,
   hostname,
   settings,
@@ -1332,6 +1385,7 @@ function TerminalPane({
   paneMode: PaneView;
   address: string;
   onViewChange: (mode: PaneView) => void;
+  onClosePane?: () => void;
   onOpenPath: (sessionId: string, target: TerminalPath) => void;
   hostname?: string;
   settings: Config["settings"];
@@ -1795,6 +1849,7 @@ function TerminalPane({
       }}
       onFocus={() => { if (!linkGesture.current) activate(); }}
       onPointerDownCapture={event => {
+        if (event.target instanceof Element && event.target.closest(".close-split-pane")) return;
         // Selecting a split pane can open its file drawer and move the terminal
         // underneath the pointer. Resolve a Ctrl+click on the original grid.
         linkGesture.current = !active && event.ctrlKey && event.button === 0 &&
@@ -1808,9 +1863,15 @@ function TerminalPane({
           <i className={`status-dot ${session.status === "connected" ? "online" : "offline"}`} aria-label={session.status}/>
           <strong>{session.name}</strong><span>{address}</span>
         </span>
-        <select aria-label={"View for " + session.name} value={paneMode} onChange={event => onViewChange(event.target.value as PaneView)}>
-          <option value="Terminal">Terminal</option><option value="Files">SFTP</option><option value="Database">Database</option>
-        </select>
+        <div className="pane-header-actions">
+          <select aria-label={"View for " + session.name} value={paneMode} onChange={event => onViewChange(event.target.value as PaneView)}>
+            <option value="Terminal">Terminal</option><option value="Files">SFTP</option><option value="Database">Database</option>
+          </select>
+          {onClosePane && <IconButton className="close-split-pane" label={`Close pane for ${session.name} (keep session open)`}
+            onFocus={event => event.stopPropagation()} onClick={onClosePane}>
+            <X size={15} aria-hidden="true"/>
+          </IconButton>}
+        </div>
       </div>
       <div className="pane-tool-slot" data-pane-dock={session.id} hidden={paneMode === "Terminal"}/>
       {hasTerminal && (session.status === "disconnected" || session.status === "error") && (
@@ -1881,8 +1942,7 @@ function TerminalPane({
           if (!hasTerminal) return;
           event.preventDefault();
           event.stopPropagation();
-          const shouldPaste = rightMouseDown.current && event.button === 2 &&
-            !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+          const shouldPaste = shouldPasteOnRightClick(settings.terminalRightClick, rightMouseDown.current, event);
           rightMouseDown.current = false;
           const terminal = term.current;
           terminal?.focus();

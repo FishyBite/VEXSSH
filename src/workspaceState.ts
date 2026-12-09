@@ -58,3 +58,10 @@ export function restoreWorkspace(raw: string | null, config: Config) {
     };
   } catch { return empty; }
 }
+
+export function renameWorkspace(config: Config, id: string, name: string): Config {
+  const clean = name.trim();
+  if (!clean) throw new Error("Enter a workspace name.");
+  if (!config.workspaces.some(space => space.id === id)) throw new Error("Workspace no longer exists.");
+  return { ...config, workspaces: config.workspaces.map(space => space.id === id ? {...space, name: clean} : space) };
+}

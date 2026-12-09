@@ -1,4 +1,5 @@
 use crate::AppState;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use ssh2::{FileStat, OpenFlags, OpenType, RenameFlags, Session, Sftp};
@@ -10,6 +11,40 @@ use std::{
 };
 
 pub const EDIT_LIMIT: u64 = 4 * 1024 * 1024;
+const IMAGE_LIMIT: u64 = 4 * 1024 * 1024;
+
+fn image_preview<R: Read>(
+    path: &Path,
+    size: Option<u64>,
+    open: impl FnOnce() -> Result<R, String>,
+) -> Result<Value, String> {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => return Err("Unsupported image type".into()),
+    };
+    let too_large = "Image preview supports files up to 4 MiB.";
+    if size.is_some_and(|n| n > IMAGE_LIMIT) {
+        return Err(too_large.into());
+    }
+    let mut bytes = Vec::new();
+    open()?
+        .take(IMAGE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        return Err(too_large.into());
+    }
+    Ok(json!({"mime": mime, "base64": STANDARD.encode(bytes)}))
+}
 
 pub fn text<'a>(payload: &'a Value, key: &str) -> Result<&'a str, String> {
     payload
@@ -54,7 +89,12 @@ pub fn validate_local_name(name: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(' ')
+            .to_ascii_uppercase();
         let reserved = [
             "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
             "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -113,8 +153,11 @@ pub fn remote_bytes(sftp: &Sftp, path: &Path) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn preview_remote_path(sftp: &Sftp, path: &str) -> Result<Value, String> {
-    if !path.starts_with('/') || path.starts_with("//") || path.len() > 16384
-        || path.contains('\\') || path.chars().any(char::is_control)
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.len() > 16384
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
     {
         return Err("Choose an absolute remote path without control characters".into());
     }
@@ -132,7 +175,9 @@ pub(crate) fn preview_remote_path(sftp: &Sftp, path: &str) -> Result<Value, Stri
     let bytes = read_bytes(sftp.open(&canonical).map_err(|e| e.to_string())?)?;
     let hash = revision(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| "File preview requires UTF-8 text")?;
-    Ok(json!({"kind":"file", "path":canonical.to_string_lossy(), "content":content, "revision":hash}))
+    Ok(
+        json!({"kind":"file", "path":canonical.to_string_lossy(), "content":content, "revision":hash}),
+    )
 }
 
 fn editor_result(path: &str, bytes: Vec<u8>) -> Result<Value, String> {
@@ -412,6 +457,15 @@ fn local_action(action: &str, payload: &Value, path: &Path) -> Result<Value, Str
     match action {
         "file_list" => list_local(path),
         "file_read" => editor_result(&path.to_string_lossy(), local_bytes(path)?),
+        "file_preview_image" => {
+            let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+            if !meta.is_file() {
+                return Err("Choose a regular image file".into());
+            }
+            image_preview(path, Some(meta.len()), || {
+                fs::File::open(path).map_err(|e| e.to_string())
+            })
+        }
         "file_save" => {
             let content = payload["content"]
                 .as_str()
@@ -488,22 +542,57 @@ pub fn dispatch(
     match action {
         "file_preview_path" => preview_remote_path(&sftp, path_text),
         "file_list" => {
-            let canonical = sftp.realpath(path).map_err(|e| e.to_string())?;
+            let canonical = sftp.realpath(path).map_err(|error| -> String {
+                match error.code() {
+                    ssh2::ErrorCode::SFTP(2 | 10) => "The remote folder was not found.".into(),
+                    ssh2::ErrorCode::SFTP(3) => {
+                        "Permission denied. Check access to the remote folder.".into()
+                    }
+                    _ => "Could not resolve the remote folder. Check the path and SSH connection."
+                        .into(),
+                }
+            })?;
+            let parent = canonical
+                .to_str()
+                .ok_or("The remote folder path is not valid UTF-8.")?;
             let mut entries = Vec::new();
-            for (entry, stat) in sftp.readdir(&canonical).map_err(|e| e.to_string())? {
-                let name = entry
+            let listed = sftp
+                .readdir(&canonical)
+                .map_err(|error| match error.code() {
+                    ssh2::ErrorCode::SFTP(3) => {
+                        "Permission denied. Check access to the remote folder.".into()
+                    }
+                    ssh2::ErrorCode::SFTP(19) => "The remote path is not a folder.".into(),
+                    _ => {
+                        "Could not list the remote folder. Check the SSH connection and try again."
+                            .to_string()
+                    }
+                })?;
+            let mut skipped = 0;
+            for (entry, stat) in listed {
+                let Some((name, path)) = entry
                     .file_name()
-                    .and_then(|s| s.to_str())
-                    .ok_or("Server returned a filename that is not UTF-8")?;
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| remote_join(parent, name).ok().map(|path| (name, path)))
+                else {
+                    skipped += 1;
+                    continue;
+                };
                 let is_directory = stat.is_dir()
                     || (stat.file_type().is_symlink()
                         && sftp.stat(&entry).is_ok_and(|target| target.is_dir()));
-                entries.push(json!({"name":name,"path":remote_join(&canonical.to_string_lossy(),name)?,"isDir":is_directory,"isSymlink":stat.file_type().is_symlink(),"size":stat.size.unwrap_or(0),"modified":stat.mtime,"permissions":stat.perm.map(|p|format!("{:03o}",p&0o7777))}));
+                entries.push(json!({"name":name,"path":path,"isDir":is_directory,"isSymlink":stat.file_type().is_symlink(),"size":stat.size.unwrap_or(0),"modified":stat.mtime,"permissions":stat.perm.map(|p|format!("{:03o}",p&0o7777))}));
             }
             sort_entries(&mut entries);
-            Ok(json!({"path":canonical.to_string_lossy(),"entries":entries}))
+            Ok(json!({"path":parent,"entries":entries,"skipped":skipped}))
         }
         "file_read" => editor_result(path_text, remote_bytes(&sftp, path)?),
+        "file_preview_image" => {
+            let stat = remote_regular(&sftp, path)?;
+            image_preview(path, stat.size, || {
+                sftp.open(path).map_err(|e| e.to_string())
+            })
+        }
         "file_save" => {
             let content = payload["content"]
                 .as_str()
@@ -573,6 +662,20 @@ pub fn dispatch(
 mod tests {
     use super::*;
     #[test]
+    fn image_preview_bounds_unknown_or_growing_files_and_restricts_mime() {
+        let path = Path::new("screenshot.PNG");
+        assert!(
+            image_preview(path, Some(IMAGE_LIMIT + 1), || -> Result<&[u8], String> {
+                panic!("should not open oversized files")
+            })
+            .is_err()
+        );
+        assert!(image_preview(path, None, || Ok(std::io::repeat(0))).is_err());
+        assert!(image_preview(Path::new("page.html"), None, || Ok(&b"page"[..])).is_err());
+        let result = image_preview(path, None, || Ok(&b"\0\xff"[..])).unwrap();
+        assert_eq!(result, json!({"mime":"image/png","base64":"AP8="}));
+    }
+    #[test]
     fn sftp_extension_parser_bounds_untrusted_lengths() {
         assert!(receive_packet(&mut &0u32.to_be_bytes()[..]).is_err());
         assert!(receive_packet(&mut &70000u32.to_be_bytes()[..]).is_err());
@@ -604,10 +707,16 @@ mod tests {
     }
     #[test]
     fn rejects_remote_path_traversal_names() {
-        for name in ["..", "../file", "a/b", "a\\b", ""] {
+        for name in [
+            ".", "..", "../file", "a/b", "a\\b", "", "/root", "a\0b", "a\nb", "a\rb",
+        ] {
             assert!(remote_join("/tmp", name).is_err());
         }
         assert_eq!(remote_join("/", "test.txt").unwrap(), "/test.txt");
+        assert_eq!(
+            remote_join("/srv/archive/", "résumé owner's [1].txt").unwrap(),
+            "/srv/archive/résumé owner's [1].txt",
+        );
     }
     #[test]
     fn payload_rejects_missing_empty_and_null_strings() {

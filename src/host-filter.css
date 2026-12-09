@@ -1,5 +1,5 @@
 .host-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
-.host-chips button, .host-group-heading { color:var(--muted); border:1px solid var(--border); border-radius:7px; padding:3px 9px; }
+.host-chips button, .host-group-heading { color:var(--muted); border:1px solid var(--border); border-radius:var(--radius-sm); padding:3px 9px; }
 .host-chips button:hover, .host-group-heading:hover { color:var(--text); background:var(--hover); }
 .host-chips button[aria-pressed=true] { color:var(--accent-text); border-color:var(--accent); background:var(--selection); }
 .host-group-heading { grid-column:1/-1; display:flex; gap:8px; align-items:center; padding:8px 10px; text-align:left; }
@@ -9,3 +9,23 @@
 .import-source, .import-host-row code, .import-host-row small { overflow-wrap:anywhere; color:var(--muted); }
 .import-host-row { display:flex; align-items:flex-start; gap:10px; border-bottom:1px solid var(--border); padding:10px 0; }
 .import-host-row small { display:block; }
+
+.host-view-switch { display: inline-flex; gap: 2px; }
+.host-view-switch button[aria-pressed=true] { background: var(--selection); color: var(--accent-text); border-color: var(--accent); }
+.host-quick-actions { position: absolute; top: 6px; right: 35px; display: flex; background: var(--card); border-radius: var(--radius-sm); }
+.host-quick-actions, .host-list-actions > .icon-button:not(.connection-card-menu) { opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
+.connection-card:is(:hover,:focus-within) .host-quick-actions, .connection-row:is(:hover,:focus-within) .host-list-actions > .icon-button { opacity: 1; }
+.host-quick-actions .icon-button, .host-list-actions .icon-button { width: 27px; min-width: 27px; height: 27px; min-height: 27px; }
+.host-table-scroll { overflow-x: auto; }
+.host-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.host-table td, .host-table th { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+.host-table thead th { font-weight: 500; color: var(--muted); white-space: nowrap; }
+.host-table .host-address { font-family: var(--ui-mono); overflow-wrap: anywhere; }
+.host-row-name, .host-row-name button, .host-list-actions { display: flex; align-items: center; gap: 6px; }
+.host-row-name button { color: var(--text); text-align: left; }
+.host-row-name strong { overflow-wrap: anywhere; }
+.host-row-name .connection-select { position: static; }
+.host-table .connection-card-icon { width: 26px; height: 26px; }
+.connection-row:is(:hover,:focus-within) { background: var(--hover); }
+.connection-row.is-current { background: var(--selection); }
+@media (hover:none) { .host-quick-actions, .host-list-actions > .icon-button:not(.connection-card-menu) { opacity: 1; } }

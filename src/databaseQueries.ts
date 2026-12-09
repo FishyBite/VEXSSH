@@ -44,12 +44,37 @@ export function deleteNamedQuery(key: string, id: string) {
 }
 export interface QueryRun {id: string; at: string; ms: number; status: "success" | "error"; snippet: string; error?: string; redacted?: boolean}
 export const historyKey = (workspace: string, profile: string) => "db.history.v1." + JSON.stringify([workspace, profile]);
+const historyOmission = "[Query text omitted]";
+const identifier = String.raw`[a-z_]\w*(?:\.[a-z_]\w*)*`;
+const fields = String.raw`(?:\*|${identifier}(?:\s*,\s*${identifier})*)`;
+const simpleSelect = new RegExp(String.raw`^select\s+(?:[01]|${fields}(?:\s+from\s+${identifier})?)\s*;?$`, "i");
+
+function retainQueryText(query: string): boolean {
+  // A positive, deliberately narrow grammar keeps literal values and unknown
+  // command syntaxes out of automatically persisted history.
+  return query.length <= 4096 && !/\b(?:password|passwd|secret|token|authentication_string|requirepass|auth)\b/i.test(query) &&
+    simpleSelect.test(query);
+}
+
+export function visibleQueryRun(item: QueryRun): QueryRun {
+  const redacted = item.redacted === true || !retainQueryText(item.snippet);
+  return {
+    id: item.id, at: item.at, ms: item.ms, status: item.status, redacted,
+    snippet: redacted ? historyOmission : item.snippet,
+    ...(item.status === "error" ? {error: "Execution failed."} : {}),
+  };
+}
+
+export function filterQueryHistory(history: readonly QueryRun[], search: string): QueryRun[] {
+  const term = search.trim().toLowerCase();
+  return history.map(visibleQueryRun).filter(item => !term || [
+    item.snippet, item.status, item.error, item.at, new Date(item.at).toLocaleString(), item.ms + " ms",
+  ].join(" ").toLowerCase().includes(term));
+}
+
 export function queryRun(id: string, start: number, elapsed: number, query: string, failure?: string): QueryRun {
-  const redacted = /\b(password|passwd|secret|token|identified\s+by|authentication_string|requirepass|acl\s+setuser|auth)\b/i.test(query) ||
-    /\b(?:mongodb(?:\+srv)?|redis|mysql|postgres(?:ql)?):\/\/\S+@/i.test(query);
-  return {id, at: new Date(start).toISOString(), ms: Math.max(0, Math.round(elapsed)), status: failure ? "error" : "success",
-    snippet: redacted ? "[Credential-related statement]" : query.slice(0, 4096), redacted,
-    ...(failure ? {error: redacted ? "Execution failed." : failure.slice(0, 400)} : {})};
+  return visibleQueryRun({id, at: new Date(start).toISOString(), ms: Math.max(0, Math.round(elapsed)),
+    status: failure ? "error" : "success", snippet: query.trim()});
 }
 export function initialQuery(engine: Engine) {
   if (engine === "mongodb") return '{ "ping": 1 }';

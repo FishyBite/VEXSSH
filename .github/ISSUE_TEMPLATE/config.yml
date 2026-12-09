@@ -1,0 +1,4 @@
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/FishyBite/VEXSSH/blob/main/SECURITY.md
+    about: Read the private reporting instructions before sharing security details.

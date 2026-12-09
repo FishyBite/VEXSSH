@@ -59,6 +59,9 @@ import {
   ArrowRight,
   LoaderCircle,
   Layers,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
   Zap,
   Cable,
   Monitor,
@@ -82,10 +85,10 @@ import {
   type Snippet,
 } from "./types";
 import { Button, IconButton, Modal, Field, ErrorBox, Confirm } from "./ui";
-import { Hosts } from "./Hosts";
+
 import type { TerminalAction } from "./TerminalWorkspace";
 import { readLayout } from "./readTerminalLayout";
-import { replaceLibraries } from "./configLibraries";
+import { flushLibraryEdits, replaceLibraries } from "./configLibraries";
 import { PaneDock, useToolSlots } from "./PaneDock";
 import { reorderSessions } from "./sessionOrder";
 import { sessionTabId, isPaneView, resolveSplitPair, type PaneView } from "./terminalLayout";
@@ -97,7 +100,8 @@ import { forgetLayoutFolders, listedLayoutFolders, requestLayoutFolders } from "
 import { useTerminalDirectory } from "./terminalDirectory";
 import { numberSessionTabs } from "./terminalCommands";
 import { protectsKeyboardInput, viewShortcut } from "./sessionShortcuts";
-import { restoreWorkspace, serializeWorkspace, WORKSPACE_KEY } from "./workspaceState";
+import { renameWorkspace, restoreWorkspace, serializeWorkspace, WORKSPACE_KEY } from "./workspaceState";
+const Hosts = lazy(() => import("./Hosts").then(module => ({default: module.Hosts})));
 const FilesView = lazy(() =>
   import("./Files").then((module) => ({ default: module.FilesView })),
 );
@@ -144,7 +148,7 @@ const navigation = [
 export default function App() {
   const [config, setConfig] = useState<Config>(emptyConfig);
   const configRef = useRef(config);
-  configRef.current = config;
+  const configWrites = useRef(Promise.resolve());
   const windowThemeSync = useRef<Promise<unknown>>(Promise.resolve());
   const [appearance, setAppearance] = useState<Exclude<AppTheme, "system">>(() => {
     const { appTheme, theme } = document.documentElement.dataset;
@@ -279,6 +283,9 @@ export default function App() {
   }, [view]);
   const [terminalAction, setTerminalAction] = useState<TerminalAction>();
   const [newWorkspace, setNewWorkspace] = useState(false);
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [workspaceSaving, setWorkspaceSaving] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
   const [closeApp, setCloseApp] = useState(false);
   const closingWindow = useRef(false);
@@ -395,6 +402,7 @@ export default function App() {
     }
     const value = normalizeConfig(stored);
     setTerminalLayout(readLayout(value.settings.restoreWorkspace));
+    configRef.current = value;
     setConfig(value);
     if (!workspaceRestored.current) {
       workspaceRestored.current = true;
@@ -421,11 +429,18 @@ export default function App() {
       else localStorage.removeItem(WORKSPACE_KEY);
     } catch {}
   }, [sessions, active, fileSessionId, workspace, view, loading, config.settings.restoreWorkspace]);
-  const save = useCallback(async (next: Config) => {
+  const orderConfigWrite = useCallback((update: () => Promise<void>) => {
+    const result = configWrites.current.then(update);
+    configWrites.current = result.catch(() => {});
+    return result;
+  }, []);
+  const save = useCallback((next: Config, base = config) => orderConfigWrite(async () => {
     if (loading || loadError) throw new Error("Reload your saved workspace before making changes.");
-    await request("state_save", { config: next });
+    if (configRef.current !== base) throw new Error("Configuration changed while saving. Review the current settings and try again.");
+    await request("state_save", { config: next, expectedWorkspaces: base.workspaces.map(w => w.id) });
+    configRef.current = next;
     setConfig(next);
-  }, [loading, loadError]);
+  }), [config, loading, loadError, orderConfigWrite]);
   const refreshTransfers = useCallback(() => {
     const since = transferEvents.current;
     const seq = ++transferListRequest.current;
@@ -821,7 +836,7 @@ export default function App() {
             : host,
         ),
       };
-      void save(updated).catch(e => notify(message(e), true));
+      void save(updated, configRef.current).catch(e => notify(message(e), true));
     } catch (e) {
       if (currentFlow.current === flow) setConnectError(message(e));
     } finally {
@@ -1072,7 +1087,19 @@ export default function App() {
     setTerminalAction({ kind: "write", data: reviewed.command, sessionId, id: Date.now() });
   };
   const connectedCount = sessions.filter(s => s.status === "connected").length;
-  const runningTransfers = transfers.filter(t => t.status === "running" || t.status === "queued").length;
+  const runningTransfers = transfers.filter(t => ["active", "running", "queued", "conflict"].includes(t.status)).length;
+  const failedTransfers = transfers.filter(t => t.status === "failed").length;
+  const activeWorkspaceName = config.workspaces.find(w => w.id === workspace)?.name ?? "";
+  function startWorkspaceForm(rename: boolean) {
+    setRenameId(rename ? workspace : null);
+    setWorkspaceName(rename ? activeWorkspaceName : "");
+    setNewWorkspace(true);
+  }
+  const workspaceActions = <>
+    <DropdownMenu.Item onSelect={() => startWorkspaceForm(true)}><Pencil size={15}/>Rename workspace</DropdownMenu.Item>
+    {workspace !== config.workspaces[0]?.id && <DropdownMenu.Item className="danger-text" onSelect={() => setDeleteId(workspace)}>
+      <Trash2 size={15}/>Delete workspace</DropdownMenu.Item>}
+  </>;
   const windowFullscreen = useWindowFullscreen(notify);
   const immersive = windowFullscreen.active || (sessionWorkspace && terminalLayout.fullscreen && (!!activeSession || view === "Terminal"));
   const fullscreenLabel = windowFullscreen.active ? "Exit full screen" : "Enter full screen";
@@ -1106,7 +1133,7 @@ export default function App() {
   };
   const toggleSidebar = () => {
     const next = { ...config, settings: { ...config.settings, sidebarCollapsed: !collapsed } };
-    if (!desktop) { setConfig(next); return; }
+    if (!desktop) { configRef.current = next; setConfig(next); return; }
     void save(next).catch(error => notify(message(error), true));
   };
   const nextTheme = appearanceMode === "light" ? "dark" : "light";
@@ -1334,9 +1361,15 @@ export default function App() {
                   </DropdownMenu.RadioItem>)}
                 </DropdownMenu.RadioGroup>
                 <DropdownMenu.Separator className="ui-menu-separator" />
-                <DropdownMenu.Item onSelect={() => setNewWorkspace(true)}><Plus size={15} />Create workspace</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => startWorkspaceForm(false)}><Plus size={15} />Create workspace</DropdownMenu.Item>
+                {workspaceActions}
               </DropdownMenu.Content></DropdownMenu.Portal>
-            </DropdownMenu.Root> : <IconButton label="Create workspace" onClick={() => setNewWorkspace(true)}><Plus size={16}/></IconButton>}
+            </DropdownMenu.Root> : <>
+              <IconButton label="Create workspace" onClick={() => startWorkspaceForm(false)}><Plus size={16}/></IconButton>
+              <DropdownMenu.Root><DropdownMenu.Trigger asChild><IconButton label="Workspace actions"><MoreHorizontal size={16}/></IconButton></DropdownMenu.Trigger>
+                <DropdownMenu.Portal><DropdownMenu.Content className="ui-menu" align="end" sideOffset={4}>{workspaceActions}</DropdownMenu.Content></DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </>}
           </div>
           <button
             className="quick-connect"
@@ -1398,9 +1431,17 @@ export default function App() {
                   else setView(label);
                 }}
                 title={collapsed ? label : undefined}
+                aria-description={label === "Transfers" && runningTransfers + failedTransfers > 0
+                  ? `${runningTransfers} active, ${failedTransfers} failed`
+                  : label === "Monitoring" && activeSession?.status === "connected" ? `Available for ${activeSession.name}` : undefined}
                 aria-label={label}
               >
                 <Icon size={18} />
+                {label === "Transfers" && runningTransfers + failedTransfers > 0 &&
+                  <small className="nav-activity-badge" data-error={failedTransfers > 0 || undefined}
+                    title={runningTransfers + " active, " + failedTransfers + " failed"}>{runningTransfers + failedTransfers}</small>}
+                {label === "Monitoring" && activeSession?.status === "connected" &&
+                  <i className="nav-monitor-indicator" title={"Monitoring available for " + activeSession.name}/>}
                 {!collapsed && (
                   <>
                     <span>{label}</span>
@@ -1705,7 +1746,7 @@ export default function App() {
           <footer className="statusbar">
             <span className="workspace-indicator">
               <i aria-hidden="true" />
-              Local workspace
+              {activeWorkspaceName}
             </span>
             <button type="button" className="status-pill" onClick={openTerminal} title="Open SSH terminal sessions">
               {connectedCount} active SSH {connectedCount === 1 ? "session" : "sessions"}
@@ -1846,26 +1887,30 @@ export default function App() {
         </Modal>
         <Modal
           open={newWorkspace}
-          onOpenChange={setNewWorkspace}
-          title="Create workspace"
+          onOpenChange={open => { if (!workspaceSaving) setNewWorkspace(open); }}
+          title={renameId ? "Rename workspace" : "Create workspace"}
         >
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               try {
-                const id = uid();
-                await save({
+                if (workspaceSaving || !workspaceName.trim()) return;
+                setWorkspaceSaving(true);
+                const id = renameId ?? uid();
+                await save(renameId ? renameWorkspace(configRef.current, renameId, workspaceName) : {
                   ...config,
                   workspaces: [
                     ...config.workspaces,
                     { id, name: workspaceName.trim() },
                   ],
                 });
-                switchWorkspace(id);
+                if (!renameId) switchWorkspace(id);
                 setWorkspaceName("");
                 setNewWorkspace(false);
               } catch (e) {
                 notify(message(e), true);
+              } finally {
+                setWorkspaceSaving(false);
               }
             }}
           >
@@ -1881,12 +1926,42 @@ export default function App() {
               </Field>
             </div>
             <footer className="modal-footer">
-              <Button variant="primary" type="submit">
-                Create workspace
+              <Button variant="primary" type="submit" disabled={workspaceSaving || !workspaceName.trim()}>
+                {renameId ? "Save name" : "Create workspace"}
               </Button>
             </footer>
           </form>
         </Modal>
+        <Confirm open={!!deleteId} title="Delete workspace?" danger confirmLabel="Delete workspace"
+          description={`Delete ${config.workspaces.find(w => w.id === deleteId)?.name ?? "this workspace"}, its saved connections, groups, queries and layouts? Its sessions will close and its transfers will be cancelled. Unsaved edits in this workspace will be lost.`}
+          onClose={() => setDeleteId(null)} onConfirm={() => orderConfigWrite(async () => {
+            if (!deleteId || deleteId === configRef.current.workspaces[0]?.id) throw new Error("Choose a non-default workspace.");
+            const removedHosts = new Set(configRef.current.hosts.filter(h => h.workspaceId === deleteId).map(h => h.id));
+            await flushLibraryEdits();
+            const next = await request<Config & {libraries?: Record<string, unknown>}>("workspace_delete", {id: deleteId});
+            if (currentFlow.current && removedHosts.has(currentFlow.current.host.id)) dismissConnect();
+            await replaceLibraries(next.libraries);
+            configRef.current = normalizeConfig(next);
+            setConfig(configRef.current);
+            setDesktopWorkspaces(ids => ids.filter(id => id !== deleteId));
+            if (workspace === deleteId) {
+              setWorkspace(next.workspaces[0].id);
+              setSqlFile(null);
+              setView("Hosts");
+            }
+            const removedTabs = sessionsRef.current.filter(s => removedHosts.has(s.hostId));
+            for (const tab of removedTabs) {
+              reconnecting.current.get(tab.id)?.abort();
+              remoteFolders.current.delete(sessionTabId(tab));
+              forgetLayoutFolders(tab.id);
+            }
+            const remaining = sessionsRef.current.filter(s => !removedHosts.has(s.hostId));
+            sessionsRef.current = remaining;
+            setSessions(remaining);
+            setActive(current => remaining.some(s => s.id === current) ? current : remaining[0]?.id || "");
+            if (!remaining.length) setTerminalLayout(current => ({...current, fullscreen:false}));
+            setRecentlyClosed(items => items.filter(item => !removedHosts.has(item.hostId)));
+          })}/>
         <Confirm
           open={bulkClose.length > 0}
           title={`Close ${bulkClose.length} tabs?`}
