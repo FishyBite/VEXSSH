@@ -76,10 +76,62 @@ export async function exerciseTransferHistory(page, expect) {
     {...items.find(item => item.id === "relay"), id:"relay-failed", status:"failed"},
   ]));
   await status.getByRole("button",{name:/Failed\s*3/}).click();
-  await button(history,"Retry all failed").click();
+  const options = history.getByRole("button",{name:/^Transfer filters and actions/});
+  await options.focus();
+  await options.press("Enter");
+  const menu = page.getByRole("menu");
+  await menu.getByRole("menuitem",{name:"Retry all failed"}).click();
   await expect.poll(() => page.evaluate(() => fixture.calls.filter(c =>
     ["transfer_retry", "transfer_resume"].includes(c.action) && ["failed","partial","relay-failed"].includes(c.payload.id)
   ).map(c => [c.action, c.payload.id]).sort())).toEqual([
     ["transfer_resume","partial"], ["transfer_retry","failed"], ["transfer_retry","relay-failed"],
   ]);
+
+  // Constrain the panel as when the desktop sidebar is expanded; the viewport stays wide.
+  await page.setViewportSize({width:1366,height:768});
+  await history.evaluate(el => { el.style.width = "710px"; });
+  await expect(options).toBeVisible();
+  await expect(direction).toBeHidden();
+  assert((await history.locator(".transfer-filters").boundingBox()).height < 105, "Compact filters must fit in two rows");
+  await options.click();
+  await menu.getByRole("menuitemradio",{name:"Host to host"}).click();
+  await expect(options).toContainText("Host to host");
+  await expect(history.getByRole("article")).toHaveCount(1);
+  await options.click();
+  await expect(menu.getByRole("menuitemradio",{name:"Host to host"})).toHaveAttribute("aria-checked","true");
+  await menu.press("Escape");
+  await expect(options).toBeFocused();
+  await options.press("Enter");
+  await menu.getByRole("menuitemradio",{name:"All directions"}).click();
+  await page.evaluate(() => {
+    fixture.setTransfers(items => Array.from({length:500}, (_, i) => ({
+      ...items.find(item => item.id === "download"), id:"history-" + i, source:"/history/package-" + i + ".log",
+      finishedAt:1795000000-i*7200,
+    })));
+  });
+  await status.getByRole("button",{name:/All\s*500/}).click();
+  const top = history.getByRole("navigation",{name:"Transfer history pages"});
+  const bottom = history.getByRole("navigation",{name:"End of transfer history page"});
+  await expect(top).toContainText("1–24 of 500");
+  await expect(history.getByRole("article")).toHaveCount(24);
+  await expect(row("Download package-0.log")).toBeVisible();
+  await button(bottom,"Next transfers").click();
+  await expect(top).toBeFocused();
+  await expect(top).toBeInViewport();
+  await expect(top).toContainText("25–48 of 500");
+  await expect(row("Download package-24.log")).toBeVisible();
+  await button(top,"Previous transfers").click();
+  await expect(row("Download package-0.log")).toBeVisible();
+  await options.click();
+  await menu.getByRole("menuitem",{name:"Clear completed"}).click();
+  await expect(dialog).toContainText("Remove 500 completed transfers");
+  await button(dialog,"Cancel").click();
+  await expect(options).toBeFocused();
+  await search.fill("package-499.log");
+  await expect(history.getByRole("article")).toHaveCount(1);
+  await expect(row("Download package-499.log")).toBeVisible();
+  await expect(top).toHaveCount(0);
+  await search.fill("");
+  await expect(top).toContainText("1–24 of 500");
+  await expect(history.getByRole("article")).toHaveCount(24);
 }

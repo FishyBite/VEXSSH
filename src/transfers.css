@@ -1,4 +1,5 @@
 .transfers-page {
+  container: transfers / inline-size;
   --transfer-edge: color-mix(in srgb, var(--text) 6%, var(--card));
   --transfer-blue: color-mix(in srgb, var(--accent-text) 78%, #559eff);
   --transfer-cyan: color-mix(in srgb, var(--accent-text) 56%, #22baca);
@@ -79,6 +80,12 @@
 .transfer-search input:focus-visible { outline: none; box-shadow: none; }
 .transfer-history-actions { gap: 10px; flex-wrap: wrap; justify-content: flex-end; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .transfer-history-actions .button { min-height: 30px; padding: 5px 8px; }
+.transfer-options.button { display: none; }
+.transfer-options-menu > :first-child { padding: 6px 9px; color: var(--muted); font-size: 11px; }
+.transfer-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 12px 0 4px; }
+.transfer-pagination span { margin-right: 8px; color: var(--muted); font: 12px var(--ui-mono); }
+.transfer-pagination .button { min-width: 30px; min-height: 30px; padding: 4px; }
+.transfer-pagination + .transfer-day { margin-top: 4px; }
 .transfer-day { margin-top: 23px; }
 .transfer-day > h2 { margin: 0 0 9px 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .transfer-row {
@@ -186,6 +193,26 @@
   .transfer-paths > div:first-child { width: 100%; }
   .transfer-row { padding: 12px; gap: 8px; }
   .transfer-row-actions { opacity: 1; pointer-events: auto; }
+}
+@container transfers (max-width: 860px) {
+  .transfer-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+  .transfer-filter-row { display: contents; }
+  .transfer-directions, .transfer-history-actions .button { display: none; }
+  .transfer-segments { justify-self: start; }
+  .transfer-options.button { display: inline-flex; justify-self: end; min-height: 32px; padding: 4px 10px; }
+  .transfer-options[data-filtered="true"] { border-color: var(--accent); color: var(--accent-text); }
+  .transfer-search { width: 100%; }
+  .transfer-history-actions { margin: 0; }
+  .transfer-count { white-space: nowrap; }
+  .transfer-day { margin-top: 16px; }
+}
+@container transfers (max-width: 470px) {
+  .transfer-segments { grid-column: 1 / -1; }
+  .transfer-search { grid-column: 1; grid-row: 2; }
+  .transfer-options { grid-column: 2; grid-row: 2; }
+  .transfer-count { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .transfer-history-actions { display: contents; }
+  .transfer-segments button { padding-inline: 5px; gap: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .transfers-page .refresh-turn { animation: none; }
