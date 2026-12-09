@@ -4,7 +4,18 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.3.2 · Latest download
+## 1.3.3 · Latest download
+
+09 December 2026
+
+**Added**
+
+- Check for updates now downloads a newer stable Windows update from GitHub, verifies its signature and schedules it for the next time you close VEXSSH. You can restart to install immediately after saving your work, or cancel a scheduled update.
+- Stable releases include a signed Windows update ZIP for offline installation. Installed copies of 1.3.1 and 1.3.2 can use **Choose update package** to upgrade.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.3/VEXSSH-1.3.3-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.3/VEXSSH-1.3.3-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.3/VEXSSH-1.3.3-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.3.3/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.3)
+
+## 1.3.2
 
 09 December 2026
 
