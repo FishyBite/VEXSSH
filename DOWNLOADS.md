@@ -4,7 +4,23 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.4.0 · Latest download
+## 1.4.2 · Latest download
+
+22 December 2026
+
+**Changed**
+
+- VEXSSH opens on Hosts after a restart. Saved SSH tabs and their layout are available when you open Terminal, and each tab waits for you to reconnect.
+- SSH, local shell, Serial, Remote Desktop, VNC, and database sessions share one tab bar. Drag a tab past a neighboring tab's midpoint to reorder it.
+
+**Fixed**
+
+- Duplicate host groups within a workspace are merged without losing their hosts. Creating or renaming a group checks for existing names regardless of case or surrounding spaces.
+- Rename or delete a group directly from its heading on Hosts. Deleting a group moves its hosts to Ungrouped.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.2/VEXSSH-1.4.2-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.2/VEXSSH-1.4.2-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.2/VEXSSH-1.4.2-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.4.2/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.2)
+
+## 1.4.0
 
 09 December 2026
 
