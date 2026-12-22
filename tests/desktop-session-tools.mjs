@@ -33,20 +33,64 @@ export async function exerciseSessionTools({page, expect, nav}) {
         }
         s.step++;return;
       }
-      if(action==="local_shell_open" || action==="local_shell_close" || action==="local_shell_resize")return;
+      if(action==="local_shell_open" || action==="local_shell_close" || action==="local_shell_resize"){
+        window.fixture.localActions ??= [];
+        window.fixture.localActions.push(action);
+        return;
+      }
       if(action==="local_shell_write"){window.fixture.lastLocalWrite=payload.text;return;}
       return native(command,args);
     };
   });
   const restore=page.getByRole("button",{name:"Restore layout",exact:true});
   if(await restore.isVisible()) await restore.click();
-  await nav("Local shell").click();
+  const strip = page.getByRole("tablist", {name:"Terminal sessions"});
+  const ssh = strip.getByRole("tab", {selected:true});
+  const sshName = await ssh.getAttribute("aria-label");
+  await page.getByRole("button", {name:"Open another session type", exact:true}).click();
+  await page.getByRole("menuitem", {name:"Local shell", exact:true}).click();
   await page.getByLabel("Local shell type").selectOption("cmd");
   await page.getByRole("button",{name:"Open shell"}).click();
   const term=page.getByRole("region",{name:"Terminal Command Prompt"});
+  const local=strip.getByRole("tab",{name:"Command Prompt",exact:true});
+  await expect(strip.getByRole("tab")).toHaveCount(2);
+  await expect(local).toHaveAttribute("aria-selected","true");
   await expect(term.getByRole("status")).toHaveText("Connected");
-  await term.locator("textarea").press("x");
+  await expect(term.locator("textarea")).toBeFocused();
+  await page.keyboard.press("x");
   await expect.poll(()=>page.evaluate(()=>window.fixture.lastLocalWrite)).toBe("x");
+  const names=()=>strip.getByRole("tab").evaluateAll(nodes=>nodes.map(node=>node.getAttribute("aria-label")));
+  await expect.poll(names).toEqual([sshName,"Command Prompt"]);
+  // Grab far to the right of the local tab. Moving its visual center a few
+  // pixels past the SSH midpoint should swap with no tab-edge travel.
+  const sshBox=await strip.locator(".session-tab").first().boundingBox();
+  const localBox=await local.boundingBox();
+  const wrapper=await strip.locator(".session-tab").last().boundingBox();
+  const startX=localBox.x+localBox.width-7;
+  const grabOffset=startX-wrapper.x-wrapper.width/2;
+  const midpoint=sshBox.x+sshBox.width/2;
+  const y=localBox.y+localBox.height/2;
+  await page.mouse.move(startX,y);
+  await page.mouse.down();
+  await page.mouse.move(midpoint+grabOffset+8,y,{steps:12});
+  await expect(page.locator(".terminal-tab-gap")).toBeVisible();
+  await expect.poll(()=>strip.locator(".session-tab").first().evaluate(tab=>parseFloat(tab.style.getPropertyValue("--tab-preview-x")))).toBe(0);
+  await page.mouse.move(midpoint+grabOffset-5,y,{steps:5});
+  await expect.poll(()=>strip.locator(".session-tab").first().evaluate(tab=>parseFloat(tab.style.getPropertyValue("--tab-preview-x")))).toBeGreaterThan(0);
+  await page.mouse.up();
+  await expect.poll(names).toEqual(["Command Prompt",sshName]);
+  await expect(local).toHaveAttribute("aria-selected","true");
+  await strip.getByRole("tab",{name:sshName,exact:true}).click();
+  await expect(page.locator(".terminal-pane.focused .xterm-helper-textarea")).toBeFocused();
+  await local.click();
+  await expect(term.locator("textarea")).toBeFocused();
+  await page.keyboard.press("y");
+  await expect.poll(()=>page.evaluate(()=>window.fixture.lastLocalWrite)).toBe("y");
+  await page.keyboard.press("Control+Tab");
+  await expect(strip.getByRole("tab",{name:sshName,exact:true})).toHaveAttribute("aria-selected","true");
+  await page.keyboard.press("Control+Shift+Tab");
+  await expect(term.locator("textarea")).toBeFocused();
+  await expect.poll(()=>page.evaluate(()=>window.fixture.localActions.filter(action=>action==="local_shell_open").length)).toBe(1);
   await nav("VNC").click();
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   const desktop=page.getByRole("region",{name:/^VNC /}).filter({has:page.locator("canvas")}).last();
@@ -55,7 +99,13 @@ export async function exerciseSessionTools({page, expect, nav}) {
   await desktop.getByRole("button",{name:"Toggle full screen"}).click();
   await expect.poll(()=>page.evaluate(()=>window.fixture.windowFullscreen)).toBe(true);
   await desktop.getByRole("button",{name:"Toggle full screen"}).click();
-  await nav("Local shell").click();
+  await local.click();
   await expect(term.getByRole("status")).toHaveText("Connected");
   assert.equal(await term.locator("textarea").count(),1);
+  await expect(page.getByRole("tablist",{name:"Terminal sessions"})).toHaveCount(1);
+  await expect(strip.locator('[data-session-tool="VNC"] [role="tab"]')).toHaveAttribute("aria-selected","false");
+  await strip.getByRole("button",{name:"Close Command Prompt",exact:true}).click();
+  await expect(local).toHaveCount(0);
+  await expect.poll(()=>page.evaluate(()=>window.fixture.localActions.filter(action=>action==="local_shell_close").length)).toBe(1);
+  await expect.poll(()=>page.evaluate(()=>window.fixture.sessions.size)).toBe(1);
 }

@@ -51,26 +51,11 @@
   gap: 10px;
   margin: 10px 0 16px;
 }
-.serial-session-list,
-.serial-session-list > div,
 .serial-console header,
 .serial-console header > div {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.serial-session-list {
-  overflow-x: auto;
-  flex: none;
-}
-.serial-session-list > div {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
-}
-.serial-session-list > div.selected {
-  background: var(--selection);
-  border-color: var(--accent);
 }
 .serial-console {
   flex: 1;

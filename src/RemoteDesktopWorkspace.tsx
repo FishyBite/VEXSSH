@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Clipboard, Keyboard, Minimize2, Monitor, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Clipboard, Keyboard, Minimize2, Monitor, Plus } from "lucide-react";
 import { request } from "./api";
 import { serverAddress } from "./ConnectionCard";
 import { RdpCard, RdpProfileDialog, type RdpOpenRequest } from "./RdpProfile";
@@ -8,6 +8,7 @@ import { message, type Config, type RdpProfile } from "./types";
 import { useRdpSurface } from "./useRdpSurface";
 import "./rdp-workspace.css";
 import { recordHostActivity } from "./hostActivity";
+import { useToolSessionTabs } from "./openSessionTabs";
 
 interface Props {
   workspace: string;
@@ -42,6 +43,7 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
     launchResults.current.get(id)?.(error); launchResults.current.delete(id);
   }
   const recorded = useRef(new Set<string>());
+  const closing = useRef(new Set<string>());
   const alive = useRef(true);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -54,6 +56,10 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
   const status = selected ? statuses[selected] : undefined;
   const currentId = visible && current ? current.id : null;
   const fullDesktop = !!currentId && fullscreen;
+  useToolSessionTabs("Remote Desktop", tabs.map(({id, profile}) => ({
+    id, name: profile.name, workspace, status: statuses[id]?.state ?? "connecting",
+    detail: serverAddress("", profile.hostname, profile.port),
+  })), selected, showTab, id => { void disconnect(id); });
   useRdpSurface(surface, status?.state === "disconnected" || surfaceError ? null : currentId,
     fullDesktop, toolbar, err => setSurfaceError(message(err)));
   useEffect(() => {
@@ -97,6 +103,8 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
   }
 
   async function disconnect(id: string) {
+    if (closing.current.has(id)) return false;
+    closing.current.add(id);
     try {
       await request("rdp_close", {id});
       finishLaunch(id, "Remote desktop closed.");
@@ -104,12 +112,14 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
       recorded.current.delete(id);
       setTabs(all => all.filter(tab => tab.id !== id));
       setStatuses(all => { const next = {...all}; delete next[id]; return next; });
-      select(value => value === id ? null : value);
+      select(value => value === id ? tabs.find(tab => tab.id !== id)?.id ?? null : value);
       setSurfaceError("");
       return true;
     } catch (err) {
       notify(message(err), true);
       return false;
+    } finally {
+      closing.current.delete(id);
     }
   }
 
@@ -181,16 +191,10 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
   }, [visible, busy, openRequest, onOpenConsumed, workspace]);
 
   return <section hidden={!visible} className={current ? "rdp-live" : "page rdp-profiles"} data-full-desktop={fullDesktop || undefined}>
-    {tabs.length > 0 && <nav className="rdp-tabs" aria-label="Remote Desktop sessions">
+    {tabs.length > 0 && <div className="rdp-tabs" aria-label="Remote Desktop actions">
       <Button variant={current ? "ghost" : "secondary"} onClick={() => showTab(null)}>Connections</Button>
-      {tabs.map(tab => <div key={tab.id} className="rdp-tab" data-selected={selected === tab.id}>
-        <button type="button" aria-label={`Show desktop ${tab.profile.name}`} aria-pressed={selected === tab.id}
-          onClick={() => showTab(tab.id)}><Monitor size={15}/>{tab.profile.name}</button>
-        <button type="button" aria-label={`Disconnect ${tab.profile.name}`} title="Disconnect"
-          onClick={() => void disconnect(tab.id)}><X size={14}/></button>
-      </div>)}
       <Button variant="ghost" onClick={() => setEditor(null)} disabled={busy}><Plus size={16}/>New connection</Button>
-    </nav>}
+    </div>}
     {current ? <>
       <div className="rdp-status"><span>{serverAddress("", current.profile.hostname, current.profile.port)}</span>
         <span role="status">{status?.state ?? "connecting"}</span>{!fullDesktop && controls}</div>

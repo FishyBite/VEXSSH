@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import RFB from "@novnc/novnc";
-import { Maximize2, Monitor, X } from "lucide-react";
+import { Maximize2 } from "lucide-react";
 import { Button, ErrorBox, Field, IconButton } from "./ui";
 import { message, type Host, type Session } from "./types";
 import { VncChannel } from "./vncChannel";
+import { useToolSessionTabs } from "./openSessionTabs";
 import "./vnc.css";
 
 type Tab = {id:string; sessionId:string; workspace:string; port:number; name:string};
-function Desktop({tab, visible, toggleFullscreen}:{tab:Tab; visible:boolean; toggleFullscreen:()=>Promise<void>}) {
+function Desktop({tab, visible, toggleFullscreen, onStatusChange}:{
+  tab:Tab; visible:boolean; toggleFullscreen:()=>Promise<void>; onStatusChange:(status:string)=>void;
+}) {
   const target = useRef<HTMLDivElement>(null);
   const client = useRef<RFB|null>(null);
   const [status,setStatus] = useState("Connecting…");
@@ -16,6 +19,9 @@ function Desktop({tab, visible, toggleFullscreen}:{tab:Tab; visible:boolean; tog
   const [fields,setFields] = useState<string[]>([]);
   const [credentials,setCredentials] = useState<Record<string,string>>({});
   const [fingerprint,setFingerprint] = useState("");
+  const reportStatus = useRef(onStatusChange);
+  reportStatus.current = onStatusChange;
+  useEffect(() => { reportStatus.current(status === "Connecting…" ? "connecting" : status.toLowerCase()); }, [status]);
   useEffect(() => {
     let current = true;
     const channel = new VncChannel(e=>{ if(current) setError(e); });
@@ -57,11 +63,12 @@ function Desktop({tab, visible, toggleFullscreen}:{tab:Tab; visible:boolean; tog
   </section>;
 }
 
-export default function VncWorkspace({visible,sessions,hosts,workspace,workspaces,toggleFullscreen,onActive}:{
+export default function VncWorkspace({visible,sessions,hosts,workspace,workspaces,toggleFullscreen}:{
   visible:boolean;sessions:Session[];hosts:Host[];workspace:string;workspaces:{id:string}[];
-  toggleFullscreen:()=>Promise<void>;onActive:(active:boolean)=>void;
+  toggleFullscreen:()=>Promise<void>;
 }) {
   const [tabs,setTabs]=useState<Tab[]>([]);
+  const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [selection,select]=useState("");
   const [source,setSource]=useState("");
   const [port,setPort]=useState(5900);
@@ -70,19 +77,20 @@ export default function VncWorkspace({visible,sessions,hosts,workspace,workspace
   const session=options.find(s=>s.id===source)??options[0];
   const current=tabs.filter(t=>t.workspace===workspace);
   const active=current.find(t=>t.id===selection)??current.at(-1);
+  useToolSessionTabs("VNC", tabs.map(t => ({
+    id: t.id, workspace: t.workspace, name: t.name, status: statuses[t.id] ?? "connecting", detail: "TCP " + t.port,
+  })), chooser ? undefined : active?.id, id => { select(id); showChooser(false); }, id => {
+    setTabs(list => list.filter(t => t.id !== id));
+    setStatuses(current => { const next = {...current}; delete next[id]; return next; });
+  });
   useEffect(()=>{setTabs(list=>list.filter(t=>workspaces.some(w=>w.id===t.workspace)));},[workspaces]);
-  useEffect(()=>{onActive(tabs.length>0);return()=>onActive(false);},[tabs.length,onActive]);
   function connect() {
     if(!session)return;
     const tab={id:crypto.randomUUID(),workspace,sessionId:session.id,port,name:session.name};
     setTabs(all=>[...all,tab]);select(tab.id);showChooser(false);
   }
   return <section hidden={!visible} className="vnc-page" aria-label="VNC desktops">
-    <div className="rdp-tabs"><Button onClick={()=>showChooser(true)}>New VNC desktop</Button>
-      {current.map(t=><div key={t.id} className="rdp-tab" data-selected={!chooser&&active?.id===t.id}>
-        <button onClick={()=>{select(t.id);showChooser(false);}}><Monitor size={14}/>{t.name}</button>
-        <IconButton label={"Close "+t.name} onClick={()=>setTabs(all=>all.filter(tab=>tab!==t))}><X size={14}/></IconButton></div>)}
-    </div>
+    {!chooser && active && <div className="rdp-tabs"><Button onClick={()=>showChooser(true)}>New VNC desktop</Button></div>}
     {(chooser||!active)&&<form className="vnc-form" onSubmit={e=>{e.preventDefault();connect();}}>
       <h1>VNC desktop</h1><p>Connect to a VNC server on the selected SSH host through its encrypted connection.</p>
       <Field label="Connected SSH host"><select required value={session?.id??""} onChange={e=>setSource(e.target.value)}>
@@ -90,6 +98,7 @@ export default function VncWorkspace({visible,sessions,hosts,workspace,workspace
         {options.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
       <Field label="VNC port on that host"><input type="number" required min={1} max={65535} value={port||""} onChange={e=>setPort(Number(e.target.value))}/></Field>
       <Button type="submit" variant="primary" disabled={!session}>Connect</Button></form>}
-    {tabs.map(t=><Desktop key={t.id} tab={t} visible={visible&&!chooser&&active===t} toggleFullscreen={toggleFullscreen}/>)}
+    {tabs.map(t=><Desktop key={t.id} tab={t} visible={visible&&!chooser&&active===t} toggleFullscreen={toggleFullscreen}
+      onStatusChange={status => setStatuses(current => current[t.id] === status ? current : {...current, [t.id]: status})}/>)}
   </section>;
 }

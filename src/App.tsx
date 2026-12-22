@@ -91,7 +91,9 @@ import { useTransferRecovery } from "./useTransferRecovery";
 import { readLayout } from "./readTerminalLayout";
 import { flushLibraryEdits, replaceLibraries } from "./configLibraries";
 import { PaneDock, useToolSlots } from "./PaneDock";
-import { reorderSessions } from "./sessionOrder";
+import type { TabPlacement } from "./sessionOrder";
+import { SessionTabPublisher, useOpenSessionTabs } from "./openSessionTabs";
+import { orderGroupedTabs } from "./terminalPreferences";
 import { sessionTabId, isPaneView, resolveSplitPair, type PaneView } from "./terminalLayout";
 import { closedTab, previousSession, reopenedFolder, visitSession, type ClosedTab, type RemoteFolder } from "./sessionHistory";
 import { fileSessionBinding } from "./fileSessions";
@@ -166,14 +168,12 @@ export default function App() {
   const [pendingWorkspace, setPendingWorkspace] = useState<{id: string; view?: string} | null>(null);
   const [view, setView] = useState("Hosts");
   const [vncVisited, setVncVisited] = useState(false);
-  const [vncActive, setVncActive] = useState(false);
   useEffect(() => { if (view === "VNC") setVncVisited(true); }, [view]);
   const projectRun = useRef<AbortController | null>(null);
   const [launchProgress,setLaunchProgress] = useState("");
   const [localLaunch,setLocalLaunch] = useState<LocalLaunch | null>(null);
   useLayoutEffect(() => () => projectRun.current?.abort(), [workspace]);
   const [localVisited, setLocalVisited] = useState(false);
-  const [localActive, setLocalActive] = useState(false);
   useEffect(() => { if (view === "Local shell") setLocalVisited(true); }, [view]);
   const [serialVisited, setSerialVisited] = useState(false);
   const [desktopWorkspaces, setDesktopWorkspaces] = useState<string[]>([]);
@@ -185,6 +185,8 @@ export default function App() {
   const viewRef = useRef(view);
   viewRef.current = view;
   const [sessions, setSessions] = useState<Session[]>([]);
+  const { tabs: openTabs, move: moveOpenTab, publish: publishTabs } = useOpenSessionTabs(sessions);
+  const [databasePanel, setDatabasePanel] = useState(0);
   const workspaceRestored = useRef(false);
   const [bulkClose, setBulkClose] = useState<string[]>([]);
   const sessionsRef = useRef(sessions);
@@ -248,8 +250,9 @@ export default function App() {
   const consumeDbOpen = useCallback((id: string) => setDbOpenRequest(item => item?.id === id ? null : item), []);
   const [serialOpenRequest, setSerialOpenRequest] = useState<ProfileRequest | null>(null);
   const consumeSerialOpen = useCallback((id: string) => setSerialOpenRequest(item => item?.id === id ? null : item), []);
-  function openDatabase(action: ProfileAction) {
-    setDbOpenRequest({...action, workspace, id: uid()});
+  function openDatabase(action: ProfileAction, onResult?: ProfileRequest["onResult"]) {
+    setDatabasePanel(0);
+    setDbOpenRequest({...action, workspace, id: uid(), onResult});
     setView("Databases");
   }
   function openSerial(action: ProfileAction) {
@@ -288,7 +291,7 @@ export default function App() {
   const [secondQueryDirty, setSecondQueryDirty] = useState(false);
   const queriesDirty = firstQueryDirty || secondQueryDirty;
   const editorDirty = firstFileDirty || secondFileDirty || previewDirty;
-  const activeWork = vncActive || localActive || sessions.some(s => s.status === "connected") ||
+  const activeWork = openTabs.some(tab => tab.kind === "tool" ? tab.status !== "disconnected" : tab.status === "connected") ||
     transfers.some(t => ["running", "queued", "conflict"].includes(t.status));
   const needsCloseConfirmation = useRef(false);
   needsCloseConfirmation.current = activeWork || editorDirty || queriesDirty;
@@ -361,6 +364,45 @@ export default function App() {
       openPaneView(id, terminalLayout.paneViews[sessionTabId(session)] || "Terminal");
     else setActive(id);
   };
+  const shownTabs = useMemo(() => orderGroupedTabs(openTabs.filter(tab =>
+    tab.kind === "ssh" || tab.workspace === workspace), tab =>
+      tab.kind === "ssh" ? terminalLayout.groups?.find(group => group.tabs.includes(sessionTabId(tab))) : undefined),
+    [openTabs, workspace, terminalLayout.groups]);
+  const selectedToolTab = shownTabs.find(tab => tab.kind === "tool" && tab.selected &&
+    tab.view === view && (tab.panel === undefined || tab.panel === databasePanel));
+  const activeOpenTab = sessionWorkspace ? active : selectedToolTab?.id ?? "";
+  const showSessionStrip = sessionWorkspace ||
+    shownTabs.some(tab => tab.kind === "tool" || tab.status !== "saved") ||
+    ["Local shell", "Serial", "Remote Desktop", "VNC", "Databases"].includes(view);
+  function selectOpenTab(id: string) {
+    const tab = shownTabs.find(item => item.id === id);
+    if (!tab) return;
+    if (tab.kind === "tool") {
+      if (windowFullscreen.active && view === "Remote Desktop" && tab.view !== view) void windowFullscreen.toggle();
+      tab.select();
+      if (tab.panel !== undefined) setDatabasePanel(tab.panel);
+      setView(tab.view);
+      return;
+    }
+    if (windowFullscreen.active && view === "Remote Desktop") void windowFullscreen.toggle();
+    focusSession(tab.id);
+    if (!sessionWorkspace) setView(terminalLayout.paneViews[sessionTabId(tab)] || "Terminal");
+  }
+  function reorderOpenTabs(source: string, target: string, placement: TabPlacement) {
+    const next = moveOpenTab(source, target, placement);
+    if (next === openTabs) return;
+    const ssh = next.filter(tab => tab.kind === "ssh").map(tab => tab.id);
+    setSessions(items => {
+      const byId = new Map(items.map(item => [item.id, item]));
+      const ordered = ssh.flatMap(id => {
+        const item = byId.get(id);
+        byId.delete(id);
+        return item ?? [];
+      });
+      const result = [...ordered, ...byId.values()];
+      return result.every((item, index) => item === items[index]) ? items : result;
+    });
+  }
   useLayoutEffect(() => {
     if (!activeSession || !isPaneView(view)) return;
     const tab = sessionTabId(activeSession);
@@ -394,7 +436,7 @@ export default function App() {
     };
   }
   const sharedFolderProps = { ...folderProps(activeSession), reportedDirectory: reportedDirectory ?? undefined };
-  const displayedSession = view !== "Serial" && view !== "Remote Desktop" && activeSession?.status === "connected" ? activeSession : undefined;
+  const displayedSession = sessionWorkspace && activeSession?.status === "connected" ? activeSession : undefined;
   const notify = useCallback((text: string, error = false) => {
     const id = uid();
     if (!error) {
@@ -428,7 +470,6 @@ export default function App() {
         setSessions(numberSessionTabs(restored.sessions, value.hosts));
         setActive(restored.view === "Files" && restored.fileSessionId ? restored.fileSessionId : restored.active);
         setWorkspace(restored.workspaceId);
-        setView(restored.view);
       } catch {}
       return;
     }
@@ -763,7 +804,7 @@ export default function App() {
             const id = uid();
             switch (item.kind) {
               case "local": setLocalLaunch({id,workspace,shell:item.profile as LocalShellKind,onResult}); setView("Local shell"); break;
-              case "db": setDbOpenRequest({id, workspace, action:"connect", profile:item.profile, onResult}); setView("Databases"); break;
+              case "db": openDatabase({action:"connect", profile:item.profile}, onResult); break;
               case "serial": setSerialOpenRequest({id, workspace, action:"connect", profile:item.profile, onResult}); setView("Serial"); break;
               case "rdp": {
                 const profile = cfg.rdpProfiles?.find(p => p.id === item.profile && p.workspaceId === workspace);
@@ -1072,11 +1113,12 @@ export default function App() {
       setView("Terminal");
     } catch (error) { notify(message(error),true); }
   };
-  const nextTerminal = (delta: number) => {
-    if (!sessions.length) return;
-    const index = sessions.findIndex((s) => s.id === active);
-    focusSession(sessions[(index + delta + sessions.length) % sessions.length].id);
-    if (!sessionWorkspace) setView("Terminal");
+  const nextTab = (delta: number) => {
+    if (!shownTabs.length) return;
+    const index = shownTabs.findIndex(tab => tab.id === activeOpenTab);
+    const next = index < 0 ? (delta < 0 ? shownTabs.at(-1) : shownTabs[0])
+      : shownTabs[(index + delta + shownTabs.length) % shownTabs.length];
+    if (next) selectOpenTab(next.id);
   };
   const shortcutKeys = bindingKeys(config.settings.shortcuts);
   useEffect(() => {
@@ -1096,10 +1138,10 @@ export default function App() {
         return;
       }
       if (!e.ctrlKey || protectsKeyboardInput(e)) return;
-      if (e.key === "Tab" && sessions.length) {
+      if (e.key === "Tab" && shownTabs.length) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) nextTerminal(e.shiftKey ? -1 : 1);
+        if (!e.repeat) nextTab(e.shiftKey ? -1 : 1);
         return;
       }
       if (!e.shiftKey) return;
@@ -1116,13 +1158,17 @@ export default function App() {
         if (!e.repeat) setView(view === "Terminal" ? "Files" : "Terminal");
         return;
       }
-      if (!Object.values(shortcutKeys).includes(k) || (k === shortcutKeys.close && (!active || !sessionWorkspace))) return;
+      if (!Object.values(shortcutKeys).includes(k) || (k === shortcutKeys.close && !activeOpenTab)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
       if (k === shortcutKeys.palette) setPalette(p => p ? false : "commands");
       if (k === shortcutKeys.quick) setPalette("quick");
-      if (k === shortcutKeys.close && active) void disconnect(active);
+      if (k === shortcutKeys.close) {
+        const tab = shownTabs.find(item => item.id === activeOpenTab);
+        if (tab?.kind === "tool") tab.close();
+        else if (tab) void disconnect(tab.id);
+      }
       if (k === shortcutKeys.search) {
         setView("Terminal");
         setTerminalAction({ kind: "search", id: Date.now() });
@@ -1130,7 +1176,7 @@ export default function App() {
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [sessions, active, view, palette, previousTab, config.settings.sessionViewShortcut, config.settings.shortcuts, terminalLayout]);
+  }, [shownTabs, activeOpenTab, sessions, active, view, palette, previousTab, config.settings.sessionViewShortcut, config.settings.shortcuts, terminalLayout]);
   useEffect(() => {
     if (palette && desktop)
       void request<KeyInfo[]>("keys_list")
@@ -1185,14 +1231,14 @@ export default function App() {
     aria-pressed={windowFullscreen.active} onMouseDown={event => event.preventDefault()}
     onClick={() => {
       void windowFullscreen.toggle();
-      if (view === "Terminal" || view === "Serial") {
-        const selector = view === "Serial" ? ".serial-console:not([hidden])" : ".terminal-pane.focused";
+      if (view === "Terminal" || view === "Serial" || view === "Local shell") {
+        const selector = view === "Terminal" ? ".terminal-pane.focused" : ".serial-page:not([hidden]) .serial-console:not([hidden])";
         const input = document.querySelector<HTMLElement>(selector + " .xterm-helper-textarea");
         if (input?.getClientRects().length) input.focus({ preventScroll: true });
       }
     }}>{windowFullscreen.active ? <Shrink size={16}/> : <Fullscreen size={16}/>}</IconButton>;
   const focusTerminalAfterSidebar = useCallback(() => requestDialogFocus(value => value + 1), []);
-  const drawer = useSessionSidebar(immersive, active, view, workspace, focusTerminalAfterSidebar);
+  const drawer = useSessionSidebar(immersive, activeOpenTab, view, workspace, focusTerminalAfterSidebar);
   const collapsed = !immersive && config.settings.sidebarCollapsed;
   const currentNav = sessionDatabase ? "Databases" : view;
   const openTerminal = () => {
@@ -1277,7 +1323,7 @@ export default function App() {
       name: "Open databases",
       group: "Actions",
       detail: "Connect to a database and run queries",
-      run: () => setView("Databases"),
+      run: () => { setDatabasePanel(0); setView("Databases"); },
     },
     { id: "vnc", name: "Open VNC desktop", group: "Actions", detail: "Connect over a verified SSH host", run: () => setView("VNC") },
     { id: "local-shell", name: "Open local shell", group: "Actions", detail: "PowerShell, Command Prompt or WSL", run: () => setView("Local shell") },
@@ -1397,8 +1443,8 @@ export default function App() {
           paletteKey={shortcutKeys.palette} view={view} fullscreen={windowFullscreen.active}
           fullscreenButton={<>{focusableTools.includes(view) && <IconButton label={toolFocus ? "Exit tool focus" : "Focus this tool"} aria-pressed={toolFocus}
             title={toolFocus ? "Exit tool focus" : "Focus this tool"} onMouseDown={e => e.preventDefault()} onClick={toggleToolFocus}><PanelLeftClose size={16}/></IconButton>}
-            {!sessionWorkspace && fullscreenButton}</>}
-          sidebarButton={immersive && !sessionWorkspace && <Button variant="ghost" ref={drawer.trigger}
+            {!showSessionStrip && fullscreenButton}</>}
+          sidebarButton={immersive && !showSessionStrip && <Button variant="ghost" ref={drawer.trigger}
             aria-label="Sidebar" aria-controls="workspace-sidebar" aria-expanded={drawer.visible} onClick={drawer.toggle}>
             <PanelLeftOpen size={16}/>
           </Button>}
@@ -1512,7 +1558,10 @@ export default function App() {
                 onClick={() => {
                   if (label === "Terminal") openTerminal();
                   else if (label === "Transfers") openAllTransfers();
-                  else setView(label);
+                  else {
+                    if (label === "Databases") setDatabasePanel(0);
+                    setView(label);
+                  }
                 }}
                 title={collapsed ? label : undefined}
                 aria-description={label === "Transfers" && runningTransfers + failedTransfers > 0
@@ -1529,8 +1578,8 @@ export default function App() {
                 {!collapsed && (
                   <>
                     <span>{label}</span>
-                    {label === "Terminal" && sessions.length > 0 && (
-                      <small>{sessions.length}</small>
+                    {label === "Terminal" && shownTabs.length > 0 && (
+                      <small>{shownTabs.length}</small>
                     )}
                   </>
                 )}
@@ -1600,7 +1649,7 @@ export default function App() {
               </span>
             </div>
           )}
-          <main id="workspace" className="workspace">
+          <main id="workspace" className={`workspace${showSessionStrip ? " with-session-tabs" : ""}`}>
             <Suspense
               fallback={
                 <div className="loading-block" role="status">
@@ -1617,11 +1666,73 @@ export default function App() {
                 ) : loadError ? (
                   <Button onClick={() => window.location.reload()}>Reload workspace</Button>
               ) : (
-                <>
+                <SessionTabPublisher.Provider value={publishTabs}>
+                  {(sessions.length > 0 || showSessionStrip) && <TerminalViewBoundary visible={showSessionStrip} onRetry={() => setTerminalAction(undefined)}>
+                    <TerminalWorkspace
+                      onSavedLayouts={() => setLayoutsOpen(true)}
+                      immersive={immersive} sidebarOpen={drawer.visible} sidebarTrigger={drawer.trigger} onSidebar={drawer.toggle}
+                      windowFullscreen={windowFullscreen.active} fullscreenButton={fullscreenButton}
+                      layout={terminalLayout} setLayout={setTerminalLayout} openPaneView={openPaneView}
+                      tabs={shownTabs} activeTab={activeOpenTab} showSessionStrip={showSessionStrip} onSelectTab={selectOpenTab}
+                      appearance={appearance}
+                      {...sharedFolderProps}
+                      onTransfersQueued={refreshTransfers}
+                      onPreviewDirtyChange={setPreviewDirty}
+                      sessions={sessions}
+                      active={active}
+                      setActive={focusSession}
+                      onReorder={reorderOpenTabs}
+                      config={config}
+                      onDisconnect={(id) => void disconnect(id)}
+                      onReconnect={(id) => void reconnect(id)}
+                      onDuplicate={(id) => {
+                        const session = sessions.find((item) => item.id === id);
+                        const host = config.hosts.find((item) => item.id === session?.hostId);
+                        if (host) {
+                          showConnect(host);
+                          duplicateSessionRef.current = session || null;
+                        }
+                      }}
+                      onCloseOthers={closeOtherTabs}
+                      onUpdateSession={(id, patch) => setSessions(items => {
+                        const updated = items.map(s => s.id === id ? {...s, ...patch} : s);
+                        return patch.pinned === undefined ? updated : updated.sort((a,b) => Number(!!b.pinned) - Number(!!a.pinned));
+                      })}
+                      onNew={() => setPalette("quick")}
+                      onNewTool={tool => {
+                        if (tool === "Databases") setDatabasePanel(0);
+                        setView(tool);
+                      }}
+                      filesVisible={view === "Files"}
+                      databaseVisible={sessionDatabase}
+                      onDatabase={() => { setDatabasePanel(0); setView(activeSession ? "Database" : "Databases"); }}
+                      onFiles={() => setView("Files")}
+                      onTerminal={openTerminal}
+                      transfers={sessionTransfers}
+                      modeShortcutLabel={viewShortcut(config.settings.sessionViewShortcut)}
+                      dialogFocusRequest={dialogFocusRequest}
+                      onOpenSessionTransfers={(id) => {
+                        const origin = sessions.find((item) => item.id === id);
+                        if (!origin) return;
+                        setTransferScope({ tabId: origin.tabId || id, name: origin.name, returnView: view });
+                        setView("Transfers");
+                      }}
+                      onMonitor={() => setView("Monitoring")}
+                      notify={notify}
+                      visible={view === "Terminal"}
+                      action={terminalAction}
+                      onTerminalActionConsumed={(delivered) => setTerminalAction((current) => current === delivered ? undefined : current)}
+                      rename={(id, name) =>
+                        setSessions((p) =>
+                          p.map((s) => (s.id === id ? { ...s, name } : s)),
+                        )
+                      }
+                    />
+                  </TerminalViewBoundary>}
                   {(vncVisited || view === "VNC") && <VncWorkspace sessions={sessions} hosts={config.hosts} workspace={workspace}
-                    workspaces={config.workspaces} visible={view === "VNC"} onActive={setVncActive} toggleFullscreen={windowFullscreen.toggle}/>}
+                    workspaces={config.workspaces} visible={view === "VNC"} toggleFullscreen={windowFullscreen.toggle}/>}
                   {(localVisited || view === "Local shell") && <LocalShellWorkspace launch={localLaunch} workspace={workspace} workspaces={config.workspaces}
-                    visible={view === "Local shell"} onActive={setLocalActive} hosts={config.hosts} settings={config.settings} appearance={appearance}/> }
+                    visible={view === "Local shell"} hosts={config.hosts} settings={config.settings} appearance={appearance}/> }
                   {(serialVisited || view === "Serial") && <SerialWorkspace visible={view === "Serial"} workspace={workspace} config={config}
                     profileRequest={serialOpenRequest} onConsumed={consumeSerialOpen} notify={notify}
                     save={save} appearance={appearance} />}
@@ -1653,67 +1764,6 @@ export default function App() {
                       onOpenTransfers={openAllTransfers}
                     />
                   )}
-                  {(sessions.length > 0 || sessionWorkspace) && <TerminalViewBoundary visible={view === "Terminal" || (!!splitPair && sessionWorkspace)} onRetry={() => setTerminalAction(undefined)}>
-                    <TerminalWorkspace
-                      onSavedLayouts={() => setLayoutsOpen(true)}
-                      immersive={immersive && sessionWorkspace} sidebarOpen={drawer.visible} sidebarTrigger={drawer.trigger} onSidebar={drawer.toggle}
-                      windowFullscreen={windowFullscreen.active} fullscreenButton={fullscreenButton}
-                      layout={terminalLayout} setLayout={setTerminalLayout} openPaneView={openPaneView}
-                      appearance={appearance}
-                      {...sharedFolderProps}
-                      onTransfersQueued={refreshTransfers}
-                      onPreviewDirtyChange={setPreviewDirty}
-                      sessions={sessions}
-                      active={active}
-                      setActive={focusSession}
-                      onReorder={(sourceId, targetId, placement) =>
-                        setSessions((items) =>
-                          reorderSessions(items, sourceId, targetId, placement),
-                        )
-                      }
-                      config={config}
-                      onDisconnect={(id) => void disconnect(id)}
-                      onReconnect={(id) => void reconnect(id)}
-                      onDuplicate={(id) => {
-                        const session = sessions.find((item) => item.id === id);
-                        const host = config.hosts.find((item) => item.id === session?.hostId);
-                        if (host) {
-                          showConnect(host);
-                          duplicateSessionRef.current = session || null;
-                        }
-                      }}
-                      onCloseOthers={closeOtherTabs}
-                      onUpdateSession={(id, patch) => setSessions(items => {
-                        const updated = items.map(s => s.id === id ? {...s, ...patch} : s);
-                        return patch.pinned === undefined ? updated : updated.sort((a,b) => Number(!!b.pinned) - Number(!!a.pinned));
-                      })}
-                      onNew={() => setPalette("quick")}
-                      filesVisible={view === "Files"}
-                      databaseVisible={sessionDatabase}
-                      onDatabase={() => setView(activeSession ? "Database" : "Databases")}
-                      onFiles={() => setView("Files")}
-                      onTerminal={openTerminal}
-                      transfers={sessionTransfers}
-                      modeShortcutLabel={viewShortcut(config.settings.sessionViewShortcut)}
-                      dialogFocusRequest={dialogFocusRequest}
-                      onOpenSessionTransfers={(id) => {
-                        const origin = sessions.find((item) => item.id === id);
-                        if (!origin) return;
-                        setTransferScope({ tabId: origin.tabId || id, name: origin.name, returnView: view });
-                        setView("Transfers");
-                      }}
-                      onMonitor={() => setView("Monitoring")}
-                      notify={notify}
-                      visible={view === "Terminal"}
-                      action={terminalAction}
-                      onTerminalActionConsumed={(delivered) => setTerminalAction((current) => current === delivered ? undefined : current)}
-                      rename={(id, name) =>
-                        setSessions((p) =>
-                          p.map((s) => (s.id === id ? { ...s, name } : s)),
-                        )
-                      }
-                    />
-                  </TerminalViewBoundary>}
                   {fileSlots.map(({session, shown}, slot) => (
                     <PaneDock key={slot} sessionId={splitPair ? session?.id : undefined} visible={shown}
                       activate={() => { if (shown && session && session.id !== active) openPaneView(session.id, "Files"); }}>
@@ -1810,12 +1860,13 @@ export default function App() {
                   )}{" "}
                   {databaseSlots.map(({session, shown}, slot) => (
                     <PaneDock key={slot} sessionId={splitPair && view !== "Databases" ? session?.id : undefined}
-                      visible={shown}
+                      visible={view === "Databases" ? slot === databasePanel : shown}
                       activate={() => { if (shown && session && view !== "Databases" && session.id !== active) openPaneView(session.id, "Database"); }}>
                       <Suspense fallback={<div className="loading-block" role="status">Opening databases…</div>}>
                         <Databases key={workspace} workspace={workspace} sessions={sessions} hosts={config.hosts} active={view === "Databases" ? active : session?.id || active} notify={notify}
+                          panel={slot}
                           openRequest={slot === 0 && view === "Databases" && dbOpenRequest?.workspace === workspace ? dbOpenRequest : null} onOpenConsumed={consumeDbOpen}
-                          context={session && !(slot === 0 && view === "Databases") ? { sessionId: session.id, hostId: session.hostId, name: session.name } : undefined}
+                          context={session && view !== "Databases" ? { sessionId: session.id, hostId: session.hostId, name: session.name } : undefined}
                           onConnectSsh={connectDatabaseRoute}
                           onDirtyChange={slot === 0 ? setQueriesDirty : setSecondQueryDirty}
                           fileRequest={sqlFile} onFileConsumed={(id) => setSqlFile(file => file?.id === id ? null : file)} />
@@ -1828,7 +1879,7 @@ export default function App() {
                   {view === "Tunnels" && (
                     <Tunnels sessions={sessions} savedRules={config.hosts.find(host => host.id === activeSession?.hostId)?.savedForwards} session={activeSession?.status === "connected" ? activeSession : undefined} notify={notify} />
                   )}
-                </>
+                </SessionTabPublisher.Provider>
               )}
             </Suspense>
           </main>

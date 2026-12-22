@@ -82,7 +82,7 @@ export async function exerciseSerial({page, expect}) {
   await expect(pane.locator(".xterm-rows")).toContainText("Serial fixture ready");
   await button("Disconnect",pane).click();
   await expect(pane.getByRole("status")).toHaveText("Disconnected");
-  await button("Close serial session Console A").click();
+  await button("Close Console A").click();
   await expect(pane).toHaveCount(0);
   await expect(button("Console A")).toBeVisible();
 }

@@ -137,6 +137,7 @@ impl AppState {
             return Err("Configuration must contain a hosts array".into());
         }
         validate_config(&mut value)?;
+        merge_duplicate_groups(&mut value);
         let limits = crate::transfers::bandwidth::settings(&value["settings"])?;
         strip_secrets(&mut value);
         let _guard = self.inner.config_lock.lock().map_err(|e| e.to_string())?;
@@ -546,12 +547,52 @@ pub(crate) fn validate_config(value: &mut Value) -> Result<(), String> {
                     || (default.is_boolean() && !value.is_boolean())
                     || (default.is_number() && !value.is_number()) =>
             {
-                return Err(format!("Invalid setting {key}"))
+                return Err(format!("Invalid setting {key}"));
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+fn merge_duplicate_groups(config: &mut Value) {
+    let mut by_name = std::collections::HashMap::new();
+    let mut aliases = std::collections::HashMap::new();
+    if let Some(groups) = config["groups"].as_array_mut() {
+        groups.retain(|group| {
+            let (Some(id), Some(name)) = (group["id"].as_str(), group["name"].as_str()) else {
+                return true;
+            };
+            let name = name.trim().to_lowercase();
+            if name.is_empty() {
+                return true;
+            }
+            let key = (
+                group["workspaceId"].as_str().unwrap_or_default().to_owned(),
+                name,
+            );
+            match by_name.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(id.to_owned());
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    aliases.insert(id.to_owned(), entry.get().clone());
+                    false
+                }
+            }
+        });
+    }
+    if aliases.is_empty() {
+        return;
+    }
+    if let Some(hosts) = config["hosts"].as_array_mut() {
+        for host in hosts {
+            if let Some(target) = host["groupId"].as_str().and_then(|id| aliases.get(id)) {
+                host["groupId"] = json!(target);
+            }
+        }
+    }
 }
 
 pub fn strip_secrets(value: &mut Value) {

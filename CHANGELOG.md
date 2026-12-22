@@ -4,6 +4,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-22
+
+### Changed
+
+- VEXSSH opens on Hosts after a restart. Saved SSH tabs and their layout are available when you open Terminal, and each tab waits for you to reconnect.
+- SSH, local shell, Serial, Remote Desktop, VNC, and database sessions share one tab bar. Drag a tab past a neighboring tab's midpoint to reorder it.
+
+### Fixed
+
+- Duplicate host groups within a workspace are merged without losing their hosts. Creating or renaming a group checks for existing names regardless of case or surrounding spaces.
+- Rename or delete a group directly from its heading on Hosts. Deleting a group moves its hosts to Ungrouped.
+
 ## [1.4.0] - 2026-12-09
 
 ### Connections and workspaces
@@ -135,7 +147,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.2
 [1.4.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.0
 [1.3.3]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.3
 [1.3.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.2

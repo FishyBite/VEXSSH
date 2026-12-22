@@ -179,6 +179,8 @@ export async function exerciseImmersive({page, expect, fixture}) {
   await page.keyboard.press("Escape");
   await expect(sidebar).toBeVisible();
   await page.reload();
+  await expect(page.getByRole("heading", {name:"Your hosts", exact:true})).toBeVisible();
+  await button("Terminal", sidebar).click();
   await expect(sidebar).toHaveAttribute("data-session-drawer","pinned");
   await button("Connect",pane).click();
   await expect(shell).toBeFocused();
@@ -186,6 +188,8 @@ export async function exerciseImmersive({page, expect, fixture}) {
   await expect(sidebar).toBeHidden();
   await expect(shell).toBeFocused();
   await page.reload();
+  await expect(page.getByRole("heading", {name:"Your hosts", exact:true})).toBeVisible();
+  await button("Terminal", sidebar).click();
   await expect(trigger).toHaveAttribute("aria-expanded","false");
   return {afterAuthentication:true, edgeToEdge:true, drawerKeepsGeometry:true, keyboardReturnsToSession:true, filesAndDatabase:true, restoresDockedLayout:true,
     pinnedAcrossLaunches:true, reconnectInBothLayouts:true, outputRetained:true, noInputReplayed:true, perFileResume:true};

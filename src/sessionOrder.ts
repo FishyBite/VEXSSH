@@ -35,32 +35,36 @@ export function stableSessionOrder<T extends { id: string }>(
 export function tabDropTarget(
   tabs: { id: string; left: number; right: number }[],
   sourceId: string,
-  x: number,
+  center: number,
 ): { targetId: string; placement: TabPlacement } | null {
-  const target = tabs.find((tab) => x < tab.right) || tabs.at(-1);
-  if (!target || target.id === sourceId) return null;
-  return {
-    targetId: target.id,
-    placement: x < (target.left + target.right) / 2 ? "before" : "after",
-  };
+  const source = tabs.findIndex(tab => tab.id === sourceId);
+  if (source < 0) return null;
+  const insertion = tabs.filter(tab => tab.id !== sourceId &&
+    center >= (tab.left + tab.right) / 2).length;
+  if (insertion === source) return null;
+  return insertion < source
+    ? { targetId: tabs[insertion].id, placement: "before" }
+    : { targetId: tabs[insertion].id, placement: "after" };
 }
 
 export function tabPreviewLayout(
   tabs: { id: string; left: number; width: number }[],
   sourceId: string,
   target: { targetId: string; placement: TabPlacement } | null,
-  gap: number,
 ): { offsets: Map<string, number>; gapLeft: number } {
   const ordered = target
     ? reorderSessions(tabs, sourceId, target.targetId, target.placement)
     : tabs;
-  let left = tabs[0]?.left ?? 0;
-  let gapLeft = left;
+  let left = 0;
+  let gapLeft = tabs[0]?.left ?? 0;
   const offsets = new Map<string, number>();
-  for (const tab of ordered) {
+  for (const [index, tab] of ordered.entries()) {
+    const original = tabs[index];
+    const previous = tabs[index - 1];
+    left += previous ? original.left - previous.left - previous.width : original.left;
     offsets.set(tab.id, left - tab.left);
     if (tab.id === sourceId) gapLeft = left;
-    left += tab.width + gap;
+    left += tab.width;
   }
   return { offsets, gapLeft };
 }

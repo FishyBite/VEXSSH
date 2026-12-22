@@ -1527,7 +1527,7 @@ export function SettingsView({
                 <input type="checkbox" checked={draft.restoreWorkspace} onChange={(event) => set("restoreWorkspace", event.target.checked)} />
                 Restore tabs and layout when VEXSSH opens
               </label>
-              <p>Restored tabs wait for you to connect. Credentials, terminal output, and commands are not saved with the layout.</p>
+              <p>VEXSSH opens on Hosts. Open Terminal to return to your saved tabs and reconnect. The layout stores no credentials, terminal output, or commands.</p>
               <ProfileExchange config={config} workspace={workspace} reload={reload} notify={notify}/>
               <h3>Configuration backup</h3>
               <p>

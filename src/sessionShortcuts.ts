@@ -15,7 +15,7 @@ export function shouldPasteOnRightClick(
 export const shortcutDefaults = {
   palette: ["Command palette", "P"],
   quick: ["Quick connect / new terminal", "T"],
-  close: ["Close terminal", "W"],
+  close: ["Close active session tab", "W"],
   search: ["Search terminal output", "F"],
 } as const;
 export type ShortcutAction = keyof typeof shortcutDefaults;
@@ -29,9 +29,9 @@ export function bindingKeys(saved?: ShortcutMap): Record<ShortcutAction, string>
 }
 const shortcuts = [
   ["Quick connect / new terminal", "Ctrl+Shift+T"],
-  ["Close terminal", "Ctrl+Shift+W"],
-  ["Next terminal", "Ctrl+Tab"],
-  ["Previous terminal", "Ctrl+Shift+Tab"],
+  ["Close active session tab", "Ctrl+Shift+W"],
+  ["Next session tab", "Ctrl+Tab"],
+  ["Previous session tab", "Ctrl+Shift+Tab"],
   ["Switch to last used tab", "Ctrl+Shift+Space"],
   ["Move focused tab left / right", "Ctrl+Shift+Left / Right"],
   ["Toggle window full screen", "F11"],

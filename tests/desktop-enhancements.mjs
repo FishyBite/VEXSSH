@@ -90,7 +90,17 @@ export async function exerciseEnhancements({ page, expect, fixture, paletteActio
   await expect.poll(tabIds).toEqual([duplicateId, originalId]);
   await expect.poll(async () => (await workspace()).tabs.map((item) => item.name)).toEqual(["Duplicate console", "Persisted console"]);
   const beforeReload = await workspace();
-  await page.reload();
+  for (const previousView of ["Terminal", "Files", "Database"]) {
+    await page.evaluate(state => localStorage.setItem("vexssh.workspace.v1", JSON.stringify(state)), {
+      ...beforeReload, view: previousView,
+    });
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your hosts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ready to reconnect", exact: true })).toBeHidden();
+    await expect(page.getByRole("tab")).toHaveCount(0);
+    assert.deepEqual((await actions()).filter((action) => ["ssh_connect", "ssh_attach", "ssh_write"].includes(action)), []);
+  }
+  await navigate("Terminal");
   await expect(page.getByRole("tab")).toHaveCount(2);
   await expect(page.getByRole("heading", { name: "Ready to reconnect", exact: true })).toBeVisible();
   const afterReload = await workspace();

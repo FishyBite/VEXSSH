@@ -31,6 +31,18 @@ export async function exerciseProjects({page,expect,nav}) {
   const ordered = ["ssh_connect","rdp_open","db_connect","serial_open","local_shell_open"];
   await expect.poll(async()=>[...new Set((await actions()).filter(a=>ordered.includes(a)))]).toEqual(ordered);
   await expect(page.getByRole("button",{name:/Lab tools.*Stop/})).toHaveCount(0);
+  const strip = page.getByRole("tablist", {name:"Terminal sessions"});
+  await expect(strip.getByRole("tab")).toHaveCount(5);
+  await expect(strip.getByRole("tab",{selected:true})).toHaveAccessibleName("PowerShell");
+  const tabNames = () => strip.getByRole("tab").evaluateAll(tabs => tabs.map(tab => tab.getAttribute("aria-label")));
+  await expect.poll(tabNames).toEqual(["Fixture key host","Lab desktop","File database","Rack console","PowerShell"]);
+  await strip.getByRole("tab",{name:"Rack console",exact:true}).click();
+  await expect(strip.getByRole("tab",{selected:true})).toHaveAccessibleName("Rack console");
+  await expect(page.getByRole("region",{name:/^Serial terminal /})).toBeVisible();
+  await strip.getByRole("tab",{name:"File database",exact:true}).click();
+  await expect(strip.getByRole("tab",{selected:true})).toHaveAccessibleName("File database");
+  await expect(page.getByRole("region",{name:"Database session File database"})).toBeVisible();
+  await expect.poll(async()=> (await actions()).filter(a=>ordered.includes(a))).toEqual(ordered);
   assert.equal((await actions()).filter(a=>a==="ssh_write").length,0);
   return { machineCatalog:true, exactWorkspace:true, savedMultiProtocolLaunch:ordered };
 }

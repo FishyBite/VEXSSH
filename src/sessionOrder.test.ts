@@ -23,7 +23,6 @@ describe("terminal tab order", () => {
       tabs,
       "a",
       { targetId: "c", placement: "after" },
-      1,
     );
     expect(right.gapLeft).toBe(412);
     expect([...right.offsets]).toEqual([
@@ -35,7 +34,6 @@ describe("terminal tab order", () => {
       tabs,
       "c",
       { targetId: "a", placement: "before" },
-      1,
     );
     expect(left.gapLeft).toBe(40);
     expect([...left.offsets]).toEqual([
@@ -43,7 +41,7 @@ describe("terminal tab order", () => {
       ["a", 171],
       ["b", 171],
     ]);
-    expect([...tabPreviewLayout(tabs, "a", null, 1).offsets.values()]).toEqual([
+    expect([...tabPreviewLayout(tabs, "a", null).offsets.values()]).toEqual([
       0, 0, 0,
     ]);
   });
@@ -58,6 +56,16 @@ describe("terminal tab order", () => {
     ]);
     expect(ids(sessions)).toEqual(["a", "b", "c", "d"]);
     expect(right.every((item) => sessions.includes(item))).toBe(true);
+  });
+  it("keeps space for group labels while previewing unequal tabs", () => {
+    const tabs = [
+      { id: "a", left: 0, width: 150 },
+      { id: "b", left: 221, width: 180 },
+      { id: "c", left: 402, width: 160 },
+    ];
+    const preview = tabPreviewLayout(tabs, "a", {targetId: "c", placement: "after"});
+    expect(preview.gapLeft).toBe(412);
+    expect([...preview.offsets]).toEqual([["b", -221], ["c", -151], ["a", 412]]);
   });
 
   it("ignores missing, identical and already-adjacent targets", () => {
@@ -105,18 +113,17 @@ describe("terminal tab order", () => {
       { id: "b", left: 60, right: 160 },
       { id: "c", left: 160, right: 260 },
     ];
-    expect(tabDropTarget(bounds, "a", 65)).toEqual({
-      targetId: "b",
-      placement: "before",
-    });
-    expect(tabDropTarget(bounds, "a", 155)).toEqual({
+    expect(tabDropTarget(bounds, "a", 109)).toBeNull();
+    expect(tabDropTarget(bounds, "a", 110)).toEqual({
       targetId: "b",
       placement: "after",
     });
-    expect(tabDropTarget(bounds, "b", 0)).toEqual({
+    expect(tabDropTarget(bounds, "b", 9)).toEqual({
       targetId: "a",
       placement: "before",
     });
+    expect(tabDropTarget(bounds, "b", 10)).toBeNull();
+    expect(tabDropTarget(bounds, "b", 210)).toEqual({targetId: "c", placement: "after"});
     expect(tabDropTarget(bounds, "b", 110)).toBeNull();
     expect(tabDropTarget([], "b", 110)).toBeNull();
   });

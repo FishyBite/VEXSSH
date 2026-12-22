@@ -1,6 +1,7 @@
 import { viewShortcut, type ViewShortcut, type RightClickAction } from "./sessionShortcuts";
 import { validAppTheme, type AppTheme } from "./appThemes";
 import { validTerminalForeground, validTerminalPalette, type TerminalPaletteId } from "./terminalThemes";
+import { mergeDuplicateGroups } from "./hostGroups";
 
 export interface Host {
   createdAt?: string;
@@ -253,10 +254,11 @@ export function validSftpLimit(value: unknown): value is number {
 }
 export function normalizeConfig(value: Partial<Config>): Config {
   const theme = validAppTheme(value.settings?.theme) ? value.settings.theme : defaultSettings.theme;
+  const { groups, hosts } = mergeDuplicateGroups(value.groups || [], value.hosts || []);
   return {
     ...emptyConfig,
     ...value,
-    hosts: (value.hosts || []).map((host) => ({
+    hosts: hosts.map((host) => ({
       ...host,
       tags: host.tags || [],
       workspaceId:
@@ -270,7 +272,7 @@ export function normalizeConfig(value: Partial<Config>): Config {
       port: host.port || 22,
       environmentLabel: ["production", "staging", "development", "lab"].includes(host.environmentLabel || "") ? host.environmentLabel : undefined,
     })),
-    groups: value.groups || [],
+    groups,
     snippets: value.snippets || [],
     terminalProfiles: (value.terminalProfiles || []).map(profile => ({
       ...profile,

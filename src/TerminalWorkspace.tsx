@@ -9,12 +9,12 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import type { WebglAddon } from "@xterm/addon-webgl";
 import { BroadcastPicker, resolveBroadcast, type BroadcastTarget } from "./terminalBroadcast";
 import { TerminalTabGroupDialog } from "./TerminalTabGroupDialog";
-import { tabColors, assignTab, orderGroupedTabs, type TabGroup, type HostLayout } from "./terminalPreferences";
+import { tabColors, assignTab, type TabGroup, type HostLayout } from "./terminalPreferences";
 import { TerminalHistoryDialog } from "./TerminalHistoryDialog";
 import { observeCommands, type TerminalReader } from "./terminalNotebook";
 import { exportScrollback, scrollback, useTerminalRecording } from "./terminalCapture";
 import {
-  PanelLeft, SlidersHorizontal, Radio, Pin, Circle, Download,
+  PanelLeft, SlidersHorizontal, Radio, Pin, Circle, Download, Cable, Database, Monitor,
   Search,
   X,
   Columns2,
@@ -77,6 +77,7 @@ import { ResumeTransferButton } from "./ResumeTransferButton";
 import { resumableOnTab } from "./transferRecovery";
 import { stableSessionOrder, type TabPlacement } from "./sessionOrder";
 import { useTabReorder } from "./useTabReorder";
+import type { OpenSessionTab, ToolView } from "./openSessionTabs";
 import { SplitDivider } from "./SplitDivider";
 import type { CSSProperties, Dispatch, RefObject, SetStateAction } from "react";
 import type { PaneView, TerminalLayout } from "./terminalLayout";
@@ -91,6 +92,8 @@ import {
 import "./terminal-workspace.css";
 
 const TerminalPathPreview = lazy(() => import("./TerminalPathPreview"));
+const toolIcons = { "Local shell": TerminalSquare, Serial: Cable, "Remote Desktop": Monitor, VNC: Monitor, Databases: Database };
+const toolNames: Record<ToolView, string> = { "Local shell": "Local shell", Serial: "Serial", "Remote Desktop": "Remote Desktop", VNC: "VNC", Databases: "Database" };
 
 export type TerminalAction =
   | {
@@ -136,6 +139,10 @@ interface Props {
   layout: TerminalLayout;
   setLayout: Dispatch<SetStateAction<TerminalLayout>>;
   openPaneView: (id: string, mode: PaneView) => void;
+  tabs: OpenSessionTab[];
+  activeTab: string;
+  showSessionStrip: boolean;
+  onSelectTab: (id: string) => void;
   sessions: Session[];
   active: string;
   setActive: (s: string) => void;
@@ -144,6 +151,7 @@ interface Props {
   onDisconnect: (id: string) => void;
   onReconnect: (id: string) => void;
   onNew: () => void;
+  onNewTool: (view: ToolView) => void;
   onSavedLayouts: () => void;
   onFiles: () => void;
   onTerminal?: () => void;
@@ -180,6 +188,7 @@ interface Props {
 export function TerminalWorkspace({
   immersive, sidebarOpen, sidebarTrigger, onSidebar, windowFullscreen, fullscreenButton,
   layout, setLayout, openPaneView,
+  tabs, activeTab, showSessionStrip, onSelectTab,
   sessions,
   active,
   setActive,
@@ -188,6 +197,7 @@ export function TerminalWorkspace({
   onDisconnect,
   onReconnect,
   onNew,
+  onNewTool,
   onSavedLayouts,
   onFiles,
   onTerminal,
@@ -306,7 +316,7 @@ export function TerminalWorkspace({
   const pair = resolveSplitPair(paneSessions.current, active, primaryTabId, secondaryTabId);
   const workspaceShown = visible || filesVisible || databaseVisible;
   useLayoutEffect(() => {
-    if (!immersive || !topline.current) return;
+    if (!immersive || !showSessionStrip || !topline.current) return;
     const bar = topline.current;
     const shell = bar.closest<HTMLElement>(".app-shell");
     if (!shell) return;
@@ -315,7 +325,7 @@ export function TerminalWorkspace({
     const observer = new ResizeObserver(measure);
     observer.observe(bar);
     return () => { observer.disconnect(); shell.style.removeProperty("--session-strip-height"); };
-  }, [immersive]);
+  }, [immersive, showSessionStrip]);
   useEffect(() => { if (!immersive) setToolsOpen(false); }, [immersive]);
   const mixed = split !== "none" && !!pair;
   const activeMode: PaneView = filesVisible ? "Files" : databaseVisible ? "Database" : "Terminal";
@@ -326,19 +336,19 @@ export function TerminalWorkspace({
     if (split === "none" || !firstTab || (primaryTabId === firstTab && secondaryTabId === secondTab)) return;
     setLayout((current) => ({ ...current, primaryTabId: firstTab, secondaryTabId: secondTab }));
   }, [split, firstTab, secondTab, primaryTabId, secondaryTabId]);
-  const groupedSessions = orderGroupedTabs(sessions.filter(
-    session => !group || effectiveSessionGroup(session, config) === group,
-  ), groupOf);
-  const visibleTabs = groupedSessions.filter(s => s.id === active || !groupOf(s)?.collapsed);
+  const tabGroup = (tab: OpenSessionTab) => tab.kind === "ssh" ? groupOf(tab) : undefined;
+  const groupedSessions = tabs.filter(tab => tab.kind === "tool" ||
+    !group || effectiveSessionGroup(tab, config) === group);
+  const visibleTabs = groupedSessions.filter(tab => tab.kind === "tool" || tab.id === active || !tabGroup(tab)?.collapsed);
+  const pinnedIds = new Set(sessions.filter(session => session.pinned).map(session => session.id));
   const tabReorder = useTabReorder(
     visibleTabs.map((session) => session.id),
     (sourceId, targetId, placement) => {
-      if (!!sessions.find(s=>s.id === sourceId)?.pinned !== !!sessions.find(s=>s.id === targetId)?.pinned) return;
       onReorder(sourceId, targetId, placement);
-      const source = sessions.find((session) => session.id === sourceId);
-      const target = sessions.find((session) => session.id === targetId);
-      if (source && target && groupOf(source)?.id !== groupOf(target)?.id)
-        updateTabGroups(groups => assignTab(groups, sessionTabId(source), groupOf(target)?.id || ""));
+      const source = tabs.find(tab => tab.id === sourceId);
+      const target = tabs.find(tab => tab.id === targetId);
+      if (source?.kind === "ssh" && target && tabGroup(source)?.id !== tabGroup(target)?.id)
+        updateTabGroups(groups => assignTab(groups, sessionTabId(source), tabGroup(target)?.id || ""));
       if (source && target)
         setReorderNotice(`${source.name} moved ${placement} ${target.name}.`);
     },
@@ -362,10 +372,22 @@ export function TerminalWorkspace({
       const peer = sessions.find((session) => session.id === peerId && session.status === "connected");
       if (!workspaceShown || !source || !peer) return;
       const [first, second] = side === "left" ? [source, peer] : [peer, source];
-      setLayout((current) => ({ ...current, split: "vertical", primaryTabId: sessionTabId(first), secondaryTabId: sessionTabId(second) }));
+      setLayout(current => ({ ...current, split: "vertical", ratio: current.split === "vertical" ? current.ratio : 50,
+        primaryTabId: sessionTabId(first), secondaryTabId: sessionTabId(second) }));
       setActive(source.id);
       requestTerminalFocus((value) => value + 1);
       setReorderNotice(`${first.name} on the left, ${second.name} on the right.`);
+    },
+    (source, target, placement) => {
+      if (pinnedIds.has(source) !== pinnedIds.has(target)) return false;
+      const dragged = tabs.find(tab => tab.id === source);
+      const hovered = tabs.find(tab => tab.id === target);
+      // Utility sessions can move around SSH groups without breaking their boundaries.
+      if (dragged?.kind !== "tool" || !hovered || !placement) return true;
+      const collection = tabGroup(hovered);
+      if (!collection) return true;
+      const peer = groupedSessions[groupedSessions.indexOf(hovered) + (placement === "before" ? -1 : 1)];
+      return !peer || tabGroup(peer)?.id !== collection.id;
     },
   );
   const priorActive = useRef(active);
@@ -379,7 +401,7 @@ export function TerminalWorkspace({
       setGroup("");
     if (priorActive.current !== active) previousSession.current = priorActive.current;
     priorActive.current = active;
-    if (!visible && !filesVisible && !databaseVisible) return;
+    if (!showSessionStrip) return;
     const strip = tabReorder.stripRef.current;
     const tab = strip?.querySelector<HTMLElement>(".session-tab.active");
     if (!strip || !tab) return;
@@ -389,7 +411,7 @@ export function TerminalWorkspace({
       strip.scrollLeft -= bounds.left - selected.left;
     else if (selected.right > bounds.right)
       strip.scrollLeft += selected.right - bounds.right;
-  }, [active, group, visible, filesVisible, databaseVisible]);
+  }, [active, activeTab, group, showSessionStrip, visible, filesVisible, databaseVisible]);
   const focusedHost = config.hosts.find((host) => host.id === focused?.hostId);
   const originalDrawerBinding = drawerBindings.current.get(active);
   const drawerProfileChanged = !!focused && originalDrawerBinding !== undefined &&
@@ -450,10 +472,9 @@ export function TerminalWorkspace({
   const focusedSettings = focused
     ? terminalSettings(focused, config, appearance)
     : config.settings;
-  const dragged = sessions.find(
-    (session) => session.id === tabReorder.drag?.sourceId,
-  );
-  const draggedHost = dragged && config.hosts.find(host => host.id === dragged.hostId);
+  const dragged = tabs.find(tab => tab.id === tabReorder.drag?.sourceId);
+  const draggedHost = dragged?.kind === "ssh" ? config.hosts.find(host => host.id === dragged.hostId) : undefined;
+  const DraggedIcon = dragged?.kind === "tool" ? toolIcons[dragged.view] : undefined;
   const dock = tabReorder.drag?.splitTarget;
   const dockPeer = dock && sessions.find((session) => session.id === dock.peerId);
   const act = (kind: "clear" | "search" | "export") =>
@@ -544,7 +565,7 @@ export function TerminalWorkspace({
     } catch {}
   }, [layout, config.settings.restoreWorkspace]);
   useEffect(() => {
-    if (windowFullscreen || (!visible && !(mixed && workspaceShown) && !immersive)) return;
+    if (windowFullscreen || !workspaceShown || (!visible && !mixed && !immersive)) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || !event.ctrlKey || !event.shiftKey || protectsKeyboardInput(event)) return;
       event.preventDefault();
@@ -581,10 +602,10 @@ export function TerminalWorkspace({
   }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, updateHostLayout]);
   return (
     <div
-      className={`terminal-workspace ${workspaceShown ? "is-visible" : ""} ${!mixed && (filesVisible || databaseVisible) ? "files-mode" : ""}`}
-      style={{ display: visible || filesVisible || databaseVisible ? "flex" : "none" }}
+      className={`terminal-workspace ${workspaceShown ? "is-visible" : ""} ${!workspaceShown || (!mixed && (filesVisible || databaseVisible)) ? "files-mode" : ""}`}
+      style={{ display: showSessionStrip ? "flex" : "none" }}
     >
-      <div className="terminal-topline" ref={topline}>
+      <div className="terminal-topline" ref={topline} data-shared-session-strip>
         {immersive && <Button variant="ghost" ref={sidebarTrigger} className="session-sidebar-trigger"
           aria-label="Sidebar" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={onSidebar}>
           <PanelLeft size={17}/><span>Sidebar</span>
@@ -620,8 +641,30 @@ export function TerminalWorkspace({
           aria-label="Terminal sessions"
         >
           {groupedSessions.map((session) => {
+            if (session.kind === "tool") {
+              const Icon = toolIcons[session.view];
+              return <div key={session.orderId} data-session-id={session.id} data-session-tool={session.view}
+                className={`session-tab ${activeTab === session.id ? "active" : ""} ${tabReorder.drag?.inStrip && tabReorder.drag.sourceId === session.id ? "drag-source" : ""}`}>
+                <button type="button" role="tab" draggable={false} aria-selected={activeTab === session.id}
+                  aria-label={session.name} aria-description={toolNames[session.view] + " · " + session.status}
+                  aria-describedby="terminal-tab-reorder-help" aria-keyshortcuts="Control+Shift+ArrowLeft Control+Shift+ArrowRight"
+                  title={[session.name, toolNames[session.view], session.detail, session.status].filter(Boolean).join(" · ")}
+                  onPointerDown={event => tabReorder.startDrag(event, session.id)}
+                  onKeyDown={event => tabReorder.onTabKeyDown(event, session.id)}
+                  onClick={event => {
+                    if (event.detail > 0 && tabReorder.ignoreClick(session.id)) return;
+                    onSelectTab(session.id);
+                  }}>
+                  <span className={`status-dot ${session.status === "connected" ? "online" : session.status === "connecting" ? "connecting" : "offline"}`} />
+                  <Icon size={16} aria-hidden="true"/>
+                  <span className="session-tab-name">{session.name}</span>
+                </button>
+                <IconButton className="session-tab-close" label={`Close ${session.name}`} draggable={false} onClick={session.close}><X size={13}/></IconButton>
+              </div>;
+            }
             const collection = groupOf(session);
-            const firstInGroup = collection && groupedSessions.find(s => !!s.pinned === !!session.pinned && collection.tabs.includes(sessionTabId(s)))?.id === session.id;
+            const firstInGroup = collection && groupedSessions.find(s => s.kind === "ssh" &&
+              !!s.pinned === !!session.pinned && tabGroup(s)?.id === collection.id)?.id === session.id;
             const progress = transferProgress.get(session.id);
             const recoverable = resumableOnTab(session, transfers || []);
             const host = config.hosts.find(
@@ -656,12 +699,12 @@ export function TerminalWorkspace({
                     style={collection ? {"--group-color":tabColors[collection.color]} as CSSProperties : undefined}
                     data-tab-group={collection?.id}
                     data-environment={host?.environmentLabel}
-                    className={`session-tab ${active === session.id ? "active" : ""} ${tabReorder.drag?.inStrip && tabReorder.drag.sourceId === session.id ? "drag-source" : ""}`}
+                    className={`session-tab ${activeTab === session.id ? "active" : ""} ${tabReorder.drag?.inStrip && tabReorder.drag.sourceId === session.id ? "drag-source" : ""}`}
                   >
                     <button
                       role="tab"
                       draggable={false}
-                      aria-selected={active === session.id}
+                      aria-selected={activeTab === session.id}
                       aria-label={session.name}
                       aria-describedby={`terminal-tab-identity-${session.id} terminal-tab-reorder-help`}
                       aria-keyshortcuts="Control+Shift+ArrowLeft Control+Shift+ArrowRight"
@@ -679,7 +722,7 @@ export function TerminalWorkspace({
                           event.preventDefault();
                           return;
                         }
-                        setActive(session.id);
+                        onSelectTab(session.id);
                         if (visible && active === session.id)
                           requestTerminalFocus((n) => n + 1);
                       }}
@@ -780,19 +823,34 @@ export function TerminalWorkspace({
             >
               <span className={`status-dot ${dragged.status === "connected" ? "online" : "offline"}`} />
               {draggedHost && <HostMark host={draggedHost} size={16} />}
+              {DraggedIcon && <DraggedIcon size={16} />}
               <span className="session-tab-name">{dragged.name}</span>
               <EnvironmentBadge value={draggedHost?.environmentLabel} />
-              <MoreHorizontal size={14} />
+              {dragged.kind === "ssh" && <MoreHorizontal size={14} />}
             </div>
           )}
         </div>
-        <TerminalTabSwitcher sessions={sessions} hosts={config.hosts} active={active} strip={tabReorder.stripRef}
-          filtered={visibleTabs.length < sessions.length} select={id => {
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <IconButton className="new-session-type" label="Open another session type"><ChevronDown size={14}/></IconButton>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content className="terminal-menu" align="end" sideOffset={5} collisionPadding={8}>
+              {Object.entries(toolNames).map(([view, name]) => {
+                const type = view as ToolView;
+                const Icon = toolIcons[type];
+                return <DropdownMenu.Item key={type} onSelect={() => onNewTool(type)}><Icon size={15}/>{name}</DropdownMenu.Item>;
+              })}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+        <TerminalTabSwitcher sessions={tabs} hosts={config.hosts} active={activeTab} strip={tabReorder.stripRef}
+          filtered={visibleTabs.length < tabs.length} select={id => {
             if (!groupedSessions.some(item => item.id === id)) setGroup("");
-            setActive(id);
+            onSelectTab(id);
             if (visible) requestTerminalFocus(value => value + 1);
           }}/>
-        <SessionViewSwitch
+        {workspaceShown && <SessionViewSwitch
           files={filesVisible}
           database={databaseVisible}
           onDatabase={onDatabase}
@@ -802,8 +860,8 @@ export function TerminalWorkspace({
             onTerminal?.();
             if (visible) requestTerminalFocus((n) => n + 1);
           }}
-        />
-        {(visible || (mixed && workspaceShown) || immersive) && (
+        />}
+        {workspaceShown && (visible || mixed || immersive) && (
           <div className="terminal-layout-controls">
             {visible && focused && <Button variant="ghost" className="file-drawer-toggle"
               aria-label="Remote files panel" title={drawerProfileChanged
@@ -833,10 +891,10 @@ export function TerminalWorkspace({
             </Button>}
           </div>
         )}
-        {workspaceShown && fullscreenButton}
+        {fullscreenButton}
       </div>
       <span id="terminal-tab-reorder-help" className="sr-only">
-        Drag tabs along the strip to reorder. Drop a connected tab on the left or right of the terminal to split it.
+        Drag tabs along the strip to reorder. Drop a connected SSH tab on the left or right of an SSH terminal to split it.
         For keyboard reordering, focus a tab and press Control Shift Left or
         Right. Press Escape to cancel a drag. Right-click for session actions.
       </span>

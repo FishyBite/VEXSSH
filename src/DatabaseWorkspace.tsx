@@ -16,6 +16,7 @@ import { editLibrary } from "./configLibraries";
 import { connectionArgs, engines, newProfile, presetFor, presets, readProfiles, editProfiles, type DatabaseProfile, type DbGrid, type DbObject } from "./databaseProfiles";
 import "./databases.css";
 import { observeProfiles } from "./databaseProfiles";
+import { useToolSessionTabs } from "./openSessionTabs";
 
 interface Connection {
   slot: string; id: string; profile: DatabaseProfile; readOnly: boolean; sshId?: string; sshRouteToken?: string; route: string; source?: HostBinding;
@@ -28,9 +29,10 @@ interface Props {
   context?: DatabaseContext; fileRequest?: DatabaseFileRequest | null; onFileConsumed?: (id: string) => void;
   onConnectSsh?: (hostId: string, signal: AbortSignal, replacementId?: string) => Promise<Session>;
   onDirtyChange?: (dirty: boolean) => void;
+  panel?: number;
 }
 function linkKey(workspace: string, hostId: string) { return "vexssh.db.link.v1." + JSON.stringify([workspace, hostId]); }
-export default function DatabaseWorkspace({ workspace, sessions, hosts = [], active, notify, context, openRequest, onOpenConsumed, fileRequest, onFileConsumed, onConnectSsh, onDirtyChange }: Props) {
+export default function DatabaseWorkspace({ workspace, sessions, hosts = [], active, notify, context, openRequest, onOpenConsumed, fileRequest, onFileConsumed, onConnectSsh, onDirtyChange, panel }: Props) {
   const [profiles, setProfiles] = useState(() => readProfiles(workspace));
   useEffect(() => observeProfiles(workspace, () => setProfiles(readProfiles(workspace))), [workspace]);
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -41,6 +43,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
   const [form, edit] = useState<FormState | null>(null);
   const [removing, remove] = useState<DatabaseProfile | null>(null);
   const [closing, setClosing] = useState("");
+  const closingConnection = useRef<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   const [opening, setOpening] = useState("");
   const [sidebarRatio, setSidebarRatio] = useState(25);
@@ -53,6 +56,15 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
   const scoped = connections.filter(sourceMatches);
   const linkedId = binding && (tabProfiles[binding.tabId || binding.sessionId] ?? localStorage.getItem(linkKey(workspace, binding.hostId)));
   const selected = context ? scoped.find(c => c.profile.id === linkedId)?.slot : (connections.find(c => c.slot === globalSlot) || connections[0])?.slot;
+  const isLive = (connection: Connection) => !connection.sshId ||
+    sessions.some(session => session.id === connection.sshId && session.status === "connected");
+  useToolSessionTabs("Databases", connections.map(connection => ({
+    id: connection.slot, workspace, name: connection.profile.name,
+    status: isLive(connection) ? "connected" : "disconnected", detail: connection.route, panel,
+  })), selected, select, id => {
+    const connection = connections.find(item => item.slot === id);
+    if (connection) closeConnection(connection);
+  });
   const incoming = context && fileRequest?.sessionId === context.sessionId && fileRequest.hostId === context.hostId ? fileRequest : undefined;
   const eligible = (profile: DatabaseProfile) => !context || !profile.viaSsh || profile.sshHostId === context.hostId;
   const choices = profiles.filter(eligible);
@@ -174,6 +186,8 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
     else remove(profile);
   }, [openRequest, context, opening, workspace, onOpenConsumed]);
   async function disconnect(c: Connection) {
+    if (closingConnection.current) return;
+    closingConnection.current = c.slot;
     setClosing(c.slot);
     try {
       await request("db_disconnect", { id: c.id });
@@ -181,7 +195,14 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
       markDirty(c.slot, false);
       setConnections(items => items.filter(item => item.slot !== c.slot));
       select(prev => prev === c.slot ? connections.find(item => item.slot !== c.slot)?.slot || "" : prev);
-    } catch (cause) { notify(message(cause), true); } finally { setClosing(""); }
+    } catch (cause) { notify(message(cause), true); } finally {
+      closingConnection.current = null;
+      setClosing("");
+    }
+  }
+  function closeConnection(connection: Connection) {
+    if (dirtySlots.has(connection.slot)) setDiscardConnection(connection);
+    else void disconnect(connection);
   }
   function startNew() {
     const profile = newProfile(presets[0], uid());
@@ -211,7 +232,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
           const address = databaseAddress(profile);
           const editable = !connections.some(item => item.profile.id === profile.id);
           return (opened.length ? opened : [undefined]).map(c => {
-            const live = c && (!c.sshId || sessions.some(s => s.id === c.sshId && s.status === "connected"));
+            const live = c && isLive(c);
             return <ConnectionCard key={c?.slot || profile.id} name={profile.name} address={address} icon={<Database size={18}/>}
               label={c ? "Switch to " + profile.name + (opened.length > 1 ? " via " + c.route : "") : "Connect to " + profile.name}
               active={!!c && c.slot === selected} disabled={!c && !!opening}
@@ -230,12 +251,12 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
       </section>
       {selected && sidebarOpen && <SplitDivider direction="vertical" label="Resize database sidebar" ratio={sidebarRatio} onResize={setSidebarRatio}/>}
       {connections.map(c => {
-        const live = !c.sshId || sessions.some(s => s.id === c.sshId && s.status === "connected");
+        const live = isLive(c);
         const file = selected === c.slot && incoming && !["redis","mongodb"].includes(presetFor(c.profile).engine) ? incoming : undefined;
         return <DatabaseSession key={c.slot} workspace={workspace} connection={c} visible={c.slot === selected} routeLost={!live}
           closing={closing === c.slot} file={file} onFileConsumed={onFileConsumed} onDirtyChange={markDirty}
           sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(open => !open)}
-          onDisconnect={() => dirtySlots.has(c.slot) ? setDiscardConnection(c) : void disconnect(c)}
+          onDisconnect={() => closeConnection(c)}
           onReconnect={() => openProfile(c.profile, c)} />;
       })}
     </div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { recordHostActivity } from "./hostActivity";
-import { Cable, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Cable, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { ConnectionCard } from "./ConnectionCard";
 import {
@@ -21,6 +21,7 @@ import {
 } from "./serialProfile";
 import SerialConsole from "./SerialConsole";
 import { serialPortLabel, suggestedPort, useSerialPorts } from "./useSerialPorts";
+import { useToolSessionTabs } from "./openSessionTabs";
 import "./serial.css";
 
 interface Props {
@@ -51,6 +52,7 @@ export default function SerialWorkspace({
   ).filter(validSerialProfile);
   const saved = profiles.filter((p) => p.workspaceId === workspace);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [activeByWorkspace, setActiveByWorkspace] = useState<Record<string, string>>({});
   useEffect(() => {
     const available = new Set(config.workspaces.map(w => w.id));
@@ -74,6 +76,14 @@ export default function SerialWorkspace({
   );
   const shown =
     localSessions.find((s) => s.id === activeByWorkspace[workspace]) || localSessions.at(-1);
+  useToolSessionTabs("Serial", sessions.map(({ id, profile }) => ({
+    id, name: profile.name || profile.port, workspace: profile.workspaceId,
+    status: statuses[id] ?? "connecting", detail: profile.port + " · " + profile.baud + " bps",
+  })), shown?.id, selectSession, id => {
+    sessions.find(session => session.id === id)?.onResult?.("Serial connection closed.");
+    setSessions(items => items.filter(item => item.id !== id));
+    setStatuses(current => { const next = {...current}; delete next[id]; return next; });
+  });
   const editing = !!draft && profiles.some((p) => p.id === draft.id);
 
   useEffect(() => {
@@ -252,34 +262,6 @@ export default function SerialWorkspace({
           {portError && <Button onClick={refresh} disabled={listing}>Refresh ports</Button>}
         </div>
       </details>
-      {localSessions.length > 0 && (
-        <div className="serial-session-list" aria-label="Serial sessions">
-          {localSessions.map((s) => (
-            <div key={s.id} className={s.id === shown?.id ? "selected" : ""}>
-              <Button
-                variant="ghost"
-                aria-pressed={s.id === shown?.id}
-                onClick={() => selectSession(s.id)}
-              >
-                <Cable size={14} />
-                {s.profile.name || s.profile.port}
-              </Button>
-              <IconButton
-                label={
-                  "Close serial session " + (s.profile.name || s.profile.port)
-                }
-                onClick={() =>
-                  setSessions((items) =>
-                    items.filter((item) => item.id !== s.id),
-                  )
-                }
-              >
-                <X size={14} />
-              </IconButton>
-            </div>
-          ))}
-        </div>
-      )}
       {sessions.map((s) => (
         <SerialConsole
           onConnected={() => {
@@ -287,6 +269,7 @@ export default function SerialWorkspace({
             if (saved.some(p => p.id === s.profile.id)) void recordHostActivity(workspace, "serial", s.profile.id).catch(e => notify(message(e), true));
           }}
           onOpenError={s.onResult}
+          onStatusChange={status => setStatuses(current => current[s.id] === status ? current : {...current, [s.id]: status})}
           key={s.id}
           profile={s.profile}
           visible={visible && shown?.id === s.id}

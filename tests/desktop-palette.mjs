@@ -58,6 +58,15 @@ if (process.env.VEXSSH_HOST_LAYOUT === "1") {
   const { prepareHostLayout } = await import("./desktop-host-layout.mjs");
   prepareHostLayout(fixture);
 }
+if (process.env.VEXSSH_HOST_GROUPS === "1") {
+  const workspaceId = fixture.state_load.workspaces[0].id;
+  fixture.state_load.groups = [
+    {id:"ahu-primary", name:"AHU", workspaceId},
+    {id:"ahu-duplicate", name:" ahu ", workspaceId},
+  ];
+  fixture.state_load.hosts[0].groupId = "ahu-primary";
+  fixture.state_load.hosts[1].groupId = "ahu-duplicate";
+}
 if (process.env.VEXSSH_SESSION_TARGETS === "1" || process.env.VEXSSH_MIXED_VIEWS === "1") {
   const [hostA, hostB] = fixture.state_load.hosts;
   Object.assign(hostB, { authMethod: hostA.authMethod, keySource: hostA.keySource, identityFile: hostA.identityFile });
@@ -909,6 +918,43 @@ try {
         }
         assert.deepEqual(errors, []);
         let hostCards;
+        if (process.env.VEXSSH_HOST_GROUPS === "1") {
+          if (await nav("Hosts").isHidden()) await page.getByRole("button",{name:"Sidebar",exact:true}).click();
+          await nav("Hosts").click();
+          await page.getByRole("button",{name:"Group sections",exact:true}).click();
+          const heading = page.locator(".host-group-heading").filter({hasText:"AHU"});
+          await expect(heading).toHaveCount(1);
+          await expect(heading).toContainText("2");
+          await page.getByRole("button",{name:"New group",exact:true}).click();
+          const form = page.getByRole("dialog");
+          await form.getByLabel("Group name").fill(" aHu ");
+          await form.getByRole("button",{name:"Create group",exact:true}).click();
+          await expect(form.getByRole("alert")).toContainText("already exists");
+          await form.getByRole("button",{name:"Cancel",exact:true}).click();
+          await page.getByRole("button",{name:"New group",exact:true}).click();
+          await form.getByLabel("Group name").fill("Other");
+          await form.getByRole("button",{name:"Create group",exact:true}).click();
+          await nav("Groups").click();
+          await page.getByRole("button",{name:"Rename group Other",exact:true}).click();
+          await form.getByLabel("Group name").fill("ahu");
+          await form.getByRole("button",{name:"Save group",exact:true}).click();
+          await expect(form.getByRole("alert")).toContainText("already exists");
+          await form.getByRole("button",{name:"Cancel",exact:true}).click();
+          await page.getByRole("button",{name:"Delete group Other",exact:true}).click();
+          await form.getByRole("button",{name:"Delete group",exact:true}).click();
+          await nav("Hosts").click();
+          if (await page.getByRole("button",{name:"Group sections",pressed:false}).count())
+            await page.getByRole("button",{name:"Group sections",exact:true}).click();
+          await page.getByRole("button",{name:"Delete group AHU",exact:true}).click();
+          await form.getByRole("button",{name:"Delete group",exact:true}).click();
+          await expect(heading).toHaveCount(0);
+          for (const host of fixture.state_load.hosts.slice(0,2))
+            await expect(page.locator(".hosts-page").getByRole("button",{name:host.name,exact:true})).toBeVisible();
+          assert.deepEqual(await page.evaluate(() => window.fixture.config.groups), []);
+          assert.deepEqual(errors, []);
+          reports.push({groups:"passed"});
+          continue;
+        }
         if (process.env.VEXSSH_HOST_CARDS === "1") {
           const { exerciseHostCards } = await import("./desktop-host-cards.mjs");
           hostCards = await exerciseHostCards({ page, expect, fixture, nav, directory:process.env.VEXSSH_HOST_CAPTURE });

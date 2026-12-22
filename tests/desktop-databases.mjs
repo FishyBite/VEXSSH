@@ -201,9 +201,12 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   assert(await page.evaluate(id=>window.fixture.sessions.has(id),route));
   await mode("Terminal").click();
   // The two SSH tabs share one host preference but each keeps its active DB.
+  const sshTabs = page.locator(".terminal-tabs .session-tab:not([data-session-tool])").getByRole("tab");
+  const dbTab = page.locator('.session-tab[data-session-tool="Databases"]').getByRole("tab",{name:"Reporting A",exact:true});
+  await expect(dbTab).toBeVisible();
   await page.getByRole("tab", { selected: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Duplicate connection", exact: true }).click();
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(sshTabs).toHaveCount(2);
   const second = await page.getByRole("tab", { selected: true }).evaluate(button => button.closest(".session-tab").dataset.sessionId);
   assert.notEqual(second,route);
   await mode("Database").click();
@@ -216,8 +219,10 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await paneB.getByRole("button", { name: "Disconnect database" }).click();
   await mode("Terminal").click();
   await page.locator(`.session-tab[data-session-id="${second}"] .session-tab-close`).click();
-  await expect(page.getByRole("tab")).toHaveCount(1);
-  await paletteAction("Open databases");
+  await expect(sshTabs).toHaveCount(1);
+  await dbTab.click();
+  await expect(dbTab).toHaveAttribute("aria-selected","true");
+  await expect(editor).toHaveText("SELECT 'after reconnect'");
   await page.getByRole("button", {name:"Create workspace", exact:true}).click();
   const createWorkspace = page.getByRole("dialog", {name:"Create workspace"});
   await createWorkspace.getByLabel("Workspace name").fill("Other workspace");

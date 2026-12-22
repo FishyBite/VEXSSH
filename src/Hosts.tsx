@@ -52,6 +52,7 @@ import { SshConfigImport } from "./SshConfigImportDialog";
 import "./host-filter.css";
 import { applyHostChanges, type HostChange } from "./hostChanges";
 import { useHostActivity } from "./hostActivity";
+import { groupNameKey } from "./hostGroups";
 type Props = {
   config: Config;
   workspace: string;
@@ -107,6 +108,8 @@ export function Hosts({
   const [groupOpen, setGroupOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
+  const [groupError, setGroupError] = useState("");
+  const [groupSaving, setGroupSaving] = useState(false);
   const [deletingGroup, setDeletingGroup] = useState<
     Config["groups"][number] | null
   >(null);
@@ -153,6 +156,12 @@ export function Hosts({
   const visibleIds = new Set(hosts.map(h => h.id));
   const selected = selectedIds.filter(id => visibleIds.has(id));
   const groups = config.groups.filter((g) => g.workspaceId === workspace);
+  function editGroup(item?: Config["groups"][number]) {
+    setEditingGroup(item?.id ?? null);
+    setGroupName(item?.name ?? "");
+    setGroupError("");
+    setGroupOpen(true);
+  }
   const showProfiles = view === "Hosts" && !group && !tagFilter;
   const desktops = showProfiles && !environmentFilter ? (config.rdpProfiles ?? []).filter(profile =>
     profile.workspaceId === workspace &&
@@ -176,26 +185,34 @@ export function Hosts({
     });
   };
   const addGroup = async () => {
-    if (!groupName.trim()) return;
+    const name = groupName.trim();
+    if (!name || groupSaving) return;
+    if (groups.some(item => item.id !== editingGroup && typeof item.name === "string" && groupNameKey(item.name) === groupNameKey(name))) {
+      setGroupError("A group with this name already exists in this workspace.");
+      return;
+    }
+    setGroupSaving(true);
     try {
       await save({
         ...config,
         groups: editingGroup
           ? config.groups.map((item) =>
               item.id === editingGroup
-                ? { ...item, name: groupName.trim() }
+                ? { ...item, name }
                 : item,
             )
           : [
               ...config.groups,
-              { id: uid(), name: groupName.trim(), workspaceId: workspace },
+              { id: uid(), name, workspaceId: workspace },
             ],
       });
       setGroupOpen(false);
       setGroupName("");
       setEditingGroup(null);
     } catch (e) {
-      notify(message(e), true);
+      setGroupError(message(e));
+    } finally {
+      setGroupSaving(false);
     }
   };
   return (
@@ -214,11 +231,7 @@ export function Hosts({
         {view === "Hosts" && <WorkspaceLaunchpad key={workspace} workspace={workspace} targets={targets} launch={launchProject} notify={notify}/>}
         {view === "Hosts" && <SshConfigImport config={config} workspace={workspace} save={save} notify={notify}/>}
         <Button
-          onClick={() => {
-            setEditingGroup(null);
-            setGroupName("");
-            setGroupOpen(true);
-          }}
+          onClick={() => editGroup()}
         >
           <FolderPlus size={16} />
           New group
@@ -262,11 +275,7 @@ export function Hosts({
               </button>
               <IconButton
                 label={`Rename group ${item.name}`}
-                onClick={() => {
-                  setEditingGroup(item.id);
-                  setGroupName(item.name);
-                  setGroupOpen(true);
-                }}
+                onClick={() => editGroup(item)}
               >
                 <Pencil size={15} />
               </IconButton>
@@ -452,7 +461,7 @@ export function Hosts({
             onOpen={() => openDatabase({action:"connect", profile:profile.id})}
             actions={<ProfileMenu profile={profile.id} onAction={openDatabase}/>} /> })),
           ], sort, grouped, groups, closedGroups, list, id => setClosedGroups(current =>
-            current.includes(id) ? current.filter(item => item !== id) : [...current, id]))}
+            current.includes(id) ? current.filter(item => item !== id) : [...current, id]), editGroup, setDeletingGroup)}
         </HostCollection>
       )}
       {desktopEditor !== undefined && <RdpProfileDialog workspace={workspace} config={config} profile={desktopEditor}
@@ -484,7 +493,7 @@ export function Hosts({
       )}
       <Modal
         open={groupOpen}
-        onOpenChange={setGroupOpen}
+        onOpenChange={open => { if (!groupSaving) setGroupOpen(open); }}
         title={editingGroup ? "Rename server group" : "New server group"}
         description="Organize hosts in this workspace."
       >
@@ -500,14 +509,15 @@ export function Hosts({
                 required
                 autoFocus
                 value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
+                onChange={(e) => { setGroupName(e.target.value); setGroupError(""); }}
                 placeholder="Production"
               />
             </Field>
+            <ErrorBox error={groupError}/>
           </div>
           <footer className="modal-footer">
-            <Button onClick={() => setGroupOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">
+            <Button disabled={groupSaving} onClick={() => setGroupOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" busy={groupSaving} disabled={!groupName.trim()}>
               {editingGroup ? "Save group" : "Create group"}
             </Button>
           </footer>
@@ -622,7 +632,8 @@ function HostCollection({list, children}: {list: boolean; children: ReactNode}) 
   </table></div>;
 }
 function arrangeCards(cards: {profile: {name: string; groupId?: string; lastConnected?: string; createdAt?: string}; card: ReactElement}[],
-  sort: string, grouped: boolean, groups: Config["groups"], closed: string[], list: boolean, toggle: (id: string) => void) {
+  sort: string, grouped: boolean, groups: Config["groups"], closed: string[], list: boolean, toggle: (id: string) => void,
+  rename: (group: Config["groups"][number]) => void, remove: (group: Config["groups"][number]) => void) {
   if (sort === "added") cards.reverse();
   if (sort === "name") cards.sort((a, b) => a.profile.name.localeCompare(b.profile.name, undefined, {numeric:true}));
   if (sort === "recent" || sort === "added") {
@@ -633,11 +644,17 @@ function arrangeCards(cards: {profile: {name: string; groupId?: string; lastConn
   const sections = new Map<string, typeof cards>(groups.map(g => [g.id, []]));
   sections.set("", []);
   for (const card of cards) (sections.get(card.profile.groupId || "") ?? sections.get("")!).push(card);
-  return [...groups, { id: "", name: "Ungrouped" }].map(group => {
+  return [...groups, { id: "", name: "Ungrouped", workspaceId: "" }].map(group => {
     const items = sections.get(group.id)!;
     if (!items.length) return null;
-    const heading = <button type="button" className="host-group-heading" aria-expanded={!closed.includes(group.id)}
-      onClick={() => toggle(group.id)}><ChevronDown size={15}/>{group.name} <small>{items.length}</small></button>;
+    const heading = <div className="host-group-bar">
+      <button type="button" className="host-group-heading" aria-expanded={!closed.includes(group.id)}
+        onClick={() => toggle(group.id)}><ChevronDown size={15}/>{group.name} <small>{items.length}</small></button>
+      {group.id && <>
+        <IconButton label={`Rename group ${group.name}`} onClick={() => rename(group)}><Pencil size={14}/></IconButton>
+        <IconButton label={`Delete group ${group.name}`} onClick={() => remove(group)}><Trash2 size={14}/></IconButton>
+      </>}
+    </div>;
     return <Fragment key={group.id}>{list ? <tr><th colSpan={6}>{heading}</th></tr> : heading}
       {!closed.includes(group.id) && items.map(c => c.card)}</Fragment>;
   });

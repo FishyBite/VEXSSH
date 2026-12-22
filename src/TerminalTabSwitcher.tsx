@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Popover } from "radix-ui";
 import { Check, ListFilter } from "lucide-react";
-import type { Host, Session } from "./types";
+import type { Host } from "./types";
+import type { OpenSessionTab } from "./openSessionTabs";
 import { EnvironmentBadge } from "./EnvironmentBadge";
 import { IconButton } from "./ui";
 
 interface Props {
-  sessions: Session[];
+  sessions: OpenSessionTab[];
   hosts: Host[];
   active: string;
   strip: RefObject<HTMLDivElement | null>;
@@ -43,8 +44,9 @@ export function TerminalTabSwitcher({ sessions, hosts, active, strip, filtered, 
   if (sessions.length < 2 || !(open || filtered || overflow || sessions.length >= 6)) return null;
   const query = search.trim().toLowerCase();
   const matches = sessions.flatMap(session => {
-    const host = hosts.find(item => item.id === session.hostId);
-    return [session.name, host?.hostname, host?.environmentLabel, session.status].some(value => value?.toLowerCase().includes(query))
+    const host = session.kind === "ssh" ? hosts.find(item => item.id === session.hostId) : undefined;
+    const tool = session.kind === "tool" ? session.view : undefined;
+    return [session.name, host?.hostname, host?.environmentLabel, session.status, tool].some(value => value?.toLowerCase().includes(query))
       ? [{ session, host }] : [];
   });
   function choose(id: string) {
@@ -86,6 +88,7 @@ export function TerminalTabSwitcher({ sessions, hosts, active, strip, filtered, 
             <i className={`status-dot ${session.status === "connected" ? "online" : session.status === "connecting" ? "connecting" : "offline"}`} />
             <span className="sr-only">{session.status}</span>
             <span className="session-tab-name" title={session.name}>{session.name}</span>
+            {session.kind === "tool" && <small>{session.view}</small>}
             <EnvironmentBadge value={host?.environmentLabel} />
             {session.id === active && <Check size={14} aria-hidden="true" />}
           </button>)}

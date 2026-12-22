@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 // tracks the native desktop surface and sessions without contacting a server.
 export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, paletteAction }) {
   const button = (name, scope = page) => scope.getByRole("button", {name, exact:true});
+  const tab = name => page.getByRole("tab", {name, exact:true});
   const panel = page.getByRole("complementary", {name:/^Remote files for /});
   const pane = page.locator(".terminal-pane.focused:visible");
   const shell = pane.locator(".xterm-helper-textarea");
@@ -63,7 +64,7 @@ export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, palette
   const workspace = page.getByRole("combobox",{name:"Workspace",exact:true});
   await workspace.selectOption("rdp-other");
   await expect.poll(presented).toBeNull();
-  await expect(button("Show desktop QA Windows")).toBeHidden();
+  await expect(tab("QA Windows")).toBeHidden();
   await expect(button("Connect to QA Windows")).toBeHidden();
   await workspace.selectOption("fixture-workspace");
   await expect.poll(presented).toBe(first.id);
@@ -73,8 +74,8 @@ export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, palette
   await dialog.getByLabel("Host", {exact:true}).fill("second.example.invalid");
   await dialog.getByRole("checkbox", {name:"Full screen",exact:true}).uncheck();
   await button("Connect",dialog).click();
-  const secondTab = button("Show desktop second.example.invalid");
-  await expect(secondTab).toHaveAttribute("aria-pressed", "true");
+  const secondTab = tab("second.example.invalid");
+  await expect(secondTab).toHaveAttribute("aria-selected", "true");
   const [,fresh] = await actionCalls("rdp_open");
   assert.ok(fresh.id && fresh.id !== first.id);
   assert.deepEqual(fresh, {id:fresh.id, hostname:"second.example.invalid", port:3389});
@@ -95,7 +96,7 @@ export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, palette
   assert.notEqual(replacement.id, second.id);
   assert.deepEqual(replacement, {...second, id:replacement.id});
   await expect.poll(presented).toBe(replacement.id);
-  await button("Show desktop QA Windows").click();
+  await tab("QA Windows").click();
   await expect.poll(presented).toBe(first.id);
   await page.keyboard.press("Control+Shift+p");
   await expect(page.getByRole("dialog", {name:"Command palette"})).toBeVisible();
@@ -106,7 +107,7 @@ export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, palette
   await expect.poll(fullscreen).toBe(true);
   await button("Exit full screen").click();
   await expect.poll(fullscreen).toBe(false);
-  await nav("Terminal").click();
+  await page.locator('.session-tab:not([data-session-tool])').getByRole("tab").click();
   await expect.poll(presented).toBeNull();
   await expect(pane).toHaveAttribute("data-session-id", sessionId);
   await expect(panel).toBeHidden();
@@ -118,14 +119,14 @@ export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, palette
   await expect.poll(async () => (await actionCalls("ssh_write")).at(-1)).toEqual({sessionId, data:"x"});
   await paletteAction("Open Remote Desktop");
   await expect.poll(presented).toBe(first.id);
-  await button("Disconnect second.example.invalid").click();
+  await button("Close second.example.invalid").click();
   await expect(secondTab).toBeHidden();
   await expect.poll(presented).toBe(first.id);
   await button("Connections").click();
   await expect.poll(presented).toBeNull();
-  await button("Show desktop QA Windows").click();
+  await tab("QA Windows").click();
   await expect.poll(presented).toBe(first.id);
-  await button("Disconnect QA Windows").click();
+  await button("Close QA Windows").click();
   await expect(viewport).toBeHidden();
   await expect(button("Connect to QA Windows")).toBeVisible();
   assert.deepEqual(await actionCalls("rdp_close"), [{id:fresh.id},{id:second.id},{id:replacement.id},{id:first.id}]);

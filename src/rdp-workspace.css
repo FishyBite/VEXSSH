@@ -16,23 +16,6 @@
 }
 .rdp-tabs { overflow-x: auto; }
 .rdp-tabs > * { flex-shrink: 0; }
-.rdp-tab {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.rdp-tab[data-selected="true"] { border-color: var(--accent); }
-.rdp-tab button {
-  display: inline-flex;
-  gap: .4rem;
-  align-items: center;
-  padding: .45rem;
-  background: transparent;
-  color: inherit;
-  border: 0;
-  cursor: pointer;
-}
 .rdp-status { font-size: .82rem; }
 .rdp-surface {
   display: grid;

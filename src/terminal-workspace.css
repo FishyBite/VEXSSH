@@ -22,6 +22,27 @@
   height: auto;
   min-height: 0;
 }
+.workspace.with-session-tabs {
+  display: flex;
+  flex-direction: column;
+}
+.with-session-tabs > :is(.rdp-live, .vnc-page, .serial-page.has-session):not([hidden]) {
+  flex: 1 0 0;
+}
+.with-session-tabs > .serial-page.has-session {
+  min-height: min-content;
+}
+.local-shell-page.has-session {
+  width: 100%;
+  max-width: none;
+  padding: 10px 12px;
+}
+.local-shell-page.has-session .page-header {
+  gap: 10px;
+}
+.local-shell-page.has-session .page-header h1 {
+  font-size: 17px;
+}
 .terminal-surface {
   display: flex;
   flex: 1;
@@ -114,6 +135,10 @@
   min-width: 0;
   padding: 10px 8px 10px 10px;
   text-align: left;
+}
+.terminal-workspace .session-tab[data-session-tool] > button[role="tab"] > svg {
+  flex-shrink: 0;
+  color: var(--accent-text);
 }
 .session-tab-name {
   overflow: hidden;
@@ -652,7 +677,8 @@
   .pane-tool-slot .db-layout > .split-divider { display: none; }
   .pane-tool-slot .db-tree { max-height: 24vh; }
 }
-.terminal-topline .tab-switch-trigger { align-self: center; flex: 0 0 32px; }
+.terminal-topline :is(.tab-switch-trigger, .new-session-type) { align-self: center; flex: 0 0 32px; }
+.app-shell:has(.rdp-live[data-full-desktop]) .terminal-workspace.files-mode { display: none !important; }
 .tab-switch-popover {
   width: min(320px, 90vw);
   padding: 8px;

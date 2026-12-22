@@ -33,13 +33,14 @@ export function useTabReorder(
   onMove: MoveTab,
   splitTargetAt: (sourceId: string, x: number, y: number) => SplitTarget | null,
   onSplit: (sourceId: string, target: SplitTarget) => void,
+  canMove: (sourceId: string, targetId: string, placement?: TabPlacement) => boolean,
 ) {
   const stripRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const gapRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
-  const current = useRef({ ids, onMove, splitTargetAt, onSplit });
-  current.current = { ids, onMove, splitTargetAt, onSplit };
+  const current = useRef({ ids, onMove, splitTargetAt, onSplit, canMove });
+  current.current = { ids, onMove, splitTargetAt, onSplit, canMove };
   const cleanup = useRef<((updateUi?: boolean) => void) | null>(null);
   const ignoredClick = useRef<string | null>(null);
   const clickTimer = useRef<number | undefined>(undefined);
@@ -167,13 +168,12 @@ export function useTabReorder(
         left: bounds.left + tab.left - strip.scrollLeft,
         right: bounds.left + tab.left + tab.width - strip.scrollLeft,
       }));
-      target = tabDropTarget(hitBounds, sourceId, x);
-      const preview = tabPreviewLayout(
-        geometry,
-        sourceId,
-        target,
-        parseFloat(getComputedStyle(strip).columnGap) || 0,
-      );
+      // Move once the visual center of the dragged tab crosses a midpoint,
+      // regardless of where on the tab the pointer grabbed it.
+      const center = x - offsetX + sourceBounds.width / 2;
+      const candidate = tabDropTarget(hitBounds.filter(tab => current.current.canMove(sourceId, tab.id)), sourceId, center);
+      target = candidate && current.current.canMove(sourceId, candidate.targetId, candidate.placement) ? candidate : null;
+      const preview = tabPreviewLayout(geometry, sourceId, target);
       for (const tab of elements)
         tab.style.setProperty(
           "--tab-preview-x",
@@ -309,11 +309,14 @@ export function useTabReorder(
     event.preventDefault();
     event.stopPropagation();
     const direction = event.key === "ArrowLeft" ? -1 : 1;
-    const targetId = ids[ids.indexOf(sourceId) + direction];
+    const placement = direction < 0 ? "before" : "after";
+    const index = ids.indexOf(sourceId);
+    const neighbors = direction < 0 ? ids.slice(0, index).reverse() : ids.slice(index + 1);
+    const targetId = neighbors.find(id => canMove(sourceId, id, placement));
     if (!targetId) return;
     const button = event.currentTarget;
     flipFrom.current = rememberPositions();
-    onMove(sourceId, targetId, direction < 0 ? "before" : "after");
+    onMove(sourceId, targetId, placement);
     requestAnimationFrame(() => {
       if (button.isConnected) {
         button.focus();

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import SerialConsole from "./SerialConsole";
-import { Button, IconButton } from "./ui";
+import { Button } from "./ui";
 import type { Host, Settings } from "./types";
 import type { LocalShellKind } from "./workspaceProjects";
+import { useToolSessionTabs } from "./openSessionTabs";
 import "./serial.css";
 
 const shells = {powershell: "PowerShell", cmd: "Command Prompt", wsl: "WSL", x11: "SSH with X11 (WSL)"} as const;
@@ -11,9 +12,9 @@ export type LocalShellProfile = { id: string; shell: keyof typeof shells; name: 
 
 export interface LocalLaunch { id:string; shell:LocalShellKind; workspace:string; onResult:(error?:string) => void }
 
-export default function LocalShellWorkspace({launch, visible, workspaces, workspace, hosts, settings, appearance, onActive}: {
+export default function LocalShellWorkspace({launch, visible, workspaces, workspace, hosts, settings, appearance}: {
   launch?:LocalLaunch | null; hosts: Host[]; visible: boolean; workspace: string; workspaces: {id: string}[]; settings: Settings;
-  appearance: Settings["terminalTheme"]; onActive: (active: boolean) => void;
+  appearance: Settings["terminalTheme"];
 }) {
   const consumed = useRef("");
   const launchResults = useRef(new Map<string,(error?:string)=>void>());
@@ -22,6 +23,7 @@ export default function LocalShellWorkspace({launch, visible, workspaces, worksp
     launchResults.current.delete(id);
   }
   const [tabs, setTabs] = useState<LocalShellProfile[]>([]);
+  const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [selected, select] = useState<Record<string,string>>({});
   const [shell, setShell] = useState<keyof typeof shells>("powershell");
   const [hostId,setHostId] = useState("");
@@ -29,7 +31,14 @@ export default function LocalShellWorkspace({launch, visible, workspaces, worksp
   const host = available.find(h=>h.id===hostId) ?? available[0];
   const current = tabs.filter(t => t.workspaceId === workspace);
   const active = current.find(t => t.id === selected[workspace]) ?? current.at(-1);
-  useEffect(() => { onActive(tabs.length > 0); return () => onActive(false); }, [onActive, tabs.length]);
+  useToolSessionTabs("Local shell", tabs.map(t => ({
+    id: t.id, name: t.name, workspace: t.workspaceId, status: statuses[t.id] ?? "connecting",
+    detail: t.shell === "x11" ? "SSH with X11 (WSL)" : "This computer",
+  })), active?.id, id => select(s => ({...s, [workspace]: id})), id => {
+    finishLaunch(id, "Local shell closed.");
+    setTabs(list => list.filter(t => t.id !== id));
+    setStatuses(current => { const next = {...current}; delete next[id]; return next; });
+  });
   useEffect(() => { setTabs(list => list.filter(t => workspaces.some(w => w.id === t.workspaceId))); }, [workspaces]);
   useEffect(() => {
     if (!launch || launch.workspace !== workspace || !visible || consumed.current === launch.id) return;
@@ -44,8 +53,8 @@ export default function LocalShellWorkspace({launch, visible, workspaces, worksp
       ...(shell==="x11" && {hostId:host.id})};
     setTabs(list => [...list, tab]); select(s => ({...s,[workspace]:tab.id}));
   }
-  return <section className="page serial-page has-session" hidden={!visible} aria-label="Local shells">
-    <header className="page-header"><div><h1>Local shell</h1><p>Open a terminal on this computer.</p></div>
+  return <section className={`page serial-page local-shell-page ${active ? "has-session" : ""}`} hidden={!visible} aria-label="Local shells">
+    <header className="page-header"><div><h1>Local shell</h1>{!active && <p>Open a terminal on this computer.</p>}</div>
       <div className="page-actions"><select aria-label="Local shell type" value={shell}
         onChange={e => setShell(e.target.value as keyof typeof shells)}>{Object.entries(shells).map(([key,name]) =>
         <option key={key} value={key}>{name}</option>)}</select>
@@ -54,11 +63,8 @@ export default function LocalShellWorkspace({launch, visible, workspaces, worksp
         <Button variant="primary" disabled={shell==="x11" && !host} onClick={add}><Plus size={16}/>Open shell</Button></div>
     </header>
     {shell==="x11" && <p>Uses OpenSSH from your default WSL distribution, its keys and known hosts. Graphical applications require an X server such as WSLg and X11 forwarding enabled on the SSH server.</p>}
-    {current.length > 0 && <div className="serial-session-list" aria-label="Local terminal tabs">
-      {current.map(t => <div key={t.id} className={active?.id === t.id ? "selected" : ""}>
-        <Button aria-pressed={active?.id === t.id} onClick={() => select(s => ({...s,[workspace]:t.id}))}>{t.name}</Button>
-        <IconButton label={"Close " + t.name} onClick={() => setTabs(list => list.filter(i => i.id !== t.id))}><X size={14}/></IconButton>
-      </div>)}</div>}
-    {tabs.map(t => <SerialConsole key={t.id} onConnected={() => finishLaunch(t.id)} onOpenError={error => finishLaunch(t.id,error)} profile={t} settings={settings} appearance={appearance} visible={visible && active?.id === t.id}/>)}
+    {tabs.map(t => <SerialConsole key={t.id} onConnected={() => finishLaunch(t.id)} onOpenError={error => finishLaunch(t.id,error)}
+      onStatusChange={status => setStatuses(current => current[t.id] === status ? current : {...current, [t.id]: status})}
+      profile={t} settings={settings} appearance={appearance} visible={visible && active?.id === t.id}/>)}
   </section>;
 }

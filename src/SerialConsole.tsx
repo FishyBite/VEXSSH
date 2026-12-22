@@ -27,10 +27,12 @@ export default function SerialConsole({
   appearance,
   onConnected,
   onOpenError,
+  onStatusChange,
 }: {
   profile: SerialProfile | LocalShellProfile;
   onConnected?: () => void;
   onOpenError?: (error:string) => void;
+  onStatusChange?: (status: string) => void;
   visible: boolean;
   settings: Settings;
   appearance: Settings["terminalTheme"];
@@ -43,6 +45,8 @@ export default function SerialConsole({
   failed.current = onOpenError;
   const connected = useRef(onConnected);
   connected.current = onConnected;
+  const reportStatus = useRef(onStatusChange);
+  reportStatus.current = onStatusChange;
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const transport = useRef<string | null>(null);
@@ -61,6 +65,7 @@ export default function SerialConsole({
   const [savedLog, setSavedLog] = useState("");
   const [logError, setLogError] = useState("");
   const theme = settings.followAppTheme ? appearance : settings.terminalTheme;
+  useEffect(() => { reportStatus.current?.(status.toLowerCase()); }, [status]);
 
   function finishRecording(saved: boolean) {
     if (saved && recording.current?.started) setSavedLog(recording.current.path);
