@@ -4,7 +4,7 @@
 
 <h1 align="center">VEXSSH</h1>
 
-<p align="center">SSH · SFTP/SCP · RDP · VNC · Serial · Local shells · Databases</p>
+<p align="center">SSH · SFTP/SCP · FTP/FTPS · RDP · VNC · Serial · Databases · Network tools</p>
 
 <p align="center"><strong><a href="https://github.com/FishyBite/VEXSSH/releases">Download for Windows</a></strong> · <a href="#preview">Screenshots</a></p>
 
@@ -16,7 +16,20 @@ VEXSSH is a Windows app for working with servers and serial devices. Hosts bring
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
 
-## Working in 1.4
+## Working in 1.5
+
+| Tool | What you can do |
+| --- | --- |
+| Network Toolkit | Resolve DNS, ping, trace a route, and check TCP ports on a selected endpoint. |
+| Certificates | Inspect the presented certificate chain, expiry, names, fingerprint and trust result. |
+| API Client | Send HTTP or HTTPS requests and inspect response headers and body. |
+| Operations | List Docker and Kubernetes resources, read logs, run reviewed operations on selected SSH sessions, schedule commands and create remote archive backups. |
+| FTP / FTPS | Browse and transfer files using Windows curl, with explicit or implicit TLS or plain FTP. |
+| Hosts and sessions | View live server metrics, drag hosts between groups, capture workspace templates, preview tabs and filter the session tree. |
+
+Operations uses the connected host's Docker or kubectl CLI and the permissions of the SSH user. Remote jobs require a Linux-compatible shell and coreutils; archive jobs also require tar and realpath. Scheduled tasks run while the application and the original SSH connection remain open. FTP and FTPS transfer individual files and keep credentials in memory for the current app session.
+
+## Other workspace features
 
 | From | What you can do |
 | --- | --- |

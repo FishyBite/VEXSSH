@@ -29,4 +29,13 @@
 .host-table .connection-card-icon { width: 26px; height: 26px; }
 .connection-row:is(:hover,:focus-within) { background: var(--hover); }
 .connection-row.is-current { background: var(--selection); }
+[data-host-group-drop][data-drag-over=true] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--selection);
+}
+.connection-card[draggable=true] .connection-card-address,
+.connection-row[draggable=true] .host-address { cursor: grab; }
+.connection-card[draggable=true]:active,
+.connection-row[draggable=true]:active { cursor: grabbing; }
 @media (hover:none) { .host-quick-actions, .host-list-actions > .icon-button:not(.connection-card-menu) { opacity: 1; } }

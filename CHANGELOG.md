@@ -4,6 +4,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-22
+
+### Network and server tools
+
+- Network Toolkit includes DNS lookup, ping, traceroute and bounded TCP port checks.
+- Certificate Manager displays the TLS certificate chain, expiry dates, fingerprints, subject names and verification result.
+- API Client sends HTTP requests with custom headers and body, and displays the status, timing, response headers and formatted response.
+- Operations lists Docker containers and Kubernetes pods, services and deployments through a connected SSH session. Read logs, describe resources and review supported restart, start or stop actions before running them.
+- Run a command on selected connected SSH sessions and inspect each result. Schedule a command or remote archive while VEXSSH and its original SSH session remain open.
+- Review SSH jump routes and edit the underlying host profile.
+- Browse FTP and FTPS directories, and upload or download individual files using Windows curl. FTPS checks server identity; plain FTP requires explicit acknowledgement.
+
+### Workspace
+
+- Hover over a session tab to preview its connection details. Search a session tree and filter by status.
+- Drag saved SSH hosts between groups. Capture current SSH hosts as workspace templates or duplicate saved projects.
+- Remap split, command bar and broadcast shortcuts. Insert suggestions from command history.
+- View live CPU, memory, disk and connection details for a connected server on Hosts.
+- Review connection, transfer and operation notifications during the current app session.
+- Compact sidebar uses a two-column icon rail on suitable displays.
+
 ## [1.4.2] - 2026-12-22
 
 ### Changed
@@ -147,7 +168,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.0
 [1.4.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.2
 [1.4.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.0
 [1.3.3]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.3.3

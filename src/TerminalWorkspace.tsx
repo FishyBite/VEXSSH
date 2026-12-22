@@ -1,6 +1,6 @@
 import { bindingKeys } from "./sessionShortcuts";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ContextMenu, DropdownMenu } from "radix-ui";
+import { ContextMenu, DropdownMenu, Tooltip } from "radix-ui";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -577,21 +577,22 @@ export function TerminalWorkspace({
   }, [visible, mixed, workspaceShown, immersive, windowFullscreen, toggleFullscreen]);
   const canBroadcast = sessions.filter(s => s.status === "connected").length >= 2;
   const canSplit = !!pair;
+  const keys = bindingKeys(config.settings.shortcuts);
   useEffect(() => {
     if (!visible || activeMode !== "Terminal" || !focused) return;
     const onToolShortcut = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.shiftKey || !canFocusShell()) return;
       const key = event.key.toUpperCase();
       const composer = document.getElementById("command-" + active);
-      const insideComposer = key === "J" && event.target === composer && composerVisible;
+      const insideComposer = key === keys.composer && event.target === composer && composerVisible;
       if (insideComposer ? event.isComposing || event.altKey || event.metaKey || event.defaultPrevented : protectsKeyboardInput(event)) return;
-      if (key !== "J" && !(key === "D" && canSplit) && !(key === "B" && canBroadcast)) return;
+      if (key !== keys.composer && !(key === keys.split && canSplit) && !(key === keys.broadcast && canBroadcast)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      if (key === "D") changeSplit(split === "none" ? "vertical" : "none");
-      if (key === "B") setPickingBroadcast(true);
-      if (key === "J") {
+      if (key === keys.split) changeSplit(split === "none" ? "vertical" : "none");
+      if (key === keys.broadcast) setPickingBroadcast(true);
+      if (key === keys.composer) {
         updateHostLayout({composer: !composerVisible});
         if (composerVisible) requestTerminalFocus(n => n + 1);
         else requestAnimationFrame(() => composer?.focus());
@@ -599,7 +600,7 @@ export function TerminalWorkspace({
     };
     window.addEventListener("keydown", onToolShortcut, true);
     return () => window.removeEventListener("keydown", onToolShortcut, true);
-  }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, updateHostLayout]);
+  }, [visible, activeMode, focused, active, composerVisible, canSplit, canBroadcast, split, changeSplit, updateHostLayout, keys.split, keys.composer, keys.broadcast]);
   return (
     <div
       className={`terminal-workspace ${workspaceShown ? "is-visible" : ""} ${!workspaceShown || (!mixed && (filesVisible || databaseVisible)) ? "files-mode" : ""}`}
@@ -640,15 +641,14 @@ export function TerminalWorkspace({
           role="tablist"
           aria-label="Terminal sessions"
         >
-          {groupedSessions.map((session) => {
+          <Tooltip.Provider delayDuration={550} skipDelayDuration={200}>{groupedSessions.map((session) => {
             if (session.kind === "tool") {
               const Icon = toolIcons[session.view];
               return <div key={session.orderId} data-session-id={session.id} data-session-tool={session.view}
                 className={`session-tab ${activeTab === session.id ? "active" : ""} ${tabReorder.drag?.inStrip && tabReorder.drag.sourceId === session.id ? "drag-source" : ""}`}>
-                <button type="button" role="tab" draggable={false} aria-selected={activeTab === session.id}
+                <Tooltip.Root><Tooltip.Trigger asChild><button type="button" role="tab" draggable={false} aria-selected={activeTab === session.id}
                   aria-label={session.name} aria-description={toolNames[session.view] + " · " + session.status}
                   aria-describedby="terminal-tab-reorder-help" aria-keyshortcuts="Control+Shift+ArrowLeft Control+Shift+ArrowRight"
-                  title={[session.name, toolNames[session.view], session.detail, session.status].filter(Boolean).join(" · ")}
                   onPointerDown={event => tabReorder.startDrag(event, session.id)}
                   onKeyDown={event => tabReorder.onTabKeyDown(event, session.id)}
                   onClick={event => {
@@ -658,7 +658,7 @@ export function TerminalWorkspace({
                   <span className={`status-dot ${session.status === "connected" ? "online" : session.status === "connecting" ? "connecting" : "offline"}`} />
                   <Icon size={16} aria-hidden="true"/>
                   <span className="session-tab-name">{session.name}</span>
-                </button>
+                </button></Tooltip.Trigger><TabPreview name={session.name} type={toolNames[session.view]} detail={session.detail} status={session.status}/></Tooltip.Root>
                 <IconButton className="session-tab-close" label={`Close ${session.name}`} draggable={false} onClick={session.close}><X size={13}/></IconButton>
               </div>;
             }
@@ -671,7 +671,6 @@ export function TerminalWorkspace({
               (item) => item.id === session.hostId,
             );
             const label = sessionHostLabel(session.name, host);
-            const description = `${label}${host ? ` • ${host.username}@${host.hostname}:${host.port}` : ""} • ${session.status === "saved" ? "Saved, not connected" : session.status} • Drag to reorder or onto a terminal to split • Double-click to rename`;
             const menuProps = {
               session,
               sessions,
@@ -701,7 +700,7 @@ export function TerminalWorkspace({
                     data-environment={host?.environmentLabel}
                     className={`session-tab ${activeTab === session.id ? "active" : ""} ${tabReorder.drag?.inStrip && tabReorder.drag.sourceId === session.id ? "drag-source" : ""}`}
                   >
-                    <button
+                    <Tooltip.Root><Tooltip.Trigger asChild><button
                       role="tab"
                       draggable={false}
                       aria-selected={activeTab === session.id}
@@ -730,7 +729,6 @@ export function TerminalWorkspace({
                         if (!tabReorder.ignoreClick(session.id))
                           beginRename(session);
                       }}
-                      title={description}
                     >
                       <span
                         className={`status-dot ${session.status === "connected" ? "online" : session.status === "connecting" ? "connecting" : "offline"}`}
@@ -745,7 +743,8 @@ export function TerminalWorkspace({
                         {host && `${host.name}, ${host.username}@${host.hostname}:${host.port}. `}{session.status}.
                       </span>
                       <EnvironmentBadge value={host?.environmentLabel} />
-                    </button>
+                    </button></Tooltip.Trigger><TabPreview name={session.name} type="SSH" detail={host && `${host.username}@${host.hostname}:${host.port}`}
+                      status={session.status} extra={session.status === "connected" ? `${session.latencyMs} ms` : undefined} environment={host?.environmentLabel}/></Tooltip.Root>
                     {progress && onOpenSessionTransfers && (
                       <SessionTransferButton
                         name={session.name}
@@ -801,7 +800,7 @@ export function TerminalWorkspace({
               </ContextMenu.Root>}
               </Fragment>
             );
-          })}
+          })}</Tooltip.Provider>
           <IconButton
             className="new-terminal-button"
             label={"New terminal (Ctrl+Shift+" + bindingKeys(config.settings.shortcuts).quick + ")"}
@@ -844,8 +843,7 @@ export function TerminalWorkspace({
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
-        <TerminalTabSwitcher sessions={tabs} hosts={config.hosts} active={activeTab} strip={tabReorder.stripRef}
-          filtered={visibleTabs.length < tabs.length} select={id => {
+        <TerminalTabSwitcher sessions={tabs} hosts={config.hosts} groups={config.groups} active={activeTab} select={id => {
             if (!groupedSessions.some(item => item.id === id)) setGroup("");
             onSelectTab(id);
             if (visible) requestTerminalFocus(value => value + 1);
@@ -975,7 +973,8 @@ export function TerminalWorkspace({
                     <Button
                       variant="ghost"
                       aria-label="Split terminal"
-                      title="Toggle side-by-side split (Ctrl+Shift+D)"
+                      title={"Toggle side-by-side split (Ctrl+Shift+" + keys.split + ")"}
+                      aria-keyshortcuts={"Control+Shift+" + keys.split}
                       disabled={!pair}
                     >
                       <Columns2 size={15} />
@@ -1032,8 +1031,8 @@ export function TerminalWorkspace({
                   aria-expanded={composerVisible}
                   aria-controls={`command-composer-${active}`}
                   onClick={toggleCommandBar}
-                  title={(composerVisible ? "Hide command bar" : "Show command bar") + " (Ctrl+Shift+J)"}
-                  aria-keyshortcuts="Control+Shift+J"
+                  title={(composerVisible ? "Hide command bar" : "Show command bar") + " (Ctrl+Shift+" + keys.composer + ")"}
+                  aria-keyshortcuts={"Control+Shift+" + keys.composer}
                 >
                   <TerminalSquare size={15} />
                   <span>Command</span>
@@ -1155,7 +1154,7 @@ export function TerminalWorkspace({
                       </DropdownMenu.Sub>
                       <DropdownMenu.Item onSelect={() => setHistoryMode("search")}><Search size={15}/>Search all terminals…</DropdownMenu.Item>
                       <DropdownMenu.Item disabled={focused.status === "saved"} onSelect={() => setHistoryMode("commands")}><TerminalSquare size={15}/>Command history…</DropdownMenu.Item>
-                      <DropdownMenu.Item disabled={!canBroadcast} aria-keyshortcuts="Control+Shift+B" onSelect={()=>setPickingBroadcast(true)}>
+                      <DropdownMenu.Item disabled={!canBroadcast} aria-keyshortcuts={"Control+Shift+" + keys.broadcast} onSelect={()=>setPickingBroadcast(true)}>
                         <Radio size={15}/>Broadcast input…
                       </DropdownMenu.Item>
                       <DropdownMenu.Item disabled={focused.status !== "connected"} onSelect={()=>void capture.toggle(focused)}>
@@ -1391,6 +1390,19 @@ export function TerminalWorkspace({
       </Modal>
     </div>
   );
+}
+
+function TabPreview({name, type, detail, status, extra, environment}: {
+  name: string; type: string; detail?: string; status: string; extra?: string;
+  environment?: Config["hosts"][number]["environmentLabel"];
+}) {
+  return <Tooltip.Portal><Tooltip.Content className="session-tab-preview" sideOffset={7} collisionPadding={12}>
+    <strong>{name}</strong>
+    <div><span>{type}</span><i aria-hidden="true" className={`status-dot ${status === "connected" ? "online" : status === "connecting" ? "connecting" : "offline"}`}/>
+      <span>{status === "saved" ? "Ready to reconnect" : status}</span><EnvironmentBadge value={environment}/></div>
+    {detail && <code>{detail}</code>}
+    {extra && <small>Last measured latency · {extra}</small>}
+  </Tooltip.Content></Tooltip.Portal>;
 }
 
 function SessionMenuItems({

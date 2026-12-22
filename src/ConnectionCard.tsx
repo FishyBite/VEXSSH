@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { DragEventHandler, ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import { MoreHorizontal } from "lucide-react";
 import { IconButton } from "./ui";
@@ -32,16 +32,19 @@ type Props = {
   favorite?: ReactNode;
   actions?: ReactNode;
   selectControl?: ReactNode;
+  onDragStart?: DragEventHandler<HTMLElement>;
+  onDragEnd?: DragEventHandler<HTMLElement>;
   onOpen: () => void;
 };
 
 export function ConnectionCard({ name, address, icon, method, label, details, status,
-  active, disabled, color, favorite, actions, selectControl, onOpen, row, quickActions }: Props) {
+  active, disabled, color, favorite, actions, selectControl, onOpen, row, quickActions, onDragStart, onDragEnd }: Props) {
   const menu = actions && <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild><IconButton className="connection-card-menu" label={`Actions for ${name}`}><MoreHorizontal size={16} /></IconButton></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="ui-menu" align="end" sideOffset={4} collisionPadding={8}>{actions}</DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>;
-  if (row) return <tr className={"connection-row" + (active ? " is-current" : "")}>
+  if (row) return <tr className={"connection-row" + (active ? " is-current" : "")}
+      draggable={!!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <td><div className="host-row-name">{selectControl}
       <button type="button" onClick={onOpen} disabled={disabled} aria-label={label || name} title={name}>
         <span className="connection-card-icon" aria-hidden="true">{icon}</span><strong>{name}</strong>{favorite}
@@ -51,7 +54,8 @@ export function ConnectionCard({ name, address, icon, method, label, details, st
     <td>{row.environment || "—"}</td><td>{row.group || "—"}</td><td>{row.lastConnected}</td>
     <td><div className="host-list-actions">{quickActions}{menu}</div></td>
   </tr>;
-  return <article className={"connection-card" + (active ? " is-current" : "")}>
+  return <article className={"connection-card" + (active ? " is-current" : "")}
+    draggable={!!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <button type="button" className="connection-card-open" aria-label={label || name}
       title={(label || "Connect to " + name) + "\n" + address} disabled={disabled} onClick={onOpen}>
       <span className="connection-card-top">

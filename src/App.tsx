@@ -16,6 +16,8 @@ import type { RdpOpenRequest } from "./RdpProfile";
 import { useSessionSidebar } from "./useSessionSidebar";
 import { useWindowFullscreen } from "./useWindowFullscreen";
 import { WindowTitlebar } from "./WindowTitlebar";
+import { DashboardWidgets } from "./DashboardWidgets";
+import { appendNotification, NotificationCenter, NotificationTrigger, type NotificationEntry } from "./NotificationCenter";
 import "./window-fullscreen.css";
 import { resolveAppTheme, validAppTheme, type AppTheme } from "./appThemes";
 import { applyInterfacePreferences } from "./interfacePreferences";
@@ -67,6 +69,11 @@ import {
   Monitor,
   Fullscreen,
   Shrink,
+  Globe,
+  Shield,
+  Braces,
+  Boxes,
+  FolderInput,
 } from "lucide-react";
 import { request, subscribe, desktop } from "./api";
 import {
@@ -115,6 +122,9 @@ import type { LocalLaunch } from "./LocalShellWorkspace";
 const LocalShellWorkspace = lazy(() => import("./LocalShellWorkspace"));
 const SerialWorkspace = lazy(() => import("./SerialWorkspace"));
 const RemoteDesktopWorkspace = lazy(() => import("./RemoteDesktopWorkspace"));
+const NetworkTools = lazy(() => import("./NetworkTools"));
+const OperationsTools = lazy(() => import("./OperationsTools").then(module => ({default:module.OperationsTools})));
+const FtpWorkspace = lazy(() => import("./FtpWorkspace"));
 const Transfers = lazy(() => import("./Transfers"));
 const TerminalWorkspace = lazy(() => import("./TerminalWorkspace").then(module => ({default: module.TerminalWorkspace})));
 const Keys = lazy(() =>
@@ -167,6 +177,13 @@ export default function App() {
   const [workspace, setWorkspace] = useState("default");
   const [pendingWorkspace, setPendingWorkspace] = useState<{id: string; view?: string} | null>(null);
   const [view, setView] = useState("Hosts");
+  const [operationsVisited, setOperationsVisited] = useState(false);
+  const [taskActivity, setTaskActivity] = useState(false);
+  const [ftpVisited, setFtpVisited] = useState(false);
+  const [ftpActivity, setFtpActivity] = useState(false);
+  const [editHostId, setEditHostId] = useState<string>();
+  useEffect(() => { if (view === "Operations") setOperationsVisited(true); }, [view]);
+  useEffect(() => { if (view === "FTP / FTPS") setFtpVisited(true); }, [view]);
   const [vncVisited, setVncVisited] = useState(false);
   useEffect(() => { if (view === "VNC") setVncVisited(true); }, [view]);
   const projectRun = useRef<AbortController | null>(null);
@@ -239,6 +256,9 @@ export default function App() {
   const transferListRequest = useRef(0);
   const transferRevisions = useRef(new Map<string,number>());
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [notifications, setNotifications] = useState<NotificationEntry[]>([]);
+  const [lastNotificationRead, setLastNotificationRead] = useState(0);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ id: string; text: string } | null>(null);
   const [palette, setPalette] = useState<false | "quick" | "commands">(false);
   const [profileRevision, setProfileRevision] = useState(0);
@@ -291,7 +311,7 @@ export default function App() {
   const [secondQueryDirty, setSecondQueryDirty] = useState(false);
   const queriesDirty = firstQueryDirty || secondQueryDirty;
   const editorDirty = firstFileDirty || secondFileDirty || previewDirty;
-  const activeWork = openTabs.some(tab => tab.kind === "tool" ? tab.status !== "disconnected" : tab.status === "connected") ||
+  const activeWork = taskActivity || ftpActivity || openTabs.some(tab => tab.kind === "tool" ? tab.status !== "disconnected" : tab.status === "connected") ||
     transfers.some(t => ["running", "queued", "conflict"].includes(t.status));
   const needsCloseConfirmation = useRef(false);
   needsCloseConfirmation.current = activeWork || editorDirty || queriesDirty;
@@ -439,6 +459,7 @@ export default function App() {
   const displayedSession = sessionWorkspace && activeSession?.status === "connected" ? activeSession : undefined;
   const notify = useCallback((text: string, error = false) => {
     const id = uid();
+    setNotifications(items => appendNotification(items, {id,text,error,timestamp:Date.now()}));
     if (!error) {
       setStatusMessage({ id, text });
       window.setTimeout(() => setStatusMessage((current) => current?.id === id ? null : current), 5000);
@@ -1158,7 +1179,7 @@ export default function App() {
         if (!e.repeat) setView(view === "Terminal" ? "Files" : "Terminal");
         return;
       }
-      if (!Object.values(shortcutKeys).includes(k) || (k === shortcutKeys.close && !activeOpenTab)) return;
+      if (![shortcutKeys.palette, shortcutKeys.quick, shortcutKeys.close, shortcutKeys.search].includes(k) || (k === shortcutKeys.close && !activeOpenTab)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
@@ -1211,7 +1232,7 @@ export default function App() {
       <Trash2 size={15}/>Delete workspace</DropdownMenu.Item>}
   </>;
   const windowFullscreen = useWindowFullscreen(notify);
-  const focusableTools = ["Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Database", "Local shell", "VNC"];
+  const focusableTools = ["Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Database", "Local shell", "VNC", "Operations", "Network Toolkit", "Certificates", "API Client", "FTP / FTPS"];
   const [focusedTools, setFocusedTools] = useState<string[]>(() => {
     try {
       const value: unknown = JSON.parse(localStorage.getItem("vexssh.focused-tools.v1") || "[]");
@@ -1329,6 +1350,11 @@ export default function App() {
     { id: "local-shell", name: "Open local shell", group: "Actions", detail: "PowerShell, Command Prompt or WSL", run: () => setView("Local shell") },
     { id: "serial", name: "Open serial console", group: "Actions", detail: "Connect to a COM port", run: () => setView("Serial") },
     { id: "rdp", name: "Open Remote Desktop", group: "Actions", detail: "Connect to a Windows desktop over RDP", run: () => setView("Remote Desktop") },
+    { id: "network-toolkit", name: "Open Network Toolkit", group: "Actions", detail: "Ping, traceroute, DNS and port checks", run: () => setView("Network Toolkit") },
+    { id: "certificates", name: "Open Certificate Manager", group: "Actions", detail: "Inspect TLS certificate details", run: () => setView("Certificates") },
+    { id: "api-client", name: "Open API Client", group: "Actions", detail: "Send an HTTP request", run: () => setView("API Client") },
+    { id: "operations", name: "Open Operations", group: "Actions", detail: "Containers, scheduled tasks, multi-execution and jump hosts", run: () => setView("Operations") },
+    { id: "ftp", name: "Open FTP / FTPS", group: "Actions", detail: "Browse and transfer FTP files", run: () => setView("FTP / FTPS") },
     {
       id: "files",
       name: "Open SFTP file manager",
@@ -1443,7 +1469,8 @@ export default function App() {
           paletteKey={shortcutKeys.palette} view={view} fullscreen={windowFullscreen.active}
           fullscreenButton={<>{focusableTools.includes(view) && <IconButton label={toolFocus ? "Exit tool focus" : "Focus this tool"} aria-pressed={toolFocus}
             title={toolFocus ? "Exit tool focus" : "Focus this tool"} onMouseDown={e => e.preventDefault()} onClick={toggleToolFocus}><PanelLeftClose size={16}/></IconButton>}
-            {!showSessionStrip && fullscreenButton}</>}
+            {!showSessionStrip && fullscreenButton}
+            <NotificationTrigger unread={notifications.filter(item=>item.timestamp>lastNotificationRead).length} onOpen={()=>{setLastNotificationRead(Date.now());setNotificationsOpen(true);}}/></>}
           sidebarButton={immersive && !showSessionStrip && <Button variant="ghost" ref={drawer.trigger}
             aria-label="Sidebar" aria-controls="workspace-sidebar" aria-expanded={drawer.visible} onClick={drawer.toggle}>
             <PanelLeftOpen size={16}/>
@@ -1550,6 +1577,11 @@ export default function App() {
               { label: "Transfers", icon: ArrowDownUp },
               { label: "Monitoring", icon: Activity },
               { label: "Tunnels", icon: Network },
+              { label: "Operations", icon: Boxes },
+              { label: "Network Toolkit", icon: Globe },
+              { label: "Certificates", icon: Shield },
+              { label: "API Client", icon: Braces },
+              { label: "FTP / FTPS", icon: FolderInput },
             ].map(({ label, icon: Icon }) => (
               <button
                 key={label}
@@ -1759,6 +1791,9 @@ export default function App() {
                       openDatabase={openDatabase} openSerial={openSerial}
                       notify={notify}
                       editRequest={newHost}
+                      editHostId={editHostId}
+                      onEditHostConsumed={()=>setEditHostId(undefined)}
+                      dashboardWidgets={<DashboardWidgets sessions={sessions.filter(s=>config.hosts.some(h=>h.id===s.hostId && h.workspaceId===workspace))} onMonitoring={id=>{setActive(id);setView("Monitoring");}}/>}
                       onEditRequestConsumed={() => setNewHost(0)}
                       transfers={transfers}
                       onOpenTransfers={openAllTransfers}
@@ -1879,6 +1914,15 @@ export default function App() {
                   {view === "Tunnels" && (
                     <Tunnels sessions={sessions} savedRules={config.hosts.find(host => host.id === activeSession?.hostId)?.savedForwards} session={activeSession?.status === "connected" ? activeSession : undefined} notify={notify} />
                   )}
+                  {["Network Toolkit","Certificates","API Client"].includes(view) && <NetworkTools key={view}
+                    mode={view === "Certificates" ? "certificates" : view === "API Client" ? "api" : "network"}
+                    hosts={config.hosts.filter(h=>h.workspaceId===workspace)}/>}
+                  {(operationsVisited || view === "Operations") && <OperationsTools sessions={sessions} config={config} workspace={workspace}
+                    visible={view === "Operations"} notify={notify} onTaskActivity={setTaskActivity}
+                    onEditHost={host=>{setEditHostId(host.id);setView("Hosts");}}/>}
+                  {(ftpVisited || view === "FTP / FTPS") && <div hidden={view !== "FTP / FTPS"} className="utility-dock">
+                    <FtpWorkspace notify={notify} onActivity={setFtpActivity}/>
+                  </div>}
                 </SessionTabPublisher.Provider>
               )}
             </Suspense>
@@ -1907,6 +1951,7 @@ export default function App() {
             <span>VEXSSH {appVersion}</span>
           </footer>
         </div>
+        <NotificationCenter open={notificationsOpen} entries={notifications} onClose={()=>{setNotificationsOpen(false);setLastNotificationRead(Date.now());}} onClear={()=>{setNotifications([]);setLastNotificationRead(Date.now());}}/>
         <CommandPalette
           open={!!palette}
           quick={palette === "quick"}
@@ -2155,7 +2200,7 @@ export default function App() {
       description={[
         editorDirty && "Unsaved file edits will be discarded.",
         queriesDirty && "Unsaved query edits will be discarded.",
-        activeWork && "Active terminals, desktops or transfers will be interrupted.",
+        activeWork && "Active terminals, desktops, scheduled tasks or transfers will be interrupted.",
       ].filter(Boolean).join(" ")}
       confirmLabel="Close application"
       onClose={() => setCloseApp(false)}

@@ -1555,7 +1555,7 @@ export function SettingsView({
               <p>Version {appVersion} · Desktop SSH workspace</p>
             </>
           )}
-          {tab === "Updates" && <UpdatesPanel />}
+          {tab === "Updates" && <UpdatesPanel notify={notify}/>}
         </div>
       </div>
       <Modal

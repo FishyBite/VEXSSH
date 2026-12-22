@@ -4,11 +4,14 @@ mod database;
 mod diagnostics;
 mod file_checksum;
 mod files;
+mod ftp;
 mod host_check;
 #[cfg(windows)]
 mod local_shell;
 mod log_tail;
 mod monitor;
+mod network_tools;
+mod operations;
 mod profile_exchange;
 mod profile_paths;
 mod rdp;
@@ -55,6 +58,11 @@ pub fn dispatch(
         }
         action if action.starts_with("vnc_") => vnc::dispatch(app, state, action, &payload),
         "host_check" => host_check::check(state, &payload),
+        "network_probe" | "certificate_inspect" | "api_request" => {
+            network_tools::dispatch(action, &payload)
+        }
+        action if action.starts_with("ops_") => operations::dispatch(state, action, &payload),
+        action if action.starts_with("ftp_") => ftp::dispatch(action, &payload),
         action if action.starts_with("rdp_") => rdp::dispatch(app, action, payload),
         action if action.starts_with("serial_") => serial::dispatch(app, action, payload),
         "clipboard_read_text" => clipboard::read_text().map(Value::String),

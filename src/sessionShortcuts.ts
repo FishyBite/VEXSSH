@@ -17,10 +17,13 @@ export const shortcutDefaults = {
   quick: ["Quick connect / new terminal", "T"],
   close: ["Close active session tab", "W"],
   search: ["Search terminal output", "F"],
+  split: ["Toggle side-by-side split", "D"],
+  composer: ["Show / hide command bar", "J"],
+  broadcast: ["Choose broadcast targets", "B"],
 } as const;
 export type ShortcutAction = keyof typeof shortcutDefaults;
 export type ShortcutMap = Partial<Record<ShortcutAction, string>>;
-export const shortcutChoices = ["P", "T", "W", "F", "G", "I", "L", "M", "N", "O", "R", "U", "Z"] as const;
+export const shortcutChoices = ["P", "T", "W", "F", "G", "I", "L", "M", "N", "O", "R", "U", "Z", "D", "J", "B"] as const;
 export function bindingKeys(saved?: ShortcutMap): Record<ShortcutAction, string> {
   const actions = Object.keys(shortcutDefaults) as ShortcutAction[];
   const keys = actions.map(action => saved?.[action] ?? shortcutDefaults[action][1]);

@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { numberSessionTabs, quoteRemotePath } from "./terminalCommands";
+import { commandSuggestions, numberSessionTabs, quoteRemotePath } from "./terminalCommands";
 import type { Session, Host } from "./types";
 
 const hosts = [{ id: "h", name: "OpenShift" }] as Host[];
+it("suggests recent commands with prefix matches first and no duplicates", () => {
+  expect(commandSuggestions("echo", [], ["sudo echo a","echo b","echo b","echo c","ls"], "h")
+    .map(item => item.command)).toEqual(["echo b","echo c","sudo echo a"]);
+});
 const tab = (id: string, name = "OpenShift") =>
   ({ id, name, hostId: "h" }) as Session;
 describe("persistent tab labels", () => {

@@ -94,7 +94,8 @@ export function commandSuggestions(
       source: "Snippet" as const,
     })),
     ...history
-      .filter((command) => command.toLowerCase().includes(query))
+      .filter((command) => command.trim() && command.toLowerCase().includes(query))
+      .sort((a,b) => Number(b.trimStart().toLowerCase().startsWith(query)) - Number(a.trimStart().toLowerCase().startsWith(query)))
       .map((command) => ({ name: "", command, source: "History" as const })),
   ];
   const unique = new Map<string, CommandSuggestion>();

@@ -112,7 +112,8 @@ try {
     content: built.outputFiles.find((f) => f.path.endsWith(".js")).text,
   });
   const second = page.getByRole("tab", { name: "OpenShift · 2", exact: true });
-  await expect(second).toHaveAttribute("title", /core@server\.invalid/);
+  await second.hover();
+  await expect(page.locator(".session-tab-preview")).toContainText("core@server.invalid");
   const firstPane = page.locator('.terminal-pane[data-session-id="a"]');
   await expect(firstPane.locator(".xterm-screen")).toBeVisible();
   const lostGpu = await firstPane.evaluate(pane => {

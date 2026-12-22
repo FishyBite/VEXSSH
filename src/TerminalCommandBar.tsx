@@ -3,6 +3,7 @@ import { request } from "./api";
 import { commandSuggestions, type CommandSuggestion } from "./terminalCommands";
 import { message, type Session, type Snippet } from "./types";
 import { Button } from "./ui";
+import { History } from "lucide-react";
 
 export function TerminalCommandBar({
   session,
@@ -45,6 +46,7 @@ export function TerminalCommandBar({
   const selected = Math.min(highlight, choices.length - 1);
   const unresolved = /\{\{[^{}]*\}\}/.test(command);
   const disabled = session.status !== "connected";
+  const hasHistory = history.length > 0 || Boolean(reportedHistory?.().length);
   function insert(choice: CommandSuggestion) {
     setCommand(choice.command);
     setShowMatches(false);
@@ -108,11 +110,14 @@ export function TerminalCommandBar({
           aria-describedby={unresolved ? commandId + "-hint" : undefined}
           rows={Math.min(5, command.split("\n").length)}
           value={command}
-          placeholder="Type a command or find a snippet…"
+          placeholder="Type a command or find a snippet/history…"
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
           onBlur={() => setShowMatches(false)}
+          onFocus={() => {
+            if (command.trim() || hasHistory) setShowMatches(true);
+          }}
           onChange={(event) => {
             setCommand(event.target.value);
             setHighlight(0);
@@ -180,6 +185,12 @@ export function TerminalCommandBar({
           </div>
         )}
       </div>
+      <Button type="button" disabled={disabled} title="Show command suggestions"
+        aria-label="Command history suggestions" aria-expanded={choices.length > 0}
+        onPointerDown={event => event.preventDefault()} onClick={() => {
+          setHighlight(0);
+          input.current?.focus(); setShowMatches(true);
+        }}><History size={15}/></Button>
       <Button
         type="submit"
         disabled={disabled || !command.trim() || unresolved || sending}

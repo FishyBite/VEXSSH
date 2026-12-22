@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Cable, Database, Files, FolderOpen, Monitor, Pencil, Play, Plus, Server, TerminalSquare, Trash2 } from "lucide-react";
+import { Cable, Copy, Database, Files, FolderOpen, Monitor, Pencil, Play, Plus, Server, TerminalSquare, Trash2 } from "lucide-react";
 import { editLibrary, useLibraryList } from "./configLibraries";
-import { message, uid } from "./types";
+import { message, uid, type Session } from "./types";
 import { Button, Confirm, ErrorBox, Field, IconButton, Modal } from "./ui";
 import { kindLabel, projectKey, targetKey, type ProjectItem, type ProjectTarget, type WorkspaceProject } from "./workspaceProjects";
 import "./workspace-launchpad.css";
@@ -22,8 +22,8 @@ export function MachineCards({ targets, search, launch }: { targets:ProjectTarge
     </article>)}{!machines.size && <p>No matching machines.</p>}</div>;
 }
 
-export function WorkspaceLaunchpad({ workspace, targets, launch, notify }: {
-  workspace:string; targets:ProjectTarget[]; launch:(items:ProjectItem[], name:string)=>void; notify:(text:string,error?:boolean)=>void;
+export function WorkspaceLaunchpad({ workspace, targets, sessions, launch, notify }: {
+  workspace:string; targets:ProjectTarget[]; sessions:Session[]; launch:(items:ProjectItem[], name:string)=>void; notify:(text:string,error?:boolean)=>void;
 }) {
   const key = projectKey(workspace);
   const projects = useLibraryList<WorkspaceProject>(key);
@@ -33,6 +33,8 @@ export function WorkspaceLaunchpad({ workspace, targets, launch, notify }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const options = new Map(targets.map(t => [targetKey(t), t]));
+  const currentConnections = [...new Set(sessions.filter(s => s.status === "connected" && options.has("ssh:" + s.hostId)).map(s => s.hostId))]
+    .slice(0,24).map(profile => ({kind:"ssh" as const, profile}));
   return <><Button onClick={() => {setOpen(true);setError("");}}><FolderOpen size={15}/>Projects</Button>
     <Modal open={open && !removing} title={editing ? "Edit launch set" : "Workspace projects"} onOpenChange={value => {
       if (!value && !busy) {setOpen(false);setEditing(null);}
@@ -56,12 +58,18 @@ export function WorkspaceLaunchpad({ workspace, targets, launch, notify }: {
         <Button type="submit" variant="primary" busy={busy} disabled={!editing.name.trim() || !editing.items.length}>Save launch set</Button></footer></form> :
       <div className="modal-body project-list">
         <Button onClick={() => {setError("");setEditing({id:uid(),name:"",items:[]});}}><Plus size={15}/>New launch set</Button>
+        <Button disabled={!currentConnections.length} onClick={() => {
+          setError("");setEditing({id:uid(),name:"Current SSH sessions",items:currentConnections});
+        }}><TerminalSquare size={15}/>Save current SSH sessions as template</Button>
         {!projects.length && <p>Select connections you want to open together in this workspace.</p>}
         {projects.map(p => {const missing = p.items.some(item => !options.has(targetKey(item))); return <div key={p.id}>
           <span><strong>{p.name}</strong><small>{missing ? "A saved connection is missing. Edit this set to continue." :
             p.items.map(item => options.get(targetKey(item))!.name + " · " + kindLabel[item.kind]).join(", ")}</small></span>
           <IconButton label={"Launch " + p.name} disabled={missing} onClick={() => {setOpen(false);launch(p.items,p.name);}}><Play size={15}/></IconButton>
           <IconButton label={"Edit " + p.name} onClick={() => {setError("");setEditing({...p,items:p.items.filter(t => options.has(targetKey(t)))});}}><Pencil size={15}/></IconButton>
+          <IconButton label={"Duplicate template " + p.name} onClick={() => {
+            setError("");setEditing({id:uid(),name:(p.name.slice(0,55) + " copy"),items:p.items.filter(t => options.has(targetKey(t)))});
+          }}><Copy size={15}/></IconButton>
           <IconButton label={"Delete " + p.name} onClick={() => setRemoving(p)}><Trash2 size={15}/></IconButton>
         </div>;})}
       </div>}

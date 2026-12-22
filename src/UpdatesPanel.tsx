@@ -36,7 +36,7 @@ function ReleaseNotes({ notes }: { notes: string }) {
   </div>;
 }
 
-export function UpdatesPanel() {
+export function UpdatesPanel({notify}: {notify?: (text:string,error?:boolean)=>void}) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -66,10 +66,19 @@ export function UpdatesPanel() {
         }).catch(() => undefined);
         if (controller.current !== run) return;
         const next = await request<UpdateStatus>("updates_download_and_schedule", {tag: info.tag});
-        if (controller.current === run) setStatus(next);
+        if (controller.current === run) {
+          setStatus(next);
+          if (next.pending) notify?.(`VEXSSH ${next.pending.version} update verified and ready to install.`);
+        }
       }
     }
-    catch (e) { if (controller.current === run) setOnlineError(run.signal.aborted ? "GitHub did not respond in time." : message(e)); }
+    catch (e) {
+      if (controller.current === run) {
+        const detail = run.signal.aborted ? "GitHub did not respond in time." : message(e);
+        setOnlineError(detail);
+        notify?.("Update check failed. " + detail, true);
+      }
+    }
     finally { unsubscribe?.(); window.clearTimeout(timer); if (controller.current === run) { controller.current = null; setChecking(false); setDownloading(false); } }
   };
   const [error, setError] = useState("");
@@ -82,7 +91,12 @@ export function UpdatesPanel() {
   }, []);
   const run = async (action: string, payload: Record<string, unknown> = {}) => {
     setBusy(true); setError("");
-    try { setStatus(await request<UpdateStatus>(action, payload)); }
+    try {
+      const next = await request<UpdateStatus>(action, payload);
+      setStatus(next);
+      if (action === "updates_install_on_exit" && next.pending)
+        notify?.(`VEXSSH ${next.pending.version} scheduled for installation.`);
+    }
     catch (error) { setError(message(error)); }
     finally { setBusy(false); }
   };

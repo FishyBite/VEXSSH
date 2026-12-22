@@ -1,6 +1,6 @@
 [package]
 name = "vexssh"
-version = "1.4.2"
+version = "1.5.0"
 edition = "2021"
 description = "VEXSSH desktop SSH workspace"
 
@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 ssh2 = { version = "0.9.6", features = ["vendored-openssl", "openssl-on-win32"] }
 libssh2-sys = "0.3.4"
+openssl = "0.10.82"
 rusqlite = { version = "0.43", features = ["bundled", "hooks", "libsqlite3-sys"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
@@ -40,6 +41,7 @@ serialport = { version = "4", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.4.3"
+schannel = "0.1.30"
 portable-pty = "0.9"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 

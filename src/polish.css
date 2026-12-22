@@ -101,6 +101,26 @@
     color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
 }
 @media (max-width: 1150px) { .quick-connect kbd { display: none; } }
+@media (min-width: 900px) and (max-height: 1000px) {
+  .app-shell.sidebar-collapsed:not(.immersive-session) { --shell-sidebar-width: 100px; }
+  .app-shell.sidebar-collapsed:not(.immersive-session) > .sidebar nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 3px;
+  }
+  .app-shell.sidebar-collapsed:not(.immersive-session) .sidebar nav .nav-section-label {
+    grid-column: 1 / -1;
+    height: 8px;
+    padding: 0;
+    border-bottom: 1px solid var(--chrome-divider);
+  }
+  .app-shell.sidebar-collapsed:not(.immersive-session) .sidebar nav .nav-item {
+    height: 34px;
+    margin: 0;
+    padding: 0;
+  }
+}
 .button { position: relative; }
 .button-content { display: inline-flex; align-items: center; justify-content: center; gap: inherit; min-width: 0; }
 .button[aria-busy="true"] { cursor: progress; }

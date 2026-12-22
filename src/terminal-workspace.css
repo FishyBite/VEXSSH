@@ -703,6 +703,28 @@
 .tab-switch-results .session-tab-name { flex: 1; }
 .tab-switch-results button:is(:hover, :focus-visible), .tab-switch-results button[aria-current="true"] { background: var(--hover); }
 .tab-switch-results p { padding: 4px 8px; color: var(--muted); }
+.session-tree-toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+.session-tree-toolbar select { max-width: 118px; }
+.session-tree-group + .session-tree-group { border-top: 1px solid var(--border); margin-top: 3px; padding-top: 3px; }
+.tab-switch-results .session-tree-heading { color: var(--muted); font-size: 11px; padding: 7px 6px; }
+.session-tree-heading span { flex: 1; }
+.tab-switch-results .session-tree-group > button:not(.session-tree-heading) { padding-left: 22px; }
+.session-tab-preview {
+  width: max-content;
+  max-width: min(320px, 90vw);
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  box-shadow: 0 8px 24px #0003;
+  z-index: 100;
+  pointer-events: none;
+  display: grid;
+  gap: 8px;
+}
+.session-tab-preview > div { display:flex; align-items:center; flex-wrap:wrap; gap:7px; font-size:12px; text-transform:capitalize; }
+.session-tab-preview > code, .session-tab-preview > small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; white-space:normal; }
 .terminal-history, .terminal-group-editor { display: grid; gap: 12px; }
 .terminal-history-results { max-height: min(55vh, 470px); overflow: auto; }
 .terminal-history-results > p { color: var(--muted); font-size: 13px; }

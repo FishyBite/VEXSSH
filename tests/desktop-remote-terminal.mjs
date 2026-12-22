@@ -13,7 +13,8 @@ export async function exerciseRemoteTerminalActions({ page, expect, fixture, nav
   await menu("Documents","Open terminal here");
   const tab = page.getByRole("tab",{name:host.name+" · 2",exact:true});
   await expect(tab).toHaveAttribute("aria-selected","true");
-  await expect(tab).toHaveAttribute("title",new RegExp(host.username+"@"+host.hostname));
+  await tab.hover();
+  await expect(page.locator(".session-tab-preview")).toContainText(host.username+"@"+host.hostname);
   await expect(page.getByRole("tab",{name:host.name+" · 1",exact:true})).toBeVisible();
   const openedId = await page.evaluate(() => [...window.fixture.sessions.keys()][1]);
   assert.ok(openedId && openedId !== sourceId);

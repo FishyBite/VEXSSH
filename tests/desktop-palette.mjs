@@ -67,6 +67,13 @@ if (process.env.VEXSSH_HOST_GROUPS === "1") {
   fixture.state_load.hosts[0].groupId = "ahu-primary";
   fixture.state_load.hosts[1].groupId = "ahu-duplicate";
 }
+if (process.env.VEXSSH_UI_15 === "1") {
+  const workspaceId = fixture.state_load.workspaces[0].id;
+  fixture.state_load.groups = [{id:"fixture-ops",name:"Operations",workspaceId}, {id:"fixture-lab",name:"Lab",workspaceId}];
+  fixture.state_load.hosts[0].groupId = "fixture-ops";
+  fixture.state_load.hosts[1].groupId = "fixture-lab";
+  fixture.state_load.settings.shortcuts = {composer:"N",split:"M",broadcast:"R"};
+}
 if (process.env.VEXSSH_SESSION_TARGETS === "1" || process.env.VEXSSH_MIXED_VIEWS === "1") {
   const [hostA, hostB] = fixture.state_load.hosts;
   Object.assign(hostB, { authMethod: hostA.authMethod, keySource: hostA.keySource, identityFile: hostA.identityFile });
@@ -521,6 +528,26 @@ try {
       }
       try {
         await page.goto(url);
+        if (process.env.VEXSSH_OPERATIONS === "1") {
+          const {exerciseOperations}=await import("./desktop-operations.mjs");
+          reports.push(await exerciseOperations({page,expect,nav,fixture}));
+          assert.deepEqual(errors,[]); assert.deepEqual(consoleErrors,[]); continue;
+        }
+        if (process.env.VEXSSH_NETWORK_15 === "1") {
+          const {exerciseNetwork15}=await import("./desktop-network-15.mjs");
+          reports.push(await exerciseNetwork15({page,expect,nav,fixture}));
+          assert.deepEqual(errors,[]); assert.deepEqual(consoleErrors,[]); continue;
+        }
+        if (process.env.VEXSSH_UTILITY_15 === "1") {
+          const {exerciseUtility15}=await import("./desktop-utility-15.mjs");
+          reports.push(await exerciseUtility15({page,expect,nav,fixture}));
+          assert.deepEqual(errors,[]); assert.deepEqual(consoleErrors,[]); continue;
+        }
+        if (process.env.VEXSSH_UI_15 === "1") {
+          const {exerciseUi15}=await import("./desktop-ui-15.mjs");
+          reports.push(await exerciseUi15({page, expect, nav, fixture, paletteAction}));
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); continue;
+        }
         if (process.env.VEXSSH_PROJECTS === "1") {
           const {exerciseProjects}=await import("./desktop-projects.mjs");
           reports.push(await exerciseProjects({page,expect,nav}));
