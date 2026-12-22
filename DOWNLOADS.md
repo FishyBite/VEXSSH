@@ -4,7 +4,32 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.4.2 · Latest download
+## 1.5.0 · Latest download
+
+22 December 2026
+
+**Network and server tools**
+
+- Network Toolkit includes DNS lookup, ping, traceroute and bounded TCP port checks.
+- Certificate Manager displays the TLS certificate chain, expiry dates, fingerprints, subject names and verification result.
+- API Client sends HTTP requests with custom headers and body, and displays the status, timing, response headers and formatted response.
+- Operations lists Docker containers and Kubernetes pods, services and deployments through a connected SSH session. Read logs, describe resources and review supported restart, start or stop actions before running them.
+- Run a command on selected connected SSH sessions and inspect each result. Schedule a command or remote archive while VEXSSH and its original SSH session remain open.
+- Review SSH jump routes and edit the underlying host profile.
+- Browse FTP and FTPS directories, and upload or download individual files using Windows curl. FTPS checks server identity; plain FTP requires explicit acknowledgement.
+
+**Workspace**
+
+- Hover over a session tab to preview its connection details. Search a session tree and filter by status.
+- Drag saved SSH hosts between groups. Capture current SSH hosts as workspace templates or duplicate saved projects.
+- Remap split, command bar and broadcast shortcuts. Insert suggestions from command history.
+- View live CPU, memory, disk and connection details for a connected server on Hosts.
+- Review connection, transfer and operation notifications during the current app session.
+- Compact sidebar uses a two-column icon rail on suitable displays.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.0/VEXSSH-1.5.0-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.0/VEXSSH-1.5.0-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.0/VEXSSH-1.5.0-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.0/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.0)
+
+## 1.4.2
 
 22 December 2026
 
