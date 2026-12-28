@@ -4,7 +4,17 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.5.0 · Latest download
+## 1.5.1 · Latest download
+
+28 December 2026
+
+**Fixed**
+
+- Transfer history fills the workspace when session tabs are open, including at narrow window sizes. The page opens at the top when navigating back to Transfers.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.1/VEXSSH-1.5.1-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.1/VEXSSH-1.5.1-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.1/VEXSSH-1.5.1-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.5.1/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.1)
+
+## 1.5.0
 
 22 December 2026
 
