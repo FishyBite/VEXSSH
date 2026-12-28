@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-28
+
+### Fixed
+
+- Transfer history fills the workspace when session tabs are open, including at narrow window sizes. The page opens at the top when navigating back to Transfers.
+
 ## [1.5.0] - 2026-12-22
 
 ### Network and server tools
@@ -168,7 +174,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.1
 [1.5.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.0
 [1.4.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.2
 [1.4.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.0

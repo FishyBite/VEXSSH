@@ -26,6 +26,21 @@ const fixture = JSON.parse(
   ),
 );
 if (process.env.VEXSSH_TERMINAL_CLIPBOARD === "1") delete fixture.state_load.settings.copyOnSelect;
+if (process.env.VEXSSH_TRANSFER_LAYOUT === "1") {
+  const [first,second]=fixture.state_load.hosts;
+  second.authMethod=first.authMethod;
+  second.keySource=first.keySource;
+  second.identityFile=first.identityFile;
+  fixture.state_load.settings.sidebarCollapsed=false;
+  const now=Math.floor(Date.now()/1000);
+  fixture.transfer_list=Array.from({length:36},(_,index)=>({
+    id:"transfer-layout-"+index,sessionId:first.id, direction:index===0?"relay":"download",protocol:"sftp",
+    source:"/fixture/"+"long-file-name-".repeat(12)+index+".zip",
+    destination:"/destination/"+"folder-".repeat(15)+"file.zip",status:index===0?"running":index>31?"failed":"completed",
+    totalBytes:1000000,transferredBytes:index===0?150000:1000000,speedBytesPerSecond:14000,
+    etaSeconds:index===0?60:null,startedAt:now-index*86400,finishedAt:index===0?null:now-index*86400+20
+  }));
+}
 if (process.env.VEXSSH_RDP_AND_FILES === "1") {
   fixture.state_load.workspaces.push({id:"rdp-other",name:"Other workspace"});
   fixture.state_load.settings.sidebarCollapsed = false;
@@ -528,6 +543,11 @@ try {
       }
       try {
         await page.goto(url);
+        if(process.env.VEXSSH_TRANSFER_LAYOUT==="1") {
+          const {exerciseTransferLayout}=await import("./desktop-transfer-layout.mjs");
+          reports.push(await exerciseTransferLayout({page,expect,nav,fixture}));
+          assert.deepEqual(errors,[]); assert.deepEqual(consoleErrors,[]); continue;
+        }
         if (process.env.VEXSSH_OPERATIONS === "1") {
           const {exerciseOperations}=await import("./desktop-operations.mjs");
           reports.push(await exerciseOperations({page,expect,nav,fixture}));

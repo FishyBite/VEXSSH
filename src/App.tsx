@@ -177,6 +177,12 @@ export default function App() {
   const [workspace, setWorkspace] = useState("default");
   const [pendingWorkspace, setPendingWorkspace] = useState<{id: string; view?: string} | null>(null);
   const [view, setView] = useState("Hosts");
+  const workspaceScroll = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (view === "Transfers" && workspaceScroll.current) {
+      workspaceScroll.current.scrollTop = 0;
+    }
+  }, [view]);
   const [operationsVisited, setOperationsVisited] = useState(false);
   const [taskActivity, setTaskActivity] = useState(false);
   const [ftpVisited, setFtpVisited] = useState(false);
@@ -1681,7 +1687,7 @@ export default function App() {
               </span>
             </div>
           )}
-          <main id="workspace" className={`workspace${showSessionStrip ? " with-session-tabs" : ""}`}>
+          <main id="workspace" ref={workspaceScroll} className={`workspace${showSessionStrip ? " with-session-tabs" : ""}`}>
             <Suspense
               fallback={
                 <div className="loading-block" role="status">

@@ -1,10 +1,16 @@
 .transfers-page {
+  width: 100%;
+  min-width: 0;
   container: transfers / inline-size;
   --transfer-edge: color-mix(in srgb, var(--text) 6%, var(--card));
   --transfer-blue: color-mix(in srgb, var(--accent-text) 78%, #559eff);
   --transfer-cyan: color-mix(in srgb, var(--accent-text) 56%, #22baca);
   --transfer-success: var(--success);
   --transfer-failed: var(--error);
+}
+.workspace.with-session-tabs > .transfers-page {
+  flex: 1 0 auto;
+  min-height: 0;
 }
 :root[data-theme="dark"] .transfers-page { --transfer-success: #34d399; --transfer-failed: #fb7185; }
 .transfers-page .page-header { margin-bottom: 24px; }
