@@ -1,6 +1,6 @@
 {
-  "tag_name": "v1.5.1",
+  "tag_name": "v1.6.0",
   "draft": false,
   "prerelease": false,
-  "body": "**Fixed**\n\n- Transfer history fills the workspace when session tabs are open, including at narrow window sizes. The page opens at the top when navigating back to Transfers."
+  "body": "**Hosts**\n\n- Compact cards give the address and username separate lines. Saved groups appear automatically, with numbered hosts sorted in natural order. Use Saved order to return to your original sequence.\n- Collapse groups to keep busy workspaces readable. Search still finds hosts in collapsed groups. Clearing the search restores the groups you had open.\n- Open favorite and recent SSH hosts from the shortcuts above the cards. Use View to choose Cards, List or Machines and decide which details and dashboard sections to show.\n- Find Projects, Import SSH config and New group in the actions menu beside New host.\n\n**Appearance and navigation**\n\n- Preview eight window control styles in Settings → Appearance. Windows remains the default. macOS moves the controls to the left.\n- Try Harbor, Orchid, Linen and Glacier in the workspace or terminal. Choose Compact, Comfortable or Spacious spacing independently of the color theme.\n- Pin sidebar items and collapse Workspace, Connections and Tools. VEXSSH remembers these choices per workspace.\n- The expanded SSH terminal hides its toolbar while you type. Press Ctrl+Shift+K to reach the controls, or pin them to keep them visible."
 }

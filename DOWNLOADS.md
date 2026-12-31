@@ -4,7 +4,27 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.5.1 · Latest download
+## 1.6.0 · Latest download
+
+31 December 2026
+
+**Hosts**
+
+- Compact cards give the address and username separate lines. Saved groups appear automatically, with numbered hosts sorted in natural order. Use Saved order to return to your original sequence.
+- Collapse groups to keep busy workspaces readable. Search still finds hosts in collapsed groups. Clearing the search restores the groups you had open.
+- Open favorite and recent SSH hosts from the shortcuts above the cards. Use View to choose Cards, List or Machines and decide which details and dashboard sections to show.
+- Find Projects, Import SSH config and New group in the actions menu beside New host.
+
+**Appearance and navigation**
+
+- Preview eight window control styles in Settings → Appearance. Windows remains the default. macOS moves the controls to the left.
+- Try Harbor, Orchid, Linen and Glacier in the workspace or terminal. Choose Compact, Comfortable or Spacious spacing independently of the color theme.
+- Pin sidebar items and collapse Workspace, Connections and Tools. VEXSSH remembers these choices per workspace.
+- The expanded SSH terminal hides its toolbar while you type. Press Ctrl+Shift+K to reach the controls, or pin them to keep them visible.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.0/VEXSSH-1.6.0-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.0/VEXSSH-1.6.0-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.0/VEXSSH-1.6.0-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.0/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.0)
+
+## 1.5.1
 
 28 December 2026
 
