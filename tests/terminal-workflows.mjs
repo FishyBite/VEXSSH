@@ -14,6 +14,7 @@ const built = await build({
     import React, {useState} from 'react';
     import {createRoot} from 'react-dom/client';
     import {TerminalWorkspace} from './src/TerminalWorkspace';
+    import {useOpenSessionTabs} from './src/openSessionTabs';
     import {defaultTerminalLayout} from './src/terminalLayout';
     import {numberSessionTabs} from './src/terminalCommands';
     import {emptyConfig} from './src/types';
@@ -43,7 +44,9 @@ const built = await build({
       fixture.useFolder=(id,path)=>{setActive(id);setVisible(true);setAction({kind:'useFolder',sessionId:id,id:Date.now(),data:path});};
       fixture.drawerFolder=(id,path)=>{setAction({kind:'useFolder',sessionId:id,id:Date.now(),data:path,drawerSignal:new AbortController().signal});};
       fixture.sendInactive=(id,path)=>setAction({kind:'insertPath',sessionId:id,id:Date.now(),data:path});
+      const {tabs,move}=useOpenSessionTabs(sessions);
       return <TerminalWorkspace key={mount} sessions={sessions} active={active} setActive={setActive} config={config} layout={layout} setLayout={setLayout}
+        tabs={tabs} activeTab={active} onSelectTab={setActive} allSessions={sessions} showSessionStrip={visible} onReorder={move}
         transfers={[]} openPaneView={()=>{}} onPreviewDirtyChange={()=>{}} onUpdateSession={(id,patch)=>setSessions(items=>items.map(s=>s.id===id?{...s,...patch}:s))}
         visible={visible} action={action} onTerminalActionConsumed={a=>setAction(v=>v===a?undefined:v)}
         notify={text=>fixture.notices.push(text)} rename={(id,name)=>setSessions(items=>items.map(s=>s.id===id?{...s,name}:s))}/>;
@@ -139,14 +142,27 @@ try {
   await command.press("Tab");
   await expect(command).toHaveValue("oc get pods");
   const writes = () => page.evaluate(() => window.fixture.writes);
+  const production = page.getByRole("dialog", { name: "Send command to production?" });
+  const approve = () => production.getByRole("button", { name: "Send to production", exact: true }).click();
   assert.deepEqual(await writes(), []);
   await command.press("Enter");
+  await expect(production).toContainText("oc get pods");
+  assert.deepEqual(await writes(), []);
+  await production.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(command).toBeFocused();
+  await expect(command).toHaveValue("oc get pods");
+  assert.deepEqual(await writes(), []);
+  await command.press("Enter");
+  await approve();
   await expect
     .poll(writes)
     .toEqual([{ sessionId: "b", data: "oc get pods\r" }]);
   await command.fill("Namespace");
   await command.press("Tab");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await command.press("Enter");
+  if (await production.isVisible()) await approve();
+  await expect(command).toHaveValue("oc get pods -n {{namespace}}");
   await expect(
     page.getByText("Fill in the snippet variables before sending."),
   ).toBeVisible();
@@ -155,6 +171,7 @@ try {
   await command.press("Tab");
   await expect(command).toHaveValue("pwd\nid");
   await command.press("Enter");
+  await approve();
   await expect
     .poll(async () => (await writes()).at(-1)?.data)
     .toBe("pwd\nid\r");
