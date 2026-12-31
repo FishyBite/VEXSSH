@@ -63,7 +63,7 @@ export function DashboardWidgets({sessions, onMonitoring}: {sessions:Session[]; 
     </header>
     <ErrorBox error={error?.id === id ? error.text : ""}/>
     <div className="metric-widget-grid">
-      <div className="metric-widget"><Server size={18}/><div><small>Server</small><strong>{metrics?.hostname || session.name}</strong><small>{metrics?.os || "Connected"}</small></div></div>
+      <div className="metric-widget"><Server size={18}/><div><small>Server</small><strong title={metrics?.hostname || session.name}>{metrics?.hostname || session.name}</strong><small>{metrics?.os || "Connected"}</small></div></div>
       {cards.map(({name,icon:Icon,percent,detail})=><div key={name} className="metric-widget"><Icon size={18}/><div>
         <small>{name}</small><strong>{percent == null || !Number.isFinite(percent) ? "—" : percent.toFixed(1)+"%"}</strong>
         <progress value={percent ?? 0} max={100} aria-label={name+" utilization"}/><small>{detail}</small>

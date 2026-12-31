@@ -5,14 +5,20 @@ export async function exerciseWindowScroll({page, expect, nav}) {
   const history = main.getByRole("button", {name:"View history",exact:true});
   const rail = page.getByRole("navigation",{name:"Main navigation"});
   const workspaceItems = ["Hosts", "Favorites", "Recent", "Groups", "SSH keys", "Snippets"];
-  const toolItems = ["Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Transfers", "Monitoring", "Tunnels"];
+  const toolItems = ["Terminal", "Files", "Transfers", "Local shell", "Serial", "Remote Desktop", "VNC", "Databases",
+    "Monitoring", "Tunnels", "Operations", "Network Toolkit", "Certificates", "API Client", "FTP / FTPS"];
   async function checkSidebarOrder() {
     const items = [...workspaceItems, ...toolItems];
-    const buttons = rail.getByRole("button");
+    const buttons = rail.locator(".nav-item");
     await expect(buttons).toHaveCount(items.length);
     await nav(items[0]).focus();
     for (const [index, label] of items.entries()) {
-      if (index) await page.keyboard.press("Tab");
+      if (index) {
+        await page.keyboard.press("Tab");
+        // Expanded navigation has a pin button per entry and folding controls between groups.
+        if (await rail.locator(".nav-pin:focus").count()) await page.keyboard.press("Tab");
+        if (await rail.locator(".nav-section-label:focus").count()) await page.keyboard.press("Tab");
+      }
       await expect(buttons.nth(index)).toHaveAccessibleName(label);
       await expect(buttons.nth(index)).toBeFocused();
     }
@@ -64,7 +70,7 @@ export async function exerciseWindowScroll({page, expect, nav}) {
     await page.mouse.move(navBounds.x+navBounds.width/2,navBounds.y+navBounds.height/2);
     await page.mouse.wheel(0,12000);
     await page.mouse.wheel(0,12000);
-    await expect(rail.getByRole("button",{name:"Tunnels",exact:true})).toBeInViewport();
+    await expect(rail.getByRole("button",{name:"FTP / FTPS",exact:true})).toBeInViewport();
     assert.equal(await main.evaluate(el => el.scrollTop), atBottom);
     await checkChrome();
     await main.getByRole("textbox",{name:"Search hosts"}).focus();
@@ -79,7 +85,8 @@ export async function exerciseWindowScroll({page, expect, nav}) {
   await page.emulateMedia({reducedMotion:"reduce"});
   await nav("Expand sidebar").click();
   await expect(nav("Collapse sidebar")).toBeVisible();
-  await expect(rail.locator(".nav-section-label")).toHaveText(["Workspace", "Tools"]);
+  await expect(rail.locator(".nav-section-label")).toHaveText(["Workspace", "Connections", "Tools"]);
+  await nav("Tools section").click();
   await checkSidebarOrder();
   await checkChrome();
   await history.click();

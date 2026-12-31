@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type DragEvent, type ReactElement, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import {
-  List, LayoutGrid,
+  Folder, MoreHorizontal, X,
   Server,
   Cable,
   Database,
@@ -15,8 +15,6 @@ import {
   FolderPlus,
   FolderTree as FolderTreeIcon,
   CheckSquare,
-  LockKeyhole,
-  KeyRound,
   ChevronDown,
   Download,
   Upload,
@@ -53,6 +51,8 @@ import "./host-filter.css";
 import { applyHostChanges, type HostChange } from "./hostChanges";
 import { useHostActivity } from "./hostActivity";
 import { groupNameKey } from "./hostGroups";
+import { hostLayoutKey, hostSortNames, showSections, toggleGroup, type HostSort } from "./hostLayout";
+import { HostFilters, HostShortcuts, HostViewOptions, useHostLayout } from "./HostDisplay";
 type Props = {
   config: Config;
   workspace: string;
@@ -75,7 +75,11 @@ type Props = {
   editHostId?: string;
   onEditHostConsumed?: () => void;
 };
-export function Hosts({
+export function Hosts(props: Props) {
+  return <HostPage key={hostLayoutKey(props.workspace, props.view)} {...props}/>;
+}
+
+function HostPage({
   config,
   workspace,
   sessions,
@@ -101,10 +105,16 @@ export function Hosts({
   const [environmentFilter, setEnvironmentFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [machines, setMachines] = useState(false);
-  const [sort, setSort] = useState("saved");
-  const [grouped, setGrouped] = useState(false);
+  const {layout, changeLayout} = useHostLayout(workspace, view);
+  const [more, setMore] = useState(false);
+  const moreId = useId();
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const moreActions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (more) moreActions.current?.querySelector("button")?.focus();
+  }, [more]);
   const activity = new Map(useHostActivity(workspace).map(entry => [entry.id, entry.at]));
-  const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  const [filteredClosed, setFilteredClosed] = useState<string[]>([]);
   const [editor, setEditor] = useState<Host | null | undefined>(undefined);
   const [checking, setChecking] = useState<DiagnosticHost|null>(null);
   const [deleting, setDeleting] = useState<Host | null>(null);
@@ -139,11 +149,7 @@ export function Hosts({
   const editButton = (name: string, edit: () => void) =>
     <IconButton label={`Edit ${name}`} onClick={edit}><Pencil size={14}/></IconButton>;
   const [bulkDelete, setBulkDelete] = useState(false);
-  useEffect(() => {
-    setGroup(""); setMachines(false);
-    setEnvironmentFilter(""); setTagFilter(""); setClosedGroups([]);
-    setSelected([]); setBulkAction(null);
-  }, [workspace, view]);
+  useEffect(() => { setFilteredClosed([]); }, [search, group, tagFilter, environmentFilter]);
   useEffect(() => {
     if (editRequest > 0) {
       setEditor(null);
@@ -167,16 +173,29 @@ export function Hosts({
         (b.lastConnected || "").localeCompare(a.lastConnected || ""),
       );
   const query = search.trim().toLowerCase();
+  const groups = config.groups.filter((g) => g.workspaceId === workspace);
+  const grouped = showSections(layout, view, groups.length);
+  const filterCount = [group, environmentFilter, tagFilter].filter(Boolean).length;
+  const filtering = Boolean(query || filterCount);
+  const closedGroups = filtering ? filteredClosed : layout.closed;
+  function toggleSection(id: string) {
+    const closed = toggleGroup(closedGroups, id);
+    if (filtering) setFilteredClosed(closed);
+    else changeLayout({closed});
+  }
+  function clearFilters() {
+    setGroup(""); setEnvironmentFilter(""); setTagFilter("");
+  }
+  const groupNames = new Map(groups.map(g => [g.id, g.name]));
   const matches = (...fields: string[]) => fields.join(" ").toLowerCase().includes(query);
   hosts = hosts.filter(
     (h) =>
-      matches(h.name, serverAddress(h.username, h.hostname, h.port), "SSH", ...h.tags) &&
+      matches(h.name, serverAddress(h.username, h.hostname, h.port), "SSH", groupNames.get(h.groupId || "") || "", ...h.tags) &&
       (!group || h.groupId === group) && (!environmentFilter || h.environmentLabel === environmentFilter) &&
       (!tagFilter || h.tags.includes(tagFilter)),
   );
   const visibleIds = new Set(hosts.map(h => h.id));
   const selected = selectedIds.filter(id => visibleIds.has(id));
-  const groups = config.groups.filter((g) => g.workspaceId === workspace);
   function startHostDrag(event: DragEvent<HTMLElement>, host: Host) {
     if (groupDropBusy.current || (event.target instanceof Element && event.target.closest("input, [role=menu], .connection-card-menu, .host-quick-actions, .host-list-actions"))) {
       event.preventDefault();
@@ -280,7 +299,8 @@ export function Hosts({
   return (
     <section className="page hosts-page">
       <PageHeader
-        title={
+        title={<>
+          {
           view === "Hosts"
             ? "Your hosts"
             : view === "Groups"
@@ -288,16 +308,13 @@ export function Hosts({
               : view === "Recent"
                 ? "Recent connections"
                 : view
-        }
+          }
+          <span className="host-count" aria-hidden="true">{hostCount}</span>
+        </>}
       >
-        {view === "Hosts" && <WorkspaceLaunchpad key={workspace} workspace={workspace} targets={targets} sessions={sessions} launch={launchProject} notify={notify}/>}
-        {view === "Hosts" && <SshConfigImport config={config} workspace={workspace} save={save} notify={notify}/>}
-        <Button
-          onClick={() => editGroup()}
-        >
-          <FolderPlus size={16} />
-          New group
-        </Button>
+        {view === "Hosts" ? <IconButton ref={moreButton} aria-expanded={more} aria-controls={moreId}
+          label="More host actions" onClick={() => setMore(value => !value)}><MoreHorizontal size={17}/></IconButton>
+          : <Button onClick={() => editGroup()}><FolderPlus size={16}/> New group</Button>}
         <div className="new-host-actions">
           <Button variant="primary" onClick={() => setEditor(null)}><Plus size={17}/>New host</Button>
           <DropdownMenu.Root>
@@ -312,7 +329,22 @@ export function Hosts({
           </DropdownMenu.Root>
         </div>
       </PageHeader>
-      {view === "Hosts" && dashboardWidgets}
+      {view === "Hosts" && <div className="host-more-actions" ref={moreActions} id={moreId} hidden={!more}
+        onKeyDown={e => {
+          if (e.key === "Escape" && e.currentTarget.contains(e.target as Node)) {
+            setMore(false); moreButton.current?.focus();
+          }
+        }}
+        onClick={e => {
+          if (e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest("button")) {
+            setMore(false);
+            moreButton.current?.focus();
+          }
+        }}>
+        <WorkspaceLaunchpad workspace={workspace} targets={targets} sessions={sessions} launch={launchProject} notify={notify}/>
+        <SshConfigImport config={config} workspace={workspace} save={save} notify={notify}/>
+        <Button onClick={() => editGroup()}><FolderPlus size={16}/> New group</Button>
+      </div>}
       {view === "Groups" && groups.length > 0 && (
         <div className="group-list">
           {groups.map((item) => (
@@ -358,44 +390,51 @@ export function Hosts({
           <Search size={17} />
           <input
             aria-label="Search hosts"
-            placeholder="Search name, address, or tag…"
+            placeholder="Search hosts or IP…"
+            title="Search by name, address, group or tag"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <label className="filter-label">
-          <span className="sr-only">Filter group</span>
-          <select value={group} onChange={(e) => setGroup(e.target.value)}>
-            <option value="">All groups</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <select aria-label="Sort hosts" value={sort} onChange={e => setSort(e.target.value)}>
-          <option value="saved">Saved order</option><option value="recent">Last connected</option>
-          <option value="name">Name A–Z</option><option value="added">Recently added</option>
-        </select>
-        <Button title="Show groups with drag-and-drop host sorting" aria-pressed={grouped} onClick={() => setGrouped(!grouped)}><FolderTreeIcon size={14}/>Group sections</Button>
-        <div className="host-view-switch" role="group" aria-label="Hosts view">
-          {(["cards", "list"] as const).map(mode => <Button key={mode} aria-pressed={!machines && list === (mode === "list")}
-            onClick={() => {setMachines(false);void save({...config, settings: {...config.settings, hostView: mode}}).catch(e => notify(message(e), true));}}>
-            {mode === "list" ? <List size={15}/> : <LayoutGrid size={15}/>} {mode === "list" ? "List" : "Cards"}
-          </Button>)}
-          {view === "Hosts" && <Button aria-pressed={machines} onClick={() => {setMachines(true); setSelected([]);}}><Monitor size={15}/>Machines</Button>}
-        </div>
-        <span className="result-count">
+        {!machines && <select aria-label="Sort hosts" value={layout.sort} onChange={e => changeLayout({sort:e.target.value as HostSort})}>
+          {Object.entries(hostSortNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>}
+        <HostFilters count={filterCount} clear={clearFilters}>
+          <label className="field">
+            <span>Filter group</span>
+            <select value={group} onChange={(e) => setGroup(e.target.value)}>
+              <option value="">All groups</option>
+              {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+          </label>
+          <fieldset><legend>Environment</legend><div className="host-chips">
+            {Object.entries(environmentNames).map(([id, label]) => <button type="button" key={id} aria-pressed={environmentFilter === id}
+              onClick={() => setEnvironmentFilter(environmentFilter === id ? "" : id)}>{label}</button>)}
+          </div></fieldset>
+          {tags.length > 0 && <fieldset><legend>Tags</legend><div className="host-chips">
+            {tags.map(tag => <button type="button" key={tag} aria-pressed={tagFilter === tag}
+              onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}>#{tag}</button>)}
+          </div></fieldset>}
+        </HostFilters>
+        <HostViewOptions dashboard={view === "Hosts"} mode={machines ? "machines" : list ? "list" : "cards"}
+          grouped={grouped} layout={layout} onLayout={changeLayout} onMode={mode => {
+            setMachines(mode === "machines");
+            if (mode === "machines") { setSelected([]); return; }
+            if (mode !== config.settings.hostView)
+              void save({...config, settings:{...config.settings, hostView:mode}}).catch(e => notify(message(e), true));
+          }}/>
+        <span className="sr-only" role="status">
           {hostCount} {hostCount === 1 ? "host" : "hosts"}
         </span>
       </div>
-      <div className="host-chips" aria-label="Host filters">
-        {Object.entries(environmentNames).map(([id, label]) => <button type="button" key={id} aria-pressed={environmentFilter === id}
-          onClick={() => setEnvironmentFilter(environmentFilter === id ? "" : id)}>{label}</button>)}
-        {tags.map(tag => <button type="button" key={"tag-" + tag} aria-pressed={tagFilter === tag}
-          onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}>#{tag}</button>)}
-      </div>
+      {filterCount > 0 && <div className="host-chips host-active-filters" aria-label="Active filters">
+        {group && <button type="button" aria-label={`Remove group filter ${groupNames.get(group)}`} onClick={() => setGroup("")}>{groupNames.get(group)} <X size={12}/></button>}
+        {environmentFilter && <button type="button" aria-label={`Remove environment filter ${environmentFilter}`} onClick={() => setEnvironmentFilter("")}>
+          {environmentNames[environmentFilter as keyof typeof environmentNames]} <X size={12}/></button>}
+        {tagFilter && <button type="button" aria-label={`Remove tag filter ${tagFilter}`} onClick={() => setTagFilter("")}>#{tagFilter} <X size={12}/></button>}
+      </div>}
+      {view === "Hosts" && !filtering && !machines && <HostShortcuts hosts={workspaceHosts} layout={layout} onOpen={connect}/>}
+      {view === "Hosts" && layout.metrics && dashboardWidgets}
       {selected.length > 0 && (
         <div className="selection-bar">
           <span>{selected.length} selected</span>
@@ -428,6 +467,7 @@ export function Hosts({
                 : "Save a host to open terminals, browse remote files, and manage your server from one place."
           }
           action={
+            filtering ? <Button onClick={() => {clearFilters(); setSearch("");}}>Reset search and filters</Button> :
             <Button variant="primary" onClick={() => setEditor(null)}>
               <Plus size={17} />
               Add a host
@@ -439,17 +479,19 @@ export function Hosts({
           {arrangeCards([
           ...hosts.map((h) => {
             const connected = sessions.some(s => s.hostId === h.id && s.status === "connected");
-            const groupName = groups.find(g => g.id === h.groupId)?.name;
+            const groupName = groupNames.get(h.groupId || "");
+            const auth = h.authMethod === "password" ? "Password" : h.authMethod === "agent" ? "SSH agent" : "SSH key";
             return { profile: h, card: <ConnectionCard key={h.id} name={h.name} address={serverAddress(h.username, h.hostname, h.port)}
               onDragStart={grouped || view === "Groups" ? event => startHostDrag(event, h) : undefined}
               onDragEnd={finishHostDrag}
-              icon={<HostMark host={h} size={22} />} onOpen={() => connect(h)}
+              icon={<HostMark host={h} size={19} />} onOpen={() => connect(h)}
+              endpoint={serverAddress("", h.hostname, h.port)} username={h.username}
+              summary={[auth, groupName, ...h.tags].filter(Boolean).join(" · ")}
               status={connected ? "Connected" : undefined}
-              method={h.authMethod === "password" ? <><LockKeyhole size={12} />Password</> :
-                <><KeyRound size={12} />{h.authMethod === "agent" ? "SSH agent" : "SSH key"}</>}
+              method={layout.details ? auth : "SSH"}
               favorite={h.favorite && <Star size={11} fill="currentColor" aria-label="Favorite" />}
-              details={<><EnvironmentBadge value={h.environmentLabel} />{groupName && <span>{groupName}</span>}
-                {h.tags.slice(0, 2).map(t => <span key={t}>{t}</span>)}
+              details={<><EnvironmentBadge value={h.environmentLabel} />{!grouped && groupName && <span>{groupName}</span>}
+                {layout.details && h.tags.slice(0, 2).map(t => <span key={t}>#{t}</span>)}
                 {view === "Recent" && <span>{clockDate(h.lastConnected)}</span>}</>}
               row={rowInfo(h.lastConnected, h.environmentLabel && <EnvironmentBadge value={h.environmentLabel}/>, groupName)}
               quickActions={<><IconButton label={`${h.favorite ? "Unstar" : "Star"} ${h.name}`} aria-pressed={h.favorite}
@@ -534,6 +576,7 @@ export function Hosts({
             actions={<ProfileMenu profile={profile.id} onAction={openSerial}/>} /> })),
           ...databases.map(profile => ({profile: {...profile, lastConnected:activity.get("db:" + profile.id)}, card: <ConnectionCard key={"db-" + profile.id} name={profile.name}
             label={"Connect to " + profile.name} address={databaseAddress(profile)}
+            {...(presetFor(profile).engine !== "sqlite" && {endpoint:databaseAddress({...profile, username:""}), username:profile.username})}
             row={rowInfo(activity.get("db:" + profile.id), profile.production && <EnvironmentBadge value="production"/>)}
             quickActions={editButton(profile.name, () => openDatabase({action:"edit", profile:profile.id}))}
             icon={<Database size={20}/>} method={presetFor(profile).title}
@@ -541,8 +584,7 @@ export function Hosts({
               {profile.production && <span className="environment-badge env-production">Production</span>}</>}
             onOpen={() => openDatabase({action:"connect", profile:profile.id})}
             actions={<ProfileMenu profile={profile.id} onAction={openDatabase}/>} /> })),
-          ], sort, grouped, groups, closedGroups, list, id => setClosedGroups(current =>
-            current.includes(id) ? current.filter(item => item !== id) : [...current, id]), editGroup, setDeletingGroup, groupDropHandlers, draggingHost)}
+          ], layout.sort, grouped, groups, closedGroups, list, toggleSection, editGroup, setDeletingGroup, groupDropHandlers, draggingHost)}
         </HostCollection>
       )}
       {desktopEditor !== undefined && <RdpProfileDialog workspace={workspace} config={config} profile={desktopEditor}
@@ -678,7 +720,7 @@ export function Hosts({
           if (group === deletingGroup?.id) setGroup("");
         }}
       />
-      {view === "Hosts" && transfers.length > 0 && (
+      {view === "Hosts" && layout.transfers && transfers.length > 0 && (
         <section className="recent-transfer-summary">
           <header>
             <h2>Recent file transfers</h2>
@@ -731,7 +773,7 @@ function arrangeCards(cards: {profile: {name: string; groupId?: string; lastConn
     if (!items.length && !draggingHost) return null;
     const heading = <div className="host-group-bar" {...dropHandlers(group.id)}>
       <button type="button" className="host-group-heading" aria-expanded={!closed.includes(group.id)}
-        onClick={() => toggle(group.id)}><ChevronDown size={15}/>{group.name} <small>{items.length}</small>{draggingHost && <small>Drop host here</small>}</button>
+        onClick={() => toggle(group.id)}><ChevronDown size={14}/><Folder size={16}/>{group.name} <small>{items.length}</small>{draggingHost && <small>Drop host here</small>}</button>
       {group.id && <>
         <IconButton label={`Rename group ${group.name}`} onClick={() => rename(group)}><Pencil size={14}/></IconButton>
         <IconButton label={`Delete group ${group.name}`} onClick={() => remove(group)}><Trash2 size={14}/></IconButton>

@@ -3,11 +3,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Search, TerminalSquare } from "lucide-react";
 import { desktop } from "./api";
 import { message } from "./types";
+import { WindowGlyph } from "./WindowStylePicker";
+import { resolveWindowStyle, windowActionLabel, windowActionOrder, type WindowAction, type WindowStyle } from "./windowStyles";
 import "./window-titlebar.css";
 
-type WindowAction = "minimize" | "toggleMaximize" | "close";
-
-export function WindowControls({ onError }: { onError: (error: string) => void }) {
+export function WindowControls({ look = "windows", onError }: { look?: WindowStyle; onError: (error: string) => void }) {
   const [maximized, setMaximized] = useState(false);
   const revision = useRef(0);
   async function syncMaximized() {
@@ -43,24 +43,20 @@ export function WindowControls({ onError }: { onError: (error: string) => void }
     }
   }
   if (!desktop) return null;
-  const maximizeLabel = maximized ? "Restore window" : "Maximize window";
-  return <div className="titlebar-window-controls" role="group" aria-label="Window controls">
-    <button type="button" aria-label="Minimize window" title="Minimize" onClick={() => void act("minimize")}>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11"/></svg>
-    </button>
-    <button type="button" aria-label={maximizeLabel} title={maximizeLabel} onClick={() => void act("toggleMaximize")}>
-      <svg viewBox="0 0 16 16" aria-hidden="true">{maximized
-        ? <><path d="M5 4V2.5h8.5V11H12"/><rect x="2.5" y="5" width="8.5" height="8.5" rx=".6"/></>
-        : <rect x="3" y="3" width="10" height="10" rx=".7"/>}</svg>
-    </button>
-    <button className="titlebar-close" type="button" aria-label="Close window" title="Close" onClick={() => void act("close")}>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13"/></svg>
-    </button>
+  return <div className="titlebar-window-controls" data-window-look={look} role="group" aria-label="Window controls">
+    {windowActionOrder(look).map(action => {
+      const label = windowActionLabel(action, maximized);
+      return <button type="button" key={action} className={action === "close" ? "window-action titlebar-close" : "window-action"}
+        data-action={action} aria-label={label} title={label} onClick={() => void act(action)}>
+        <WindowGlyph action={action} look={look} maximized={maximized}/>
+      </button>;
+    })}
   </div>;
 }
 
 type TitlebarProps = {
   workspace?: string;
+  windowStyle?: string;
   view: string;
   fullscreen: boolean;
   fullscreenButton?: ReactNode;
@@ -72,11 +68,14 @@ type TitlebarProps = {
   onError: (error: string) => void;
 };
 
-export function WindowTitlebar({ workspace, view, fullscreen, fullscreenButton, sidebarButton, sessionName,
+export function WindowTitlebar({ workspace, windowStyle, view, fullscreen, fullscreenButton, sidebarButton, sessionName,
   paletteKey = "P", onSearch, onTerminal, onError }: TitlebarProps) {
   const terminalLabel = sessionName ? "Open terminal for " + sessionName : "Quick terminal";
-  return <header className="topbar window-titlebar" aria-label="Application title bar" data-tauri-drag-region>
+  const look = resolveWindowStyle(windowStyle);
+  const controls = !fullscreen && <WindowControls look={look} onError={onError}/>;
+  return <header className="topbar window-titlebar" data-window-style={look} aria-label="Application title bar" data-tauri-drag-region>
     <div className="titlebar-start" data-tauri-drag-region>
+      {look === "macos" && controls}
       <div className="titlebar-brand" aria-label="VEXSSH" data-tauri-drag-region>
         <img src="/vexssh.svg" width="22" height="22" alt="" draggable={false}/>
         <span>VEXSSH</span>
@@ -97,7 +96,7 @@ export function WindowTitlebar({ workspace, view, fullscreen, fullscreenButton, 
         aria-label={terminalLabel} title={terminalLabel} onClick={onTerminal}>
         <TerminalSquare size={16} aria-hidden="true"/>{sessionName && <span className="sr-only">{sessionName}</span>}
       </button>
-      {!fullscreen && <WindowControls onError={onError}/>}
+      {look !== "macos" && controls}
     </div>
   </header>;
 }

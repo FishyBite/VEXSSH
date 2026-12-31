@@ -1,0 +1,121 @@
+.workspace > .settings-page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+.workspace.with-session-tabs > .settings-page { flex: 1 1 0; }
+.settings-page .page-header { flex: none; }
+.settings-page .settings-layout {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  align-items: flex-start;
+  padding: 16px 5px 0;
+}
+.settings-page .settings-nav {
+  position: sticky;
+  top: 0;
+  max-height: 100%;
+  overflow: auto;
+  background: var(--bg);
+  z-index: 1;
+}
+.settings-page .settings-content { padding-bottom: 24px; }
+@media (max-height: 660px) {
+  .settings-page .settings-nav { gap: 3px; }
+  .settings-page .settings-nav button { padding-block: 7px; }
+}
+@media (max-width: 700px) {
+  .settings-page .settings-content { width: 100%; scroll-margin-top: 48px; }
+  .settings-page .settings-layout { scroll-padding-top: 48px; }
+}
+.settings-content .workspace-color-preview.theme-swatch {
+  max-width: none;
+  margin-bottom: 18px;
+}
+.workspace-color-preview .window-bar-sample {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 12px;
+  min-height: 36px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+}
+.window-bar-sample > img + span {
+  margin-right: auto;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+.window-bar-sample > svg { color: var(--muted); }
+.workspace-color-preview[data-app-theme="dark"] .window-bar-sample { --error: #ff647c; --input-border: #495165; }
+.workspace-color-preview[data-app-theme="light"] .window-bar-sample { --error: #ba2844; --input-border: #8390a6; }
+.window-controls-sample { display: inline-flex; align-items: center; zoom: .82; pointer-events: none; }
+.window-style-picker h3, .settings-content .window-style-picker + h3 {
+  margin: 16px 0 9px; font-size: 13px;
+}
+.window-style-picker p { color: var(--muted); margin-top: 8px; font-size: 11px; }
+.window-style-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  gap: 8px;
+}
+.window-style-options > button {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 4px 8px 7px;
+  background: var(--sidebar);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.window-style-options > button:hover { background: var(--hover); border-color: var(--input-border); color: var(--text); }
+.window-style-options > button[aria-pressed="true"] { background: var(--selection); border-color: var(--accent); color: var(--text); }
+.window-style-options .window-style-sample { display: flex; align-items: center; justify-content: center; min-height: 34px; }
+.window-style-options .window-style-name { display: flex; gap: 6px; align-items: center; justify-content: center; }
+.window-style-name svg { color: var(--accent-text); }
+.settings-content .theme-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 114px), 1fr));
+  max-width: none;
+  gap: 10px;
+  margin: 0 0 20px;
+}
+.theme-options .theme-swatch {
+  height: 39px;
+  gap: 3px;
+  padding: 8px 8px 8px 27px;
+  margin-bottom: 4px;
+}
+.theme-options .theme-swatch::before { width: 18px; }
+.theme-options .theme-swatch i { height: 4px; }
+.theme-options .theme-option-label { min-height: 16px; line-height: 1.35; }
+.settings-content .appearance-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 22px;
+  align-items: start;
+}
+.appearance-controls .toolbar { flex-wrap: wrap; }
+.appearance-controls .field input[type="color"] { flex: 1; min-width: 42px; width: 42px; }
+.appearance-controls .field .button { min-height: 40px; }
+.appearance-controls .text-button {
+  grid-column: 1 / -1; justify-self: start; display: flex; align-items: center; gap: 6px; font-size: 12px;
+}
+@media (max-width: 760px) {
+  .window-bar-sample > svg { display: none; }
+  .workspace-color-preview .window-bar-sample { gap: 6px; padding-inline: 8px; }
+  .window-controls-sample { zoom: .76; }
+}
+@media (max-width: 790px) {
+  .settings-content .appearance-controls { grid-template-columns: 1fr; }
+}

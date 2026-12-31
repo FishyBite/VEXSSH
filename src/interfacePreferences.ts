@@ -1,7 +1,7 @@
 import "./interface-preferences.css";
 
 export function applyInterfacePreferences(root: HTMLElement, density?: string, accent?: string) {
-  root.dataset.density = density === "compact" ? "compact" : "comfortable";
+  root.dataset.density = density === "compact" || density === "spacious" ? density : "comfortable";
   const style = root.style;
   if (!accent || !/^#[0-9a-f]{6}$/i.test(accent)) {
     for (const token of ["--accent", "--accent-text", "--on-accent", "--selection"]) style.removeProperty(token);

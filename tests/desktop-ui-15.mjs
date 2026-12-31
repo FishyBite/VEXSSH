@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 
 export async function exerciseUi15({page,expect,nav,fixture,paletteAction}) {
   const first=fixture.state_load.hosts[0], second=fixture.state_load.hosts[1];
-  await page.getByRole("button",{name:"Group sections",exact:true}).click();
   const card=page.locator(".connection-card").filter({has:page.getByRole("button",{name:first.name,exact:true})});
   await expect(card).toHaveAttribute("draggable","true");
   await card.dragTo(page.locator('[data-host-group-drop="fixture-lab"]'));
@@ -48,6 +47,7 @@ export async function exerciseUi15({page,expect,nav,fixture,paletteAction}) {
   const reveal=page.getByRole("button",{name:"Sidebar",exact:true});
   if (!await nav("Hosts").isVisible() && await reveal.isVisible()) await reveal.click();
   await nav("Hosts").click();
+  await page.getByRole("button",{name:"More host actions",exact:true}).click();
   await page.getByRole("button",{name:"Projects",exact:true}).click();
   await page.getByRole("button",{name:"Save current SSH sessions as template",exact:true}).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Current SSH sessions");

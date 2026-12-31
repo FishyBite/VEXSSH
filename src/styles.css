@@ -29,7 +29,7 @@
   --warning: #f5b94c;
   --error: #ff647c;
   --text: #f1f3f9;
-  --muted: #929bad;
+  --muted: #a4afc1;
   --border: rgb(255 255 255 / 9%);
   --input-border: #495165;
   --hover: #172035;
@@ -157,8 +157,8 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 25px;
-  letter-spacing: -0.8px;
+  font-size: 23px;
+  letter-spacing: -0.65px;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -1535,7 +1535,7 @@ small,
 }
 .file-row > span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

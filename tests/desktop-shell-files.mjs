@@ -11,6 +11,7 @@ export async function exerciseShellFiles({ page, expect, fixture }) {
   const useFolder = drawer.getByRole("button",{name:"Use folder in terminal",exact:true});
   const address = drawer.getByRole("textbox",{name:"Remote folder path"});
   const fullAddress = page.getByRole("textbox",{name:"remote directory path",exact:true});
+  const listedFolder = page.locator('[data-file-side="remote"] .file-list').getByRole("button",{name:"builds",exact:true});
   const ids = () => page.evaluate(() => [...window.fixture.sessions.keys()]);
   const surface = (id) => page.locator('.terminal-pane[data-session-id="'+id+'"] .xterm-container');
   const shell = (id) => surface(id).locator(".xterm-helper-textarea");
@@ -44,7 +45,7 @@ export async function exerciseShellFiles({ page, expect, fixture }) {
 
   await fullAddress.fill(root);
   await fullAddress.press("Enter");
-  await expect(page.locator('[data-file-side="remote"]').getByRole("button",{name:"builds",exact:true})).toBeVisible();
+  await expect(listedFolder).toBeVisible();
   await button("Remote folder actions").click();
   await page.getByRole("menuitem",{name:"Open terminal here"}).click();
   await expect(tab(2)).toHaveAttribute("aria-selected","true");
@@ -108,7 +109,7 @@ export async function exerciseShellFiles({ page, expect, fixture }) {
     window.fixture.emit("terminal-data",{sessionId:id,data:btoa("\r\nfresh$ \x1b]133;A\x07\x1b]133;B\x07")});
   },a);
   await mode("SFTP").click();
-  await page.locator('[data-file-side="remote"]').getByRole("button",{name:"builds",exact:true}).click({button:"right"});
+  await listedFolder.click({button:"right"});
   const cleanWrites = (await calls("ssh_write")).length;
   await page.getByRole("menuitem",{name:"Use folder in terminal",exact:true}).click();
   await expect(shell(a)).toBeFocused();
@@ -177,6 +178,7 @@ export async function exerciseShellFiles({ page, expect, fixture }) {
   await expect(tab(2)).toHaveAttribute("aria-selected","true");
   await page.evaluate(() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   assert.deepEqual(await calls("ssh_write"),priorWrites,"Drop inserted into an inactive split terminal");
+  if (await page.getByRole("button",{name:"Terminal tools",exact:true,expanded:false}).isVisible()) await button("Terminal tools").click();
   await button("Split terminal").click();
   await page.getByRole("menuitemradio",{name:"Single pane"}).click();
   await page.setViewportSize({width:760,height:560});

@@ -13,6 +13,7 @@
 }
 .terminal-workspace .terminal-topline {
   min-height: 40px;
+  container: session-strip / inline-size;
 }
 .terminal-workspace.files-mode {
   position: sticky;
@@ -44,6 +45,7 @@
   font-size: 17px;
 }
 .terminal-surface {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -302,6 +304,34 @@
   background: var(--sidebar);
   color: var(--text);
 }
+.terminal-workspace .terminal-toolbar[hidden] { display: none; }
+/* Revealing unpinned tools must not cause xterm to refit or send a PTY resize. */
+.terminal-toolbar[data-pinned="false"] {
+  position: absolute;
+  z-index: 12;
+  inset: 4px 6px auto auto;
+  width: min(730px, calc(100% - 12px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--floating-shadow);
+  animation: terminal-tools-in 140ms var(--motion-ease);
+}
+.terminal-surface:has(.terminal-panes:is(.horizontal,.vertical)) .terminal-toolbar[data-pinned="false"] {
+  top: 37px;
+}
+.terminal-toolbar .terminal-tools-pin[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--selection);
+}
+@keyframes terminal-tools-in {
+  from { opacity: 0; transform: translateY(-3px); }
+}
+@container (max-width: 535px) {
+  .terminal-workspace .terminal-toolbar { flex-wrap: nowrap; }
+  .terminal-workspace .terminal-toolbar .connection-info { display: none; }
+  .terminal-workspace .terminal-primary-tools { flex: 1; justify-content: flex-end; }
+  .terminal-workspace .terminal-primary-tools .button-content > span { display: none; }
+}
 .terminal-workspace .connection-info {
   gap: 10px;
   min-width: 0;
@@ -520,7 +550,8 @@
   .terminal-tab-gap {
     transition: none;
   }
-  .terminal-menu {
+  .terminal-menu,
+  .terminal-toolbar[data-pinned="false"] {
     animation: none;
   }
 }
@@ -665,7 +696,7 @@
 .pane-tool-slot[hidden] { display: none; }
 .pane-tool-slot .page { max-width: none; padding: 16px; }
 .pane-tool-slot .page-header { gap: 10px; flex-wrap: wrap; }
-.mixed-tool-toolbar .terminal-primary-tools > :not([aria-label="Split terminal"]) { display: none; }
+.mixed-tool-toolbar .terminal-primary-tools > :not([aria-label="Split terminal"], .terminal-tools-pin) { display: none; }
 @container (max-width: 720px) {
   .pane-tool-slot .file-panes { flex-direction: column; }
   .pane-tool-slot .file-pane { width: 100% !important; min-width: 0; resize: none; }
@@ -678,6 +709,24 @@
   .pane-tool-slot .db-tree { max-height: 24vh; }
 }
 .terminal-topline :is(.tab-switch-trigger, .new-session-type) { align-self: center; flex: 0 0 32px; }
+/* Measure the strip instead of the window. The sidebar and a pinned session
+   drawer can take different amounts of space at the same window width. */
+@container session-strip (max-width: 930px) {
+  .terminal-workspace .terminal-layout-controls .button-content > span,
+  .terminal-workspace .session-sidebar-trigger .button-content > span { display: none; }
+  .terminal-workspace .terminal-group { flex: none; max-width: 98px; }
+}
+@container session-strip (max-width: 735px) {
+  .terminal-workspace .session-view-switch { margin-inline: 3px; }
+  .terminal-workspace .session-view-switch button { font-size: 0; gap: 0; padding-inline: 8px; }
+  .terminal-workspace .terminal-layout-controls { padding-inline: 2px; }
+  .terminal-workspace .terminal-layout-controls .button { padding-inline: 6px; }
+}
+@container session-strip (max-width: 600px) {
+  .terminal-workspace .terminal-group { max-width: 76px; margin-inline: 3px; padding-inline: 4px; }
+  .terminal-workspace .session-sidebar-trigger { padding-inline: 6px; margin-inline: 2px; }
+  .terminal-workspace .session-tab { min-width: 148px; }
+}
 .app-shell:has(.rdp-live[data-full-desktop]) .terminal-workspace.files-mode { display: none !important; }
 .tab-switch-popover {
   width: min(320px, 90vw);

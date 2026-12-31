@@ -40,6 +40,7 @@ const shortcuts = [
   ["Toggle window full screen", "F11"],
   ["Command palette", "Ctrl+Shift+P"],
   ["Expand / restore terminal", "Ctrl+Shift+Enter"],
+  ["Toggle focus on terminal tools", "Ctrl+Shift+K"],
   ["Toggle side-by-side split", "Ctrl+Shift+D"],
   ["Show / hide command bar", "Ctrl+Shift+J"],
   ["Choose broadcast targets", "Ctrl+Shift+B"],

@@ -9,6 +9,7 @@ export async function exerciseHostImport({page, expect, nav}) {
   });
   await nav("Hosts").click();
   const button = name => page.getByRole("button", {name, exact:true});
+  await button("More host actions").click();
   await button("Import SSH config").click();
   const dialog = page.getByRole("dialog", {name:"Import SSH config"});
   await dialog.getByRole("checkbox", {name:/^edge/}).uncheck();
@@ -20,10 +21,14 @@ export async function exerciseHostImport({page, expect, nav}) {
     const hosts = window.fixture.config.hosts;
     return hosts.find(h => h.name === "api").jumpHostId === hosts.find(h => h.name === "edge").id;
   }), true);
+  await button("Filter hosts").click();
   await button("Production").click(); await expect(api).toHaveCount(0);
   await button("Production").click();
+  await page.keyboard.press("Escape");
   await page.getByLabel("Sort hosts").selectOption("name");
+  await button("View options").click();
   await button("Group sections").click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", {name:/^Ungrouped/}).click(); await expect(api).toHaveCount(0);
   await page.getByRole("button", {name:/^Ungrouped/}).click(); await expect(api).toBeVisible();
   await nav("Settings").click();

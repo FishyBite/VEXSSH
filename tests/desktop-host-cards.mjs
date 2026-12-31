@@ -56,6 +56,7 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   await dialog.getByRole("button", {name:"Delete workspace"}).click();
   await expect(status).toContainText(initialWorkspace);
 
+  await page.getByRole("button", {name:"View options", exact:true}).click();
   await page.getByRole("button", {name:"List", exact:true}).click();
   const table = page.getByRole("table", {name:"Saved hosts"});
   await expect(table.getByRole("columnheader", {name:"Last connected"})).toBeVisible();
@@ -71,6 +72,7 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   await nav("Favorites").click();
   await nav("Hosts").click();
   await expect(table).toBeVisible();
+  await page.getByRole("button", {name:"View options", exact:true}).click();
   await page.getByRole("button", {name:"Cards", exact:true}).click();
 
   await open(second.name).focus();

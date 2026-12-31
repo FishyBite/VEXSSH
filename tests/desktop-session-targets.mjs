@@ -22,9 +22,10 @@ export async function exerciseSessionTargets({ page, expect, nav, fixture }) {
   await nav("Hosts").click();
   const connection = page.locator(".topbar .active-connection");
   const status = page.locator(".statusbar");
-  await expect(connection).toHaveText(hostB.name);
+  await expect(connection).toHaveCount(0);
   await expect(status).toContainText("2 active SSH sessions");
-  await connection.click();
+  await button(page, "Quick terminal").click();
+  await expect(connection).toHaveText(hostB.name);
   await expect(page.getByRole("tab", { name: hostB.name, exact: true })).toHaveAttribute("aria-selected", "true");
   await nav("Serial").click();
   await expect(page.getByRole("heading", { name: "Serial console" })).toBeVisible();
@@ -66,6 +67,7 @@ export async function exerciseSessionTargets({ page, expect, nav, fixture }) {
       return invoke(cmd,args);
     };
   }, { idA, idB });
+  await nav("Tools section").click();
   await nav("Tunnels").click();
   const ruleA = page.locator(".tunnel-row").filter({ hasText: "14001" });
   const ruleB = page.locator(".tunnel-row").filter({ hasText: "14002" });

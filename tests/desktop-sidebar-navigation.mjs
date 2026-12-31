@@ -30,10 +30,11 @@ export async function exerciseSidebarNavigation({ page, expect, nav }) {
   if (await button("Restore layout").isVisible()) await button("Restore layout").click();
 
   const sectionOrder = await sidebar.getByRole("navigation", {name: "Main navigation"}).evaluate(nav =>
-    Array.from(nav.children, item => item.getAttribute("aria-label") || item.textContent.trim()));
+    Array.from(nav.querySelectorAll(".nav-section-label,.nav-item"), item => item.matches(".nav-section-label") ? item.textContent.trim() : item.getAttribute("aria-label")));
   assert.deepEqual(sectionOrder, [
     "Workspace", "Hosts", "Favorites", "Recent", "Groups", "SSH keys", "Snippets",
-    "Tools", "Terminal", "Files", "Serial", "Remote Desktop", "Databases", "Transfers", "Monitoring", "Tunnels",
+    "Connections", "Terminal", "Files", "Transfers", "Local shell", "Serial", "Remote Desktop", "VNC", "Databases",
+    "Tools", "Monitoring", "Tunnels", "Operations", "Network Toolkit", "Certificates", "API Client", "FTP / FTPS",
   ]);
 
   const viewports = [1380, 760, 680];

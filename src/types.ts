@@ -2,6 +2,7 @@ import { viewShortcut, type ViewShortcut, type RightClickAction } from "./sessio
 import { validAppTheme, type AppTheme } from "./appThemes";
 import { validTerminalForeground, validTerminalPalette, type TerminalPaletteId } from "./terminalThemes";
 import { mergeDuplicateGroups } from "./hostGroups";
+import { resolveWindowStyle } from "./windowStyles";
 
 export interface Host {
   createdAt?: string;
@@ -65,7 +66,8 @@ export interface Snippet {
 }
 export interface Settings {
   hostView?: "cards" | "list";
-  uiDensity?: "comfortable" | "compact";
+  uiDensity?: "comfortable" | "compact" | "spacious";
+  windowStyle?: string;
   uiAccent?: string;
   reduceMotion?: boolean;
   terminalCursorColor?: string;
@@ -287,7 +289,8 @@ export function normalizeConfig(value: Partial<Config>): Config {
       reduceMotion: value.settings?.reduceMotion === true,
       terminalCursorColor: validTerminalForeground(value.settings?.terminalCursorColor) ? value.settings.terminalCursorColor : undefined,
       terminalSelectionColor: validTerminalForeground(value.settings?.terminalSelectionColor) ? value.settings.terminalSelectionColor : undefined,
-      uiDensity: value.settings?.uiDensity === "compact" ? "compact" : "comfortable",
+      uiDensity: value.settings?.uiDensity === "compact" || value.settings?.uiDensity === "spacious" ? value.settings.uiDensity : "comfortable",
+      windowStyle: resolveWindowStyle(value.settings?.windowStyle),
       uiAccent: /^#[0-9a-f]{6}$/i.test(value.settings?.uiAccent ?? "") ? value.settings!.uiAccent : undefined,
       sftpUploadLimitKiB: validSftpLimit(value.settings?.sftpUploadLimitKiB) ? value.settings.sftpUploadLimitKiB : 0,
       sftpDownloadLimitKiB: validSftpLimit(value.settings?.sftpDownloadLimitKiB) ? value.settings.sftpDownloadLimitKiB : 0,

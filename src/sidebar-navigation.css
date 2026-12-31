@@ -1,0 +1,34 @@
+.sidebar nav .nav-links[hidden] { display: none; }
+.sidebar .nav-category button.nav-section-label {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  gap: 6px; padding: 0 10px; height: 28px; margin-top: 6px; border-radius: var(--radius-sm);
+  font-size: 10.5px; font-weight: 600; letter-spacing: .075em;
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.sidebar nav button:focus-visible { outline-offset: -2px; }
+.sidebar .nav-section-label:hover { color: var(--text); background: var(--hover); }
+.nav-category .nav-section-label svg { flex: none; transition: transform var(--motion-fast) var(--motion-ease); }
+.nav-category .nav-section-label[aria-expanded=false] svg { transform: rotate(-90deg); }
+.nav-category .nav-section-label span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto;
+  text-transform: none; letter-spacing: 0; color: var(--accent-text); font-weight: 500;
+}
+.nav-link-row { position: relative; min-width: 0; }
+.app-shell:not(.sidebar-collapsed) .sidebar nav .nav-item { gap: 9px; font-size: 12.5px; padding-inline: 10px; }
+.nav-link-row .nav-item > svg { flex: none; }
+.nav-link-row .nav-item > span { overflow: hidden; text-overflow: ellipsis; }
+.nav-link-row .nav-pin {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%); border-radius: 5px;
+  display: grid; place-items: center; width: 26px; height: 26px; opacity: 0; pointer-events: none;
+  color: var(--muted); transition: opacity var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.nav-link-row:is(:hover,:focus-within) .nav-pin { opacity: 1; pointer-events: auto; }
+.nav-link-row:is(:hover,:focus-within) .nav-item:has(+ .nav-pin) :is(small,i) { visibility: hidden; }
+.nav-link-row .nav-pin:is(:hover,:focus-visible) { background: var(--elevated); color: var(--accent-text); }
+.sidebar-collapsed .nav-category, .sidebar-collapsed .nav-links { display: contents; }
+.sidebar-collapsed nav .nav-category:first-child .nav-section-label { display: none; }
+.sidebar-collapsed nav .nav-section-label { margin-bottom: 4px; border-bottom: 1px solid var(--chrome-divider); }
+@media (pointer: coarse) {
+  .nav-link-row .nav-pin { opacity: 1; pointer-events: auto; width: 32px; height: 32px; }
+  .app-shell:not(.sidebar-collapsed) .sidebar nav .nav-link-row .nav-item { padding-right: 38px; }
+}

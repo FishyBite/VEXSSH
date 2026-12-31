@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 export async function exerciseNetwork15({ page, expect, nav, fixture }) {
+  await nav("Tools section").click();
   await expect(nav("Network Toolkit")).toBeVisible();
   await page.evaluate(() => {
     const api = window.__TAURI_INTERNALS__;

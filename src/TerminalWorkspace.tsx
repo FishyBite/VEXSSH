@@ -14,7 +14,7 @@ import { TerminalHistoryDialog } from "./TerminalHistoryDialog";
 import { observeCommands, type TerminalReader } from "./terminalNotebook";
 import { exportScrollback, scrollback, useTerminalRecording } from "./terminalCapture";
 import {
-  PanelLeft, SlidersHorizontal, Radio, Pin, Circle, Download, Cable, Database, Monitor,
+  PanelLeft, SlidersHorizontal, Radio, Pin, PinOff, Circle, Download, Cable, Database, Monitor,
   Search,
   X,
   Columns2,
@@ -77,6 +77,7 @@ import { ResumeTransferButton } from "./ResumeTransferButton";
 import { resumableOnTab } from "./transferRecovery";
 import { stableSessionOrder, type TabPlacement } from "./sessionOrder";
 import { useTabReorder } from "./useTabReorder";
+import { useTerminalTools } from "./useTerminalTools";
 import type { OpenSessionTab, ToolView } from "./openSessionTabs";
 import { SplitDivider } from "./SplitDivider";
 import type { CSSProperties, Dispatch, RefObject, SetStateAction } from "react";
@@ -240,7 +241,6 @@ export function TerminalWorkspace({
       },
     }));
   }, [hostId, setLayout]);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [pickingBroadcast,setPickingBroadcast] = useState(false);
   const [broadcast,setBroadcast] = useState<BroadcastTarget[]>([]);
   const targets = visible ? resolveBroadcast(broadcast, sessions, config.hosts) : [];
@@ -326,9 +326,10 @@ export function TerminalWorkspace({
     observer.observe(bar);
     return () => { observer.disconnect(); shell.style.removeProperty("--session-strip-height"); };
   }, [immersive, showSessionStrip]);
-  useEffect(() => { if (!immersive) setToolsOpen(false); }, [immersive]);
   const mixed = split !== "none" && !!pair;
   const activeMode: PaneView = filesVisible ? "Files" : databaseVisible ? "Database" : "Terminal";
+  const tools = useTerminalTools(immersive, workspaceShown && (visible || mixed) ? focused?.id : undefined,
+    activeMode, canFocusShell);
   const sessionMode = (session: Session) => session.id === active ? activeMode : layout.paneViews[sessionTabId(session)] || "Terminal";
   const firstTab = pair ? sessionTabId(pair[0]) : "";
   const secondTab = pair ? sessionTabId(pair[1]) : "";
@@ -873,9 +874,11 @@ export function TerminalWorkspace({
               {drawerOpen && drawerAvailable ? <PanelLeftClose size={16}/> : <PanelLeftOpen size={16}/>}
               <span className="drawer-toggle-label">Remote files</span>
             </Button>}
-            {immersive && focused && (visible || mixed) && <Button variant="ghost" className="session-tools-trigger"
-              aria-label="Terminal tools" title="Terminal tools" aria-controls="terminal-tools-row" aria-expanded={toolsOpen}
-              onClick={() => setToolsOpen(value => !value)}><SlidersHorizontal size={16}/></Button>}
+            {focused && (visible || mixed) && <Button variant="ghost" className="session-tools-trigger" ref={tools.trigger}
+              aria-label="Terminal tools" aria-keyshortcuts="Control+Shift+K" aria-controls="terminal-tools-row" aria-expanded={tools.open}
+              title={`${tools.pinned ? "Unpin" : tools.open ? "Hide" : "Show"} terminal tools (Ctrl+Shift+K to focus)`}
+              onMouseDown={event => event.preventDefault()}
+              onClick={event => tools.toggle(event.detail === 0)}><SlidersHorizontal size={16}/></Button>}
             {!windowFullscreen && <Button
               variant="ghost"
               onClick={toggleFullscreen}
@@ -926,7 +929,8 @@ export function TerminalWorkspace({
           />
         ) : (
           <>
-            <div id="terminal-tools-row" hidden={immersive && !toolsOpen} className={`terminal-toolbar ${visible ? "" : "mixed-tool-toolbar"}`}>
+            <div id="terminal-tools-row" ref={tools.row} hidden={!tools.open} data-pinned={tools.pinned}
+              role="group" aria-label="Terminal actions" className={`terminal-toolbar ${visible ? "" : "mixed-tool-toolbar"}`}>
               <div
                 className="connection-info"
                 title={
@@ -958,12 +962,13 @@ export function TerminalWorkspace({
               >
                 <Button
                   variant="ghost"
+                  aria-label="Search"
                   disabled={
                     focused.status === "saved" ||
                     focused.status === "connecting"
                   }
                   title={"Search terminal (Ctrl+Shift+" + bindingKeys(config.settings.shortcuts).search + ")"}
-                  onClick={() => act("search")}
+                  onClick={() => { tools.dismiss(); act("search"); }}
                 >
                   <Search size={15} />
                   <span>Search</span>
@@ -988,15 +993,22 @@ export function TerminalWorkspace({
                       sideOffset={6}
                       collisionPadding={8}
                       align="end"
+                      onCloseAutoFocus={event => {
+                        if (tools.row.current?.hidden) {
+                          event.preventDefault();
+                          tools.returnFocus();
+                        }
+                      }}
                     >
                       <DropdownMenu.Label className="terminal-menu-label">
                         Terminal layout
                       </DropdownMenu.Label>
                       <DropdownMenu.RadioGroup
                         value={split}
-                        onValueChange={(value) =>
-                          changeSplit(value as typeof split)
-                        }
+                        onValueChange={(value) => {
+                          tools.dismiss();
+                          changeSplit(value as typeof split);
+                        }}
                       >
                         <DropdownMenu.RadioItem value="none">
                           <TerminalSquare size={15} />
@@ -1028,9 +1040,10 @@ export function TerminalWorkspace({
                 <Button
                   variant="ghost"
                   className="command-toggle"
+                  aria-label="Command"
                   aria-expanded={composerVisible}
                   aria-controls={`command-composer-${active}`}
-                  onClick={toggleCommandBar}
+                  onClick={() => { tools.dismiss(); toggleCommandBar(); }}
                   title={(composerVisible ? "Hide command bar" : "Show command bar") + " (Ctrl+Shift+" + keys.composer + ")"}
                   aria-keyshortcuts={"Control+Shift+" + keys.composer}
                 >
@@ -1201,6 +1214,12 @@ export function TerminalWorkspace({
                     </DropdownMenu.Content>
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
+                <Button className="terminal-tools-pin" variant="ghost"
+                  aria-label={tools.pinned ? "Unpin terminal tools" : "Pin terminal tools"}
+                  title={tools.pinned ? "Unpin terminal tools to hide them when idle" : "Keep terminal tools visible in this layout"}
+                  aria-pressed={tools.pinned} onMouseDown={event => event.preventDefault()} onClick={tools.togglePin}>
+                  {tools.pinned ? <PinOff size={15}/> : <Pin size={15}/>}
+                </Button>
               </div>
             </div>
             <div className="terminal-content">
@@ -1796,7 +1815,7 @@ function TerminalPane({
         !(
           e.ctrlKey &&
           e.shiftKey &&
-          (appChordKeys.current.includes(key) || key === "ENTER")
+          (appChordKeys.current.includes(key) || key === "ENTER" || key === "K")
         ) && !(e.ctrlKey && e.key === "Tab")
       );
     });

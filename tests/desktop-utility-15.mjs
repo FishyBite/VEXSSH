@@ -15,6 +15,7 @@ export async function exerciseUtility15({page,expect,nav,fixture}) {
       return original(command,args);
     };
   });
+  await nav("Tools section").click();
   await nav("FTP / FTPS").click();
   await page.getByLabel("Host",{exact:true}).fill("ftp.example.test");
   await page.getByLabel("Username",{exact:true}).fill("fixture");

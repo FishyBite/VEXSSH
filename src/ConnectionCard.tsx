@@ -21,6 +21,9 @@ type Props = {
   quickActions?: ReactNode;
   name: string;
   address: string;
+  endpoint?: string;
+  username?: string;
+  summary?: string;
   icon: ReactNode;
   method: ReactNode;
   label?: string;
@@ -37,8 +40,9 @@ type Props = {
   onOpen: () => void;
 };
 
-export function ConnectionCard({ name, address, icon, method, label, details, status,
+export function ConnectionCard({ name, address, endpoint, username, summary, icon, method, label, details, status,
   active, disabled, color, favorite, actions, selectControl, onOpen, row, quickActions, onDragStart, onDragEnd }: Props) {
+  const description = summary ? address + "\n" + summary : address;
   const menu = actions && <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild><IconButton className="connection-card-menu" label={`Actions for ${name}`}><MoreHorizontal size={16} /></IconButton></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="ui-menu" align="end" sideOffset={4} collisionPadding={8}>{actions}</DropdownMenu.Content></DropdownMenu.Portal>
@@ -50,22 +54,23 @@ export function ConnectionCard({ name, address, icon, method, label, details, st
         <span className="connection-card-icon" aria-hidden="true">{icon}</span><strong>{name}</strong>{favorite}
         {status && <span className="connection-live" title={status}><i aria-hidden="true"/><span className="sr-only">{status}</span></span>}
       </button></div></td>
-    <td className="host-address" title={address}>{address}</td>
+    <td className="host-address" title={description}>{endpoint ? <>{endpoint}{username && <span className="host-user">{username}</span>}</> : address}</td>
     <td>{row.environment || "—"}</td><td>{row.group || "—"}</td><td>{row.lastConnected}</td>
     <td><div className="host-list-actions">{quickActions}{menu}</div></td>
   </tr>;
   return <article className={"connection-card" + (active ? " is-current" : "")}
     draggable={!!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <button type="button" className="connection-card-open" aria-label={label || name}
-      title={(label || "Connect to " + name) + "\n" + address} disabled={disabled} onClick={onOpen}>
+      title={(label || "Connect to " + name) + "\n" + description} disabled={disabled} onClick={onOpen}>
       <span className="connection-card-top">
         <span className="connection-card-icon" style={{color}} aria-hidden="true">{icon}</span>
         <span className="connection-card-identity">
           <strong>{name}{favorite}</strong>
-          <span className="connection-card-address">{address}</span>
+          <span className="connection-card-address">{endpoint || address}</span>
         </span>
       </span>
       <span className="connection-card-meta">
+        {username && <span className="host-user">{username}</span>}
         <span className="connection-method">{method}</span>
         {details}
         {status && <span className="connection-live"><i aria-hidden="true" />{status}</span>}

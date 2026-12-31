@@ -12,5 +12,9 @@
   "mocha": {"label": "Catppuccin Mocha", "scheme": "dark", "background": "#1e1e2e", "foreground": "#cdd6f4"},
   "latte": {"label": "Catppuccin Latte", "scheme": "light", "background": "#eff1f5", "foreground": "#4c4f69"},
   "solarizedLight": {"label": "Solarized Light", "scheme": "light", "background": "#fdf6e3", "foreground": "#384f54"},
+  "harbor": {"label": "Harbor", "scheme": "dark", "background": "#10191e", "foreground": "#e2eeee"},
+  "orchid": {"label": "Orchid", "scheme": "dark", "background": "#191623", "foreground": "#f1ebff"},
+  "linen": {"label": "Linen", "scheme": "light", "background": "#f8f5f2", "foreground": "#362e2a"},
+  "glacier": {"label": "Glacier", "scheme": "light", "background": "#f1f6fc", "foreground": "#1b304b"},
   "highContrast": {"label": "High Contrast", "scheme": "dark", "background": "#000000", "foreground": "#ffffff"}
 }

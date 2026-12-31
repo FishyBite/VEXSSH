@@ -16,6 +16,7 @@ import type { RdpOpenRequest } from "./RdpProfile";
 import { useSessionSidebar } from "./useSessionSidebar";
 import { useWindowFullscreen } from "./useWindowFullscreen";
 import { WindowTitlebar } from "./WindowTitlebar";
+import { SidebarNavigation } from "./SidebarNavigation";
 import { DashboardWidgets } from "./DashboardWidgets";
 import { appendNotification, NotificationCenter, NotificationTrigger, type NotificationEntry } from "./NotificationCenter";
 import "./window-fullscreen.css";
@@ -33,16 +34,8 @@ import { snippetAvailable } from "./snippetScope";
 import { connectSsh, type CredentialChallenge, type HostVerification, type SshResponse } from "./sshConnection";
 import {
   Server,
-  FolderTree,
-  Star,
-  History,
-  KeyRound,
-  Code2,
   Settings,
-  TerminalSquare,
-  Files,
   ArrowDownUp,
-  Network,
   Search,
   PanelLeftClose,
   PanelLeftOpen,
@@ -54,7 +47,6 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
-  Activity,
   Database,
   Moon,
   Sun,
@@ -69,11 +61,6 @@ import {
   Monitor,
   Fullscreen,
   Shrink,
-  Globe,
-  Shield,
-  Braces,
-  Boxes,
-  FolderInput,
 } from "lucide-react";
 import { request, subscribe, desktop } from "./api";
 import {
@@ -154,14 +141,6 @@ type ConnectionFlow = {
   stageForLayout?: boolean;
   recoverInPlace?: boolean;
 };
-const navigation = [
-  { label: "Hosts", icon: Server },
-  { label: "Favorites", icon: Star },
-  { label: "Recent", icon: History },
-  { label: "Groups", icon: FolderTree },
-  { label: "SSH keys", icon: KeyRound },
-  { label: "Snippets", icon: Code2 },
-];
 export default function App() {
   const [config, setConfig] = useState<Config>(emptyConfig);
   const configRef = useRef(config);
@@ -1471,7 +1450,7 @@ export default function App() {
         <a className="skip-link" href="#workspace">
           Skip to workspace
         </a>
-        <WindowTitlebar workspace={config.workspaces.find(w => w.id === workspace)?.name}
+        <WindowTitlebar workspace={config.workspaces.find(w => w.id === workspace)?.name} windowStyle={config.settings.windowStyle}
           paletteKey={shortcutKeys.palette} view={view} fullscreen={windowFullscreen.active}
           fullscreenButton={<>{focusableTools.includes(view) && <IconButton label={toolFocus ? "Exit tool focus" : "Focus this tool"} aria-pressed={toolFocus}
             title={toolFocus ? "Exit tool focus" : "Focus this tool"} onMouseDown={e => e.preventDefault()} onClick={toggleToolFocus}><PanelLeftClose size={16}/></IconButton>}
@@ -1492,7 +1471,7 @@ export default function App() {
             if (!drawer.overlay || !(event.target instanceof Element)) return;
             const launchesPalette = event.target.closest('.quick-connect, [aria-label="Command palette"]');
             if (launchesPalette && view === "Terminal" && activeSession?.status === "connected") pendingShellFocus.current = active;
-            if (launchesPalette || event.target.closest('nav button, [aria-label="Settings"]')) drawer.dismiss(false);
+            if (launchesPalette || event.target.closest('nav .nav-item, [aria-label="Settings"]')) drawer.dismiss(false);
           }}>
           <div className="workspace-switcher">
             {!collapsed && (
@@ -1542,88 +1521,20 @@ export default function App() {
             <Zap size={17} />
             {!collapsed && <><span>Quick connect</span><kbd aria-hidden="true">Ctrl+Shift+{shortcutKeys.quick}</kbd></>}
           </button>
-          <nav aria-label="Main navigation">
-            <div className="nav-section-label">{!collapsed && "Workspace"}</div>
-            {navigation.map(({ label, icon: Icon }) => (
-              <button
-                key={label}
-                className={`nav-item ${view === label ? "active" : ""}`}
-                aria-current={view === label ? "page" : undefined}
-                onClick={() => setView(label)}
-                title={collapsed ? label : undefined}
-                aria-label={label}
-              >
-                <Icon size={18} />
-                {!collapsed && (
-                  <>
-                    <span>{label}</span>
-                    {label === "Hosts" && (
-                      <small>
-                        {
-                          config.hosts.filter(
-                            (h) => h.workspaceId === workspace,
-                          ).length + (config.rdpProfiles ?? []).filter(p => p.workspaceId === workspace).length +
-                            serialProfiles.length + databaseProfiles.length
-                        }
-                      </small>
-                    )}
-                  </>
-                )}
-              </button>
-            ))}
-            <div className="nav-section-label">{!collapsed && "Tools"}</div>
-            {[
-              { label: "Terminal", icon: TerminalSquare },
-              { label: "Files", icon: Files },
-              { label: "Local shell", icon: TerminalSquare },
-              { label: "Serial", icon: Cable },
-              { label: "Remote Desktop", icon: Monitor },
-              { label: "VNC", icon: Monitor },
-              { label: "Databases", icon: Database },
-              { label: "Transfers", icon: ArrowDownUp },
-              { label: "Monitoring", icon: Activity },
-              { label: "Tunnels", icon: Network },
-              { label: "Operations", icon: Boxes },
-              { label: "Network Toolkit", icon: Globe },
-              { label: "Certificates", icon: Shield },
-              { label: "API Client", icon: Braces },
-              { label: "FTP / FTPS", icon: FolderInput },
-            ].map(({ label, icon: Icon }) => (
-              <button
-                key={label}
-                className={`nav-item ${currentNav === label ? "active" : ""}`}
-                aria-current={currentNav === label ? "page" : undefined}
-                onClick={() => {
-                  if (label === "Terminal") openTerminal();
-                  else if (label === "Transfers") openAllTransfers();
-                  else {
-                    if (label === "Databases") setDatabasePanel(0);
-                    setView(label);
-                  }
-                }}
-                title={collapsed ? label : undefined}
-                aria-description={label === "Transfers" && runningTransfers + failedTransfers > 0
-                  ? `${runningTransfers} active, ${failedTransfers} failed`
-                  : label === "Monitoring" && activeSession?.status === "connected" ? `Available for ${activeSession.name}` : undefined}
-                aria-label={label}
-              >
-                <Icon size={18} />
-                {label === "Transfers" && runningTransfers + failedTransfers > 0 &&
-                  <small className="nav-activity-badge" data-error={failedTransfers > 0 || undefined}
-                    title={runningTransfers + " active, " + failedTransfers + " failed"}>{runningTransfers + failedTransfers}</small>}
-                {label === "Monitoring" && activeSession?.status === "connected" &&
-                  <i className="nav-monitor-indicator" title={"Monitoring available for " + activeSession.name}/>}
-                {!collapsed && (
-                  <>
-                    <span>{label}</span>
-                    {label === "Terminal" && shownTabs.length > 0 && (
-                      <small>{shownTabs.length}</small>
-                    )}
-                  </>
-                )}
-              </button>
-            ))}
-          </nav>
+          <SidebarNavigation key={workspace} workspace={workspace} compact={collapsed} current={currentNav}
+            hostCount={config.hosts.filter(h => h.workspaceId === workspace).length +
+              (config.rdpProfiles ?? []).filter(p => p.workspaceId === workspace).length +
+              serialProfiles.length + databaseProfiles.length}
+            tabCount={shownTabs.length} running={runningTransfers} failed={failedTransfers}
+            monitoredHost={activeSession?.status === "connected" ? activeSession.name : undefined}
+            onNavigate={label => {
+              if (label === "Terminal") openTerminal();
+              else if (label === "Transfers") openAllTransfers();
+              else {
+                if (label === "Databases") setDatabasePanel(0);
+                setView(label);
+              }
+            }} />
           <div className="sidebar-bottom">
             {view !== "Settings" && <button className="nav-item" type="button" disabled={loading || !!loadError}
               aria-label={themeLabel} title={themeLabel} onClick={() => void toggleTheme()}>

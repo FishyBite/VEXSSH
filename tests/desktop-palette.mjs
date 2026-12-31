@@ -26,6 +26,10 @@ const fixture = JSON.parse(
   ),
 );
 if (process.env.VEXSSH_TERMINAL_CLIPBOARD === "1") delete fixture.state_load.settings.copyOnSelect;
+if (process.env.VEXSSH_UI_16 === "1") {
+  const { prepareUi16 } = await import("./desktop-ui-16.mjs");
+  prepareUi16(fixture);
+}
 if (process.env.VEXSSH_TRANSFER_LAYOUT === "1") {
   const [first,second]=fixture.state_load.hosts;
   second.authMethod=first.authMethod;
@@ -543,6 +547,21 @@ try {
       }
       try {
         await page.goto(url);
+        if (process.env.VEXSSH_WINDOW_STYLES === "1") {
+          const {exerciseWindowStyles} = await import("./desktop-window-styles.mjs");
+          reports.push(await exerciseWindowStyles({page, expect, nav, fixture}));
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); continue;
+        }
+        if (process.env.VEXSSH_TERMINAL_TOOLS === "1") {
+          const {exerciseTerminalTools} = await import("./desktop-terminal-tools.mjs");
+          reports.push(await exerciseTerminalTools({page, expect, nav, fixture, paletteAction}));
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); continue;
+        }
+        if (process.env.VEXSSH_UI_16 === "1") {
+          const {exerciseUi16} = await import("./desktop-ui-16.mjs");
+          reports.push(await exerciseUi16({page, expect, nav, fixture}));
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); continue;
+        }
         if(process.env.VEXSSH_TRANSFER_LAYOUT==="1") {
           const {exerciseTransferLayout}=await import("./desktop-transfer-layout.mjs");
           reports.push(await exerciseTransferLayout({page,expect,nav,fixture}));
@@ -968,16 +987,17 @@ try {
         if (process.env.VEXSSH_HOST_GROUPS === "1") {
           if (await nav("Hosts").isHidden()) await page.getByRole("button",{name:"Sidebar",exact:true}).click();
           await nav("Hosts").click();
-          await page.getByRole("button",{name:"Group sections",exact:true}).click();
           const heading = page.locator(".host-group-heading").filter({hasText:"AHU"});
           await expect(heading).toHaveCount(1);
           await expect(heading).toContainText("2");
+          await page.getByRole("button",{name:"More host actions",exact:true}).click();
           await page.getByRole("button",{name:"New group",exact:true}).click();
           const form = page.getByRole("dialog");
           await form.getByLabel("Group name").fill(" aHu ");
           await form.getByRole("button",{name:"Create group",exact:true}).click();
           await expect(form.getByRole("alert")).toContainText("already exists");
           await form.getByRole("button",{name:"Cancel",exact:true}).click();
+          await page.getByRole("button",{name:"More host actions",exact:true}).click();
           await page.getByRole("button",{name:"New group",exact:true}).click();
           await form.getByLabel("Group name").fill("Other");
           await form.getByRole("button",{name:"Create group",exact:true}).click();
@@ -990,8 +1010,6 @@ try {
           await page.getByRole("button",{name:"Delete group Other",exact:true}).click();
           await form.getByRole("button",{name:"Delete group",exact:true}).click();
           await nav("Hosts").click();
-          if (await page.getByRole("button",{name:"Group sections",pressed:false}).count())
-            await page.getByRole("button",{name:"Group sections",exact:true}).click();
           await page.getByRole("button",{name:"Delete group AHU",exact:true}).click();
           await form.getByRole("button",{name:"Delete group",exact:true}).click();
           await expect(heading).toHaveCount(0);

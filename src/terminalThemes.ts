@@ -15,6 +15,10 @@ export const terminalPaletteNames = {
   mocha: "Catppuccin Mocha",
   latte: "Catppuccin Latte",
   solarizedLight: "Solarized Light",
+  harbor: "Harbor",
+  orchid: "Orchid",
+  linen: "Linen",
+  glacier: "Glacier",
   highContrast: "High Contrast",
 } as const;
 export type TerminalPaletteId = keyof typeof terminalPaletteNames;
@@ -28,6 +32,34 @@ export function validTerminalForeground(value: unknown): value is string {
 }
 
 export const terminalThemes: Record<TerminalPaletteId, ITheme> = {
+  harbor: {
+    background: "#10191e", foreground: "#e2eeee", cursor: "#5ee3c2", selectionBackground: "#264449",
+    black: "#1b282e", red: "#fe9696", green: "#77ddb0", yellow: "#ebcd89",
+    blue: "#8dbdff", magenta: "#d3abec", cyan: "#6ed5dc", white: "#cfe4eb",
+    brightBlack: "#91a8b0", brightRed: "#ffb8ac", brightGreen: "#9befcb", brightYellow: "#ffe5ac",
+    brightBlue: "#b9d8ff", brightMagenta: "#eccfff", brightCyan: "#9af4ee", brightWhite: "#f8fcfc",
+  },
+  orchid: {
+    background: "#191623", foreground: "#f1ebff", cursor: "#bfabff", selectionBackground: "#443658",
+    black: "#2f273d", red: "#ff96a9", green: "#94d6ba", yellow: "#ffcf86",
+    blue: "#96b2ff", magenta: "#dfa1ef", cyan: "#8ad8e4", white: "#e2daef",
+    brightBlack: "#a79abc", brightRed: "#ffbbbd", brightGreen: "#b8edce", brightYellow: "#ffe1a4",
+    brightBlue: "#bed0ff", brightMagenta: "#f3c9ff", brightCyan: "#b0eefb", brightWhite: "#faf6ff",
+  },
+  linen: {
+    background: "#f8f5f2", foreground: "#362e2a", cursor: "#9a4029", selectionBackground: "#ead9cf",
+    black: "#372922", red: "#a12b38", green: "#166044", yellow: "#79510c",
+    blue: "#355687", magenta: "#834172", cyan: "#1e6269", white: "#716258",
+    brightBlack: "#665951", brightRed: "#891f37", brightGreen: "#164c34", brightYellow: "#63380a",
+    brightBlue: "#263e69", brightMagenta: "#623167", brightCyan: "#184e59", brightWhite: "#392f29",
+  },
+  glacier: {
+    background: "#f1f6fc", foreground: "#1b304b", cursor: "#195997", selectionBackground: "#d5e6f9",
+    black: "#202c3b", red: "#a22946", green: "#086145", yellow: "#775010",
+    blue: "#155c9f", magenta: "#714085", cyan: "#075f75", white: "#52667b",
+    brightBlack: "#495e76", brightRed: "#852338", brightGreen: "#054a38", brightYellow: "#5a3b10",
+    brightBlue: "#0f447e", brightMagenta: "#522967", brightCyan: "#0a495c", brightWhite: "#1b304b",
+  },
   nord: {
     background: "#2e3440",
     foreground: "#eceff4",

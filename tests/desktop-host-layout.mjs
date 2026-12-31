@@ -79,6 +79,7 @@ export async function exerciseHostLayout({ page, expect, nav, directory }) {
       assert(info.navOverflow <= 1, context);
     }
   }
+  await hosts.getByRole("button", { name: "More host actions", exact: true }).click();
   await hosts.getByRole("button", { name: "New group", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "New server group" })).toBeVisible();
   await page.keyboard.press("Escape");

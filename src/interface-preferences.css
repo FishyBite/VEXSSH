@@ -2,10 +2,16 @@
 :root[data-density="compact"] .page-header { margin-bottom: 12px; }
 :root[data-density="compact"] .connections-grid { gap: 7px; }
 :root[data-density="compact"] .connection-card-open { padding: 9px 12px; gap: 6px; }
-:root[data-density="compact"] .sidebar nav button { min-height: 27px; padding-block: 3px; }
+:root[data-density="compact"] .sidebar nav .nav-item { height: 27px; padding-block: 3px; }
 :root[data-density="compact"] .transfer-row { padding: 6px 10px; margin-bottom: 4px; }
 :root[data-density="compact"] .file-row { min-height: 27px; padding-block: 3px; }
 :root[data-density="compact"] .settings-content { gap: 10px; }
+:root[data-density="spacious"] .sidebar nav .nav-item { height: 39px; }
+:root[data-density="spacious"] .page-header { margin-bottom: 32px; }
+:root[data-density="spacious"] .connections-grid { gap: 16px; }
+:root[data-density="spacious"] .transfer-row { padding-block: 16px; margin-bottom: 12px; }
+:root[data-density="spacious"] .file-row { padding-block: 13px; }
+:root[data-density="spacious"] .settings-content { gap: 22px; }
 .online-update { padding-block: 8px 16px; }
 .online-update > p, .offline-update > p { color: var(--muted); }
 .offline-update { margin-block-start: 12px; }

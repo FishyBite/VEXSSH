@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   Plus,
@@ -28,6 +28,7 @@ import type {
 } from "./types";
 import { maxSftpLimitKiB, message, uid, validSftpLimit } from "./types";
 import { appThemes, appThemeOptions, type AppTheme } from "./appThemes";
+import { WindowBarSample, WindowStylePicker } from "./WindowStylePicker";
 import { SshConfigImport } from "./SshConfigImportDialog";
 import { getTerminalTheme, validTerminalForeground } from "./terminalThemes";
 import { terminalFontFamilies, TerminalPaletteOptions, TerminalPreview, TerminalTextColor } from "./TerminalAppearance";
@@ -1063,6 +1064,10 @@ export function SettingsView({
   workspace: string;
 }) {
   const [tab, setTab] = useState("Appearance");
+  const settingsScroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (settingsScroll.current) settingsScroll.current.scrollTop = 0;
+  }, [tab]);
   const [shortcutFilter, setShortcutFilter] = useState("");
   const terminalCategory = useRef<HTMLButtonElement>(null);
   const [changes, setChanges] = useState<Partial<Settings>>({});
@@ -1174,7 +1179,7 @@ export function SettingsView({
           Save changes
         </Button>
       </PageHeader>
-      <div className="settings-layout">
+      <div className="settings-layout" ref={settingsScroll}>
         <nav aria-label="Settings categories" className="settings-nav">
           {[
             "Appearance",
@@ -1201,6 +1206,15 @@ export function SettingsView({
           <h2>{tab}</h2>
           {tab === "Appearance" && (
             <>
+              <div className="workspace-color-preview theme-swatch" data-app-theme={draft.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : draft.theme}
+                role="img" aria-label="Workspace preview with sidebar, terminal tab and remote files">
+                <WindowBarSample value={draft.windowStyle}/>
+                <span className="sample-sidebar">Hosts<br/>Files</span>
+                <div><strong>Terminal</strong><code style={{ background: previewColors.background, color: previewColors.foreground, fontFamily: draft.fontFamily }}>$ ls /srv</code></div>
+                <div><strong>SFTP</strong><code>logs/</code></div>
+              </div>
+              <WindowStylePicker value={draft.windowStyle} onChange={look => set("windowStyle", look)}/>
+              <h3>Application theme</h3>
               <div className="theme-options" role="group" aria-label="Application theme">
                 {appThemeOptions.map((theme) => (
                   <button
@@ -1222,19 +1236,19 @@ export function SettingsView({
                   </button>
                 ))}
               </div>
-              <div className="workspace-color-preview theme-swatch" data-app-theme={draft.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : draft.theme}
-                role="img" aria-label="Workspace preview with sidebar, terminal tab and remote files">
-                <span className="sample-sidebar">Hosts<br/>Files</span>
-                <div><strong>Terminal</strong><code style={{ background: previewColors.background, color: previewColors.foreground, fontFamily: draft.fontFamily }}>$ ls /srv</code></div>
-                <div><strong>SFTP</strong><code>logs/</code></div>
-              </div>
               <div className="appearance-controls">
-                <label className="checkbox-field"><input type="checkbox" checked={!!draft.reduceMotion} onChange={event => set("reduceMotion", event.target.checked)} />Reduce interface motion</label>
-                <Field label="Interface density"><select value={draft.uiDensity || "comfortable"} onChange={e => set("uiDensity", e.target.value === "compact" ? "compact" : "comfortable")}>
-                  <option value="comfortable">Comfortable</option><option value="compact">Compact</option>
+                <Field label="Interface density"><select value={draft.uiDensity || "comfortable"} onChange={e => set("uiDensity", e.target.value as Settings["uiDensity"])}>
+                  <option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option>
                 </select></Field>
-                <Field label="Accent color"><div className="toolbar"><input type="color" value={draft.uiAccent || "#3b82f6"} aria-label="Custom accent color"
-                  onChange={e => set("uiAccent", e.target.value)}/><Button disabled={!draft.uiAccent} onClick={() => set("uiAccent", undefined)}>Use theme color</Button></div></Field>
+                <div className="field">
+                  <span>Accent color</span>
+                  <div className="toolbar">
+                    <input type="color" value={draft.uiAccent || "#3b82f6"} aria-label="Custom accent color"
+                      onChange={e => set("uiAccent", e.target.value)}/>
+                    <Button disabled={!draft.uiAccent} onClick={() => set("uiAccent", undefined)}>Use theme color</Button>
+                  </div>
+                </div>
+                <label className="checkbox-field"><input type="checkbox" checked={!!draft.reduceMotion} onChange={event => set("reduceMotion", event.target.checked)} />Reduce interface motion</label>
                 <label className="checkbox-field">
                   <input
                     type="checkbox"

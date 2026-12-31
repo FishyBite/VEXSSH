@@ -26,6 +26,7 @@ export async function exerciseOperations({page, expect, fixture, nav}) {
   await openHost(second);
   const trigger = page.getByRole("button",{name:"Sidebar",exact:true});
   if (await trigger.isVisible()) await trigger.click();
+  await nav("Tools section").click();
   await nav("Operations").click();
   const operations = page.locator(".operations-page");
   await expect(operations.getByRole("heading",{name:"Operations",exact:true})).toBeVisible();

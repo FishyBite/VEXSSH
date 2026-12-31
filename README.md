@@ -16,7 +16,15 @@ VEXSSH is a Windows app for working with servers and serial devices. Hosts bring
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
 
-## Working in 1.5
+## What's new in 1.6
+
+**Hosts** shows saved groups automatically. Collapse the groups you rarely use, then search by name or address to find a host even if its group is closed. Choose **Saved order** to keep your original sequence. Use **View** to switch between Cards, List and Machines, show authentication details or hide the shortcuts for favorite and recent hosts.
+
+Hover over a sidebar item to pin it to the top of that workspace. Expand **Tools** to reach monitoring, tunnels and network utilities. In an expanded SSH session, press **Ctrl+Shift+K** to focus the toolbar. Pin it to leave it open or press **Esc** to return to the shell.
+
+**Settings → Appearance** lets you preview eight window control styles, change spacing and choose a workspace theme. The new Harbor, Orchid, Linen and Glacier palettes are also available in **Settings → Terminal**.
+
+## Server and network tools
 
 | Tool | What you can do |
 | --- | --- |
@@ -33,7 +41,7 @@ Operations uses the connected host's Docker or kubectl CLI and the permissions o
 
 | From | What you can do |
 | --- | --- |
-| Hosts | Switch to Machines to see connections for the same address. Use Projects to save the connections you want to open together. |
+| Hosts | Choose View → Machines to see connections for the same address. Open the actions menu beside New host for Projects, New group and Import SSH config. |
 | Terminal | Group SSH tabs, search open terminal buffers, or revisit command output in shells that emit OSC 133 markers. |
 | Local shell | Start PowerShell, Command Prompt or WSL. SSH with X11 uses OpenSSH in WSL and its own known hosts and credentials. |
 | VNC | Connect SSH to the machine running the VNC service, then choose that session and the VNC server's port. |
@@ -46,11 +54,11 @@ The palette choices include adaptations of [Nord](https://www.nordtheme.com/), [
 
 ## Preview
 
-Screenshots from the VEXSSH 1.3.1 development workspace using demo data.
+Hosts and Appearance show VEXSSH 1.6.0. The other screenshots show earlier versions. All use demo data.
 
 ### Saved hosts
 
-![VEXSSH Hosts with saved SSH and SQLite profiles, environment tags, and recent transfers](docs/vexssh-workspace.png)
+![VEXSSH Hosts with favorite and recent shortcuts, grouped SSH cards and a Remote Desktop profile](docs/vexssh-workspace.png)
 
 <details>
 <summary>More screenshots of Terminal, SFTP, Databases, Serial, Transfers and Appearance</summary>
@@ -77,7 +85,7 @@ Screenshots from the VEXSSH 1.3.1 development workspace using demo data.
 
 ### Appearance
 
-![VEXSSH in light mode with theme swatches, density, and accent controls](docs/vexssh-appearance.png)
+![VEXSSH Appearance with workspace themes and previews of the window controls](docs/vexssh-appearance.png)
 
 </details>
 
@@ -110,7 +118,7 @@ Open **Settings → File transfer** to set independent SFTP upload and download 
 
 ## Application appearance
 
-Open **Settings → Appearance**, select a theme, and choose **Save changes**. Midnight, Graphite, Forest, and Dusk have dark backgrounds. Paper and Mist have light backgrounds. The choice applies across the workspace, including the sidebar, SFTP file manager, database tools, and serial console. Choose **System** to follow Windows.
+Open **Settings → Appearance**, select a theme, and choose **Save changes**. Choose **System** to follow Windows. The workspace theme covers the sidebar, SFTP file manager, database tools and serial console. The window buttons have a separate setting. Windows, GNOME, KDE Plasma, Minimal, Capsule, Outline and Classic keep them on the right. The macOS style moves them to the left.
 
 Use the full-screen button or **F11** in SSH, SFTP, Serial, and database sessions. Press **F11** again to return to your previous window size. The session stays open.
 

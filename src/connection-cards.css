@@ -57,10 +57,56 @@
 .connection-select { position: absolute; bottom: 6px; right: 6px; display: grid; place-items: center; width: 26px; height: 26px; }
 .connection-card:has(.connection-select) .connection-card-meta { padding-right: 25px; }
 .hosts-page .list-controls { flex-wrap: wrap; margin-bottom: 16px; }
-.hosts-page .search-input { min-width: min(100%, 14rem); }
-.hosts-page .filter-label { max-width: min(100%, 18rem); }
-.hosts-page .filter-label select { max-width: 100%; }
-.hosts-page .result-count { white-space: nowrap; }
+.hosts-page .connections-grid {
+  --host-gap:10px;
+  --host-min:194px;
+  --host-sixth:calc((100% - 5 * var(--host-gap)) / 6 - 0.1px);
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,max(var(--host-min),var(--host-sixth))),1fr));
+  gap:var(--host-gap);
+}
+.hosts-page .connection-card-open {
+  grid-template-columns:minmax(0,1fr);
+  padding:12px 11px;
+  gap:7px;
+  font-variant-numeric:tabular-nums;
+}
+.hosts-page .connection-card:has(.connection-card-menu) .connection-card-top {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 9px; padding-right:0;
+}
+.hosts-page .connection-card-icon { background:transparent; width:20px; height:20px; }
+.hosts-page .connection-card-identity { display:contents; }
+.hosts-page .connection-card-identity strong { padding-right:24px; font-size:13px; }
+.hosts-page .connection-card-address {
+  grid-column:1/-1; margin:0; white-space:normal; word-break:normal;
+  overflow-wrap:anywhere; font-size:12px; line-height:1.45;
+}
+.hosts-page .connection-card-meta { gap:4px 5px; min-height:17px; }
+.hosts-page .connection-card-meta .host-user {
+  font-family:var(--ui-mono); white-space:normal; overflow-wrap:anywhere;
+}
+.hosts-page .connection-method { margin-left:auto; padding:0; background:transparent; order:1; font-size:10.5px; }
+.hosts-page .connection-live { margin-left:auto; }
+.hosts-page .connection-card-meta:has(.connection-live) .connection-method { margin-left:0; }
+.hosts-page .connection-card .host-quick-actions { right:30px; top:8px; background:var(--hover); pointer-events:none; }
+.hosts-page .connection-card .host-quick-actions .icon-button { width:24px; min-width:24px; height:26px; min-height:26px; }
+.hosts-page .connection-card .connection-card-menu { right:4px; top:8px; min-width:26px; min-height:26px; height:26px; width:26px; }
+.hosts-page .connection-card:is(:hover,:focus-within) .host-quick-actions { pointer-events:auto; }
+.hosts-page .connection-card:has(.host-quick-actions):is(:hover,:focus-within) .connection-card-identity strong { padding-right:68px; }
+.hosts-page .connection-card:focus-within:not(:hover) .host-quick-actions { background:var(--card); }
+:root[data-density=compact] .hosts-page .connections-grid { --host-min:184px; --host-gap:7px; gap:var(--host-gap); }
+:root[data-density=compact] .hosts-page .connection-card-open { padding:9px 10px; gap:4px; }
+:root[data-density=compact] .hosts-page .connection-card-meta { gap:3px 5px; }
+:root[data-density=compact] .hosts-page .host-user { font-size:10.5px; }
+:root[data-density=compact] .hosts-page .connection-card :is(.host-quick-actions,.connection-card-menu) { top:6px; }
+:root[data-density=compact] .hosts-page .connection-card .connection-card-top { row-gap:4px; }
+:root[data-density=spacious] .hosts-page .connections-grid { --host-min:266px; --host-gap:14px; gap:var(--host-gap); }
+:root[data-density=spacious] .hosts-page .connection-card-open { padding:16px 18px; gap:10px; }
+:root[data-density=spacious] .hosts-page .connection-card :is(.host-quick-actions,.connection-card-menu) { top:13px; }
+:root[data-density=spacious] .hosts-page .connection-card-identity strong { font-size:14px; }
+@media (hover:none) {
+  .hosts-page .connection-card:has(.host-quick-actions) .connection-card-identity strong { padding-right:68px; }
+  .hosts-page .connection-card .host-quick-actions { pointer-events:auto; }
+}
 .picker-card.palette-result { border: 1px solid var(--border); background: var(--card); border-radius: var(--radius-md); margin: 4px 0; }
 .picker-card.palette-result:is(:hover, .selected) { background: var(--selection); border-color: var(--accent); }
 

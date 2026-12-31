@@ -4,6 +4,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-31
+
+### Hosts
+
+- Compact cards give the address and username separate lines. Saved groups appear automatically, with numbered hosts sorted in natural order. Use Saved order to return to your original sequence.
+- Collapse groups to keep busy workspaces readable. Search still finds hosts in collapsed groups. Clearing the search restores the groups you had open.
+- Open favorite and recent SSH hosts from the shortcuts above the cards. Use View to choose Cards, List or Machines and decide which details and dashboard sections to show.
+- Find Projects, Import SSH config and New group in the actions menu beside New host.
+
+### Appearance and navigation
+
+- Preview eight window control styles in Settings → Appearance. Windows remains the default. macOS moves the controls to the left.
+- Try Harbor, Orchid, Linen and Glacier in the workspace or terminal. Choose Compact, Comfortable or Spacious spacing independently of the color theme.
+- Pin sidebar items and collapse Workspace, Connections and Tools. VEXSSH remembers these choices per workspace.
+- The expanded SSH terminal hides its toolbar while you type. Press Ctrl+Shift+K to reach the controls, or pin them to keep them visible.
+
 ## [1.5.1] - 2026-12-28
 
 ### Fixed
@@ -174,7 +190,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.0
 [1.5.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.1
 [1.5.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.0
 [1.4.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.4.2

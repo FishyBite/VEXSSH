@@ -65,15 +65,96 @@
 .titlebar-search kbd { font: inherit; font-size: 10px; line-height: 17px; border: 1px solid var(--border); border-radius: 3px; padding-inline: 4px; }
 .titlebar-end > .titlebar-terminal { display: flex; justify-content: center; color: var(--muted); width: 32px; height: 32px; border-radius: var(--radius-sm); padding: 0; }
 .titlebar-end > .titlebar-terminal:hover { color: var(--text); background: var(--hover); }
-.titlebar-window-controls { align-self: center; position: relative; padding-left: 6px; margin-left: 4px; }
-.titlebar-window-controls::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; border-left: 1px solid rgba(255,255,255,.08); }
-.titlebar-window-controls > button { height: 40px; width: 44px; justify-content: center; color: var(--text); border-radius: 0; padding: 0; }
-.titlebar-window-controls svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.titlebar-window-controls > button:hover { background: rgba(255,255,255,.08); }
-:root[data-theme="light"] .titlebar-window-controls::before { border-color: var(--border); }
-:root[data-theme="light"] .titlebar-window-controls > button:hover { background: rgb(0 0 0 / 7%); }
-.titlebar-window-controls > button.titlebar-close:hover,
-:root[data-theme="light"] .titlebar-window-controls > button.titlebar-close:hover { color: white; background: #e81123; }
+.titlebar-window-controls { flex: none; align-self: center; position: relative; margin-inline: 10px 8px; }
+.titlebar-window-controls::before {
+  content: ""; position: absolute; left: -6px; height: 16px;
+  border-left: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+.titlebar-window-controls[data-window-look="windows"] { margin-right: 0; }
+.titlebar-window-controls .window-action { outline-offset: -2px; }
+.window-action {
+  display: grid; place-items: center; position: relative; justify-content: center;
+  width: 44px; height: 40px; color: var(--text); border-radius: 0; padding: 0;
+}
+.window-action svg {
+  width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5;
+  pointer-events: none;
+}
+.titlebar-window-controls button.window-action:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.titlebar-window-controls button.titlebar-close:hover { color: white; background: #e81123; }
+
+/* The cards and title bar share the same shapes. Only live controls own actions. */
+[data-window-look="macos"].titlebar-window-controls { margin: 0 3px 0 10px; }
+[data-window-look="macos"].titlebar-window-controls::before { display: none; }
+[data-window-look="macos"] .window-action { width: 24px; height: 30px; border-radius: 6px; }
+[data-window-look="macos"] [data-action="close"] { --light: #ff605b; }
+[data-window-look="macos"] [data-action="minimize"] { --light: #ffbd44; }
+[data-window-look="macos"] [data-action="toggleMaximize"] { --light: #29cc51; }
+[data-window-look="macos"] .window-action::before {
+  content: ""; position: absolute; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--light); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 13%);
+}
+[data-window-look="macos"] .window-action svg {
+  position: relative; width: 10px; height: 10px; color: #211910; stroke-width: 2;
+  opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease);
+}
+[data-window-look="macos"]:is(:hover, :focus-within) .window-action svg { opacity: .85; }
+[data-window-look="macos"].titlebar-window-controls button.window-action:hover { background: transparent; }
+.window-titlebar[data-window-style="macos"] .titlebar-search { border-radius: 10px; }
+.window-titlebar[data-window-style="macos"] .titlebar-end { padding-inline-end: 10px; }
+.app-shell:not(.immersive-session) .titlebar-window-controls[data-window-look="macos"] + .titlebar-brand {
+  flex-basis: max(110px, calc(var(--shell-sidebar-width) - 85px)); padding-inline: 10px;
+}
+.app-shell.sidebar-collapsed .titlebar-window-controls[data-window-look="macos"] + .titlebar-brand { flex-basis: 44px; }
+
+[data-window-look="gnome"] { gap: 5px; }
+[data-window-look="gnome"] .window-action {
+  width: 26px; height: 26px; border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+}
+[data-window-look="gnome"] .window-action svg { width: 13px; height: 13px; stroke-width: 2; }
+[data-window-look="gnome"] button.window-action:not(.titlebar-close):hover { background: color-mix(in srgb, var(--text) 19%, transparent); }
+.window-titlebar[data-window-style="gnome"] .titlebar-search { background: var(--card); border-radius: 16px; }
+
+[data-window-look="plasma"] { gap: 3px; }
+[data-window-look="plasma"] .window-action { width: 28px; height: 28px; border-radius: 50%; }
+[data-window-look="plasma"] .window-action[data-action="close"] { background: var(--error); color: var(--bg); }
+[data-window-look="plasma"] .window-action svg { stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+[data-window-look="minimal"] .window-action { width: 32px; height: 30px; color: var(--muted); border-radius: var(--radius-sm); }
+[data-window-look="minimal"] .window-action svg { width: 13px; height: 13px; }
+.window-titlebar[data-window-style="minimal"] .titlebar-search:not(:hover, :focus-visible) { background: none; border-color: transparent; }
+
+[data-window-look="capsule"] {
+  color: var(--text); overflow: hidden; border: 1px solid var(--border); border-radius: 20px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.titlebar-window-controls[data-window-look="capsule"]::before { display: none; }
+[data-window-look="capsule"] .window-action { width: 34px; height: 28px; }
+[data-window-look="capsule"] .window-action:first-child { border-radius: 20px 0 0 20px; }
+[data-window-look="capsule"] .window-action:last-child { border-radius: 0 20px 20px 0; }
+[data-window-look="capsule"] .window-action + .window-action { border-left: 1px solid var(--border); }
+.window-titlebar[data-window-style="capsule"] .titlebar-search { border-radius: 20px; padding-inline: 13px; }
+
+[data-window-look="outline"] { gap: 5px; }
+[data-window-look="outline"] .window-action { width: 30px; height: 26px; border: 1px solid var(--input-border); border-radius: 7px; }
+[data-window-look="outline"] .window-action[data-action="close"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+[data-window-look="outline"] .window-action svg { width: 13px; height: 13px; }
+
+[data-window-look="classic"] { gap: 3px; }
+[data-window-look="classic"] .window-action {
+  width: 28px; height: 24px; background: var(--sidebar); color: var(--text);
+  border: 1px solid var(--input-border); border-radius: 2px;
+  box-shadow: inset 1px 1px 0 rgb(255 255 255 / 23%), inset -1px -1px 0 rgb(0 0 0 / 20%);
+}
+[data-window-look="classic"] .window-action svg { stroke-width: 2; stroke-linecap: square; }
+[data-window-look="classic"] .window-action:active { box-shadow: inset 1px 1px 3px #0004; }
+.window-titlebar[data-window-style="classic"] .titlebar-search { border-radius: 2px; }
+
+@media (hover: none), (forced-colors: active) {
+  [data-window-look="macos"] .window-action svg { opacity: 1; }
+}
+:root[data-app-theme="highContrast"] [data-window-look="macos"] .window-action svg { opacity: 1; }
 .window-titlebar button:focus-visible, .titlebar-window-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .app-shell.immersive-session > :is(.session-sidebar-backdrop, .sidebar[data-session-drawer="open"], .sidebar[data-session-drawer="closed"]) {
   top: calc(var(--titlebar-height) + var(--session-strip-height, 42px));
@@ -86,17 +167,21 @@
 .recovery-titlebar { position: fixed; inset: 0 0 auto; height: 40px; display: flex; align-items: center; justify-content: space-between; padding-left: 16px; background: var(--sidebar); border-bottom: 1px solid var(--border); }
 @media (max-width: 1150px) {
   .app-shell { --shell-sidebar-width: 210px; }
-  .app-shell > .window-titlebar { grid-template-columns: minmax(0, 1fr) minmax(190px, 30%) auto; gap: 10px; }
+  .app-shell > header.window-titlebar { grid-template-columns: minmax(0, 1fr) minmax(190px, 30%) auto; gap: 10px; }
 }
 @media (max-width: 900px) {
   .app-shell { --shell-sidebar-width: 185px; }
   .titlebar-search kbd { display: none; }
   .titlebar-breadcrumb { padding-inline: 8px; }
+  .titlebar-breadcrumb span { display: none; }
+  .app-shell:not(.sidebar-collapsed) .window-titlebar .titlebar-brand { flex-basis: auto; padding-inline: 10px; }
+  .app-shell:not(.sidebar-collapsed) .window-titlebar .titlebar-window-controls[data-window-look="macos"] + .titlebar-brand { flex-basis: auto; }
 }
 @media (max-width: 700px) {
   .app-shell.sidebar-collapsed { --shell-sidebar-width: 64px; }
-  .app-shell > .window-titlebar { grid-template-columns: minmax(0, 1fr) 32px auto; }
+  .app-shell > header.window-titlebar { grid-template-columns: minmax(0, 1fr) 32px auto; }
   .titlebar-search { justify-content: center; padding: 0; }
-  .titlebar-search span { display: none; }
+  .titlebar-search span, .titlebar-brand span { display: none; }
+  .window-titlebar[data-window-style="capsule"] .titlebar-search { padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .titlebar-brand { transition: none; } }

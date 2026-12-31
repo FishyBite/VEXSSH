@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const palettes = ["midnight", "graphite", "paper", "forest", "dusk"];
+const palettes = ["harbor", "orchid", "linen", "glacier", "midnight", "graphite", "paper", "forest", "dusk"];
 const fonts = ["JetBrains Mono", "IBM Plex Mono"];
 const sample = "\x1b[2J\x1b[H\x1b[31mi\x1b[32mW\x1b[0m plain \x1b[38;2;70;160;230mRGB\x1b[0m";
 const colorsOf = element => element.evaluate(node => {

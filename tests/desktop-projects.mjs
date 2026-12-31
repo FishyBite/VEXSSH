@@ -15,11 +15,13 @@ export async function exerciseProjects({page,expect,nav}) {
       return null;
     };
   });
+  await page.getByRole("button",{name:"View options",exact:true}).click();
   await page.getByRole("button",{name:"Machines",exact:true}).click();
   const machines=page.getByLabel("Saved machines");
   await expect(machines.getByRole("heading",{name:"key.example.invalid"})).toBeVisible();
   await expect(machines.getByRole("heading",{name:"This computer"})).toBeVisible();
   await expect(machines.getByText("Other console")).toHaveCount(0);
+  await page.getByRole("button",{name:"More host actions",exact:true}).click();
   await page.getByRole("button",{name:"Projects",exact:true}).click();
   await page.getByRole("button",{name:"New launch set"}).click();
   const editor=page.getByRole("dialog",{name:"Edit launch set"});

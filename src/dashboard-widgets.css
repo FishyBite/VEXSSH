@@ -1,12 +1,21 @@
-.dashboard-metrics { margin-bottom:20px; }
+.dashboard-metrics { margin-bottom:18px; container:metrics / inline-size; }
 .dashboard-metrics header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
 .dashboard-metrics header span { display:flex; gap:8px; align-items:center; font-weight:600; margin-right:auto; }
 .dashboard-metrics header select { max-width:210px; }
 .widget-link { color:var(--accent-text); padding:6px; }
-.metric-widget-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; }
-.metric-widget { display:flex; gap:11px; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; min-width:0; }
+.metric-widget-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.metric-widget { display:flex; gap:9px; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:11px 13px; min-width:0; }
 .metric-widget > svg { flex-shrink:0; color:var(--accent-text); }
-.metric-widget div { display:flex; flex-direction:column; gap:6px; min-width:0; width:100%; }
-.metric-widget strong { overflow:hidden; text-overflow:ellipsis; font-size:20px; font-variant-numeric:tabular-nums; }
+.metric-widget div { display:flex; flex-direction:column; gap:4px; min-width:0; width:100%; }
+.metric-widget strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:17px; font-variant-numeric:tabular-nums; }
 .metric-widget small { color:var(--muted); overflow-wrap:anywhere; }
-.metric-widget progress { width:100%; height:5px; accent-color:var(--accent); }
+.metric-widget progress { width:100%; height:4px; appearance:none; accent-color:var(--accent); }
+.metric-widget progress::-webkit-progress-bar { border-radius:3px; background:var(--elevated); }
+.metric-widget progress::-webkit-progress-value { border-radius:3px; background:var(--accent); }
+@container metrics (max-width:715px) {
+  .metric-widget-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+  .metric-widget { padding:8px 10px; gap:7px; }
+  .metric-widget div { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; }
+  .metric-widget strong { text-align:right; font-size:13px; }
+  .metric-widget :is(progress,small:last-child) { grid-column:1/-1; }
+}

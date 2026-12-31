@@ -21,7 +21,8 @@ export async function exerciseArchiveAndMonitor({page, expect, nav, paletteActio
   await extract.getByLabel("New destination folder").fill("Unpacked");
   await button("Extract", extract).click();
   await expect.poll(async () => (await calls("file_archive")).at(-1)).toEqual({...job, mode:"extract", entries:["Documents.zip"], output:"Unpacked"});
-  if (!await nav("Monitoring").isVisible()) await button("Sidebar").click();
+  if (!await nav("Tools section").isVisible()) await button("Sidebar").click();
+  await nav("Tools section").click();
   await nav("Monitoring").click();
   await expect(page.getByRole("cell", {name:"job",exact:true})).toBeVisible();
   await button("Refresh metrics").click();
