@@ -1,0 +1,90 @@
+.modal:has(> .host-editor) {
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  max-height:calc(100dvh - 32px);
+}
+.host-editor, .host-editor-tabs {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+}
+.host-editor .modal-body {
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+}
+.host-editor .modal-body[hidden] { display:none; }
+.host-editor .error-box { flex-shrink:0; margin:0 24px 12px; }
+.host-editor .modal-footer, .host-editor-nav { flex-shrink:0; }
+.host-editor-nav {
+  display:flex;
+  gap:20px;
+  padding:0 24px;
+  border-bottom:1px solid var(--border);
+}
+.host-editor-nav [role=tab] {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding:12px 2px 10px;
+  font-size:12px;
+  font-weight:500;
+  color:var(--muted);
+  border-bottom:2px solid transparent;
+}
+.host-editor-nav [role=tab]:hover { color:var(--text); }
+.host-editor-nav [role=tab][data-state=active] { color:var(--accent-text); border-color:var(--accent); }
+.host-editor-nav i { width:6px; height:6px; border-radius:100%; background:var(--success); }
+.host-editor-nav .needs-review { background:var(--warning); }
+.host-startup { display:grid; grid-template-columns:minmax(0,1fr); gap:17px; }
+.host-startup h3 { font-size:14px; margin-bottom:5px; }
+.host-startup p, .startup-presets small { font-size:12px; line-height:1.55; color:var(--muted); }
+.startup-presets {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:9px;
+}
+.startup-presets button {
+  text-align:left;
+  padding:12px;
+  border-radius:var(--radius-md);
+  background:var(--bg);
+  border:1px solid var(--border);
+  transition:background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.startup-presets button:hover { background:var(--hover); border-color:var(--input-border); }
+.startup-presets button[aria-pressed=true] { background:var(--selection); border-color:var(--accent); }
+.startup-presets span { display:flex; justify-content:space-between; align-items:center; color:var(--muted); }
+.startup-presets button[aria-pressed=true] span { color:var(--accent-text); }
+.startup-presets strong { display:block; margin:10px 0 2px; font-size:12px; font-weight:600; }
+.startup-presets small { font-size:11px; }
+.startup-preview { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--bg); }
+.startup-preview > div, .startup-preview code { display:flex; gap:8px; align-items:center; }
+.startup-preview > div { padding:9px 13px; border-bottom:1px solid var(--border); font-size:11px; color:var(--muted); }
+.startup-preview > div span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.startup-preview code, .startup-custom textarea, .startup-custom span { font-family:"JetBrains Mono",monospace; }
+.startup-preview code { padding:16px 13px; }
+.startup-preview code svg { color:var(--success); }
+.startup-preview code span { color:var(--muted); }
+.startup-custom { display:grid; grid-template-columns:minmax(0,1fr); gap:7px; font-size:12px; }
+.startup-custom > div { display:flex; justify-content:space-between; gap:8px; }
+.startup-custom label { font-weight:500; }
+.startup-custom span { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); }
+.startup-custom .danger-text { color:var(--error); }
+.startup-custom textarea { width:100%; line-height:1.6; min-height:83px; max-height:32vh; }
+.host-startup .startup-scope { border-top:1px solid var(--border); padding-top:12px; }
+.startup-review { color:var(--text); font-size:12px; }
+.startup-review svg { color:var(--warning); flex-shrink:0; }
+@media (max-width:620px) {
+  .startup-presets { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-height:650px) {
+  .modal:has(> .host-editor) :is(.modal-body,.modal-header,.modal-footer) { padding-block:12px; }
+  .startup-presets button { padding:9px; }
+  .startup-presets strong { margin-top:5px; }
+  .host-startup { gap:10px; }
+  .host-startup .startup-scope { padding-top:7px; }
+  .startup-custom textarea { height:86px; }
+}

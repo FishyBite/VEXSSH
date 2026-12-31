@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type DragEvent, type ReactElement, type ReactNode } from "react";
-import { DropdownMenu } from "radix-ui";
+import { DropdownMenu, Tabs } from "radix-ui";
 import {
   Folder, MoreHorizontal, X, Files, NotebookPen, TerminalSquare, CornerUpRight,
   Server,
@@ -44,6 +44,8 @@ import { ConnectionCard, databaseAddress, serverAddress } from "./ConnectionCard
 import { request } from "./api";
 import { AuthenticationFields } from "./AuthenticationFields";
 import { HostForwards } from "./HostForwards";
+import { HostStartup } from "./HostStartup";
+import { startupMode, startupError, startupValue } from "./startupCommand";
 import { authenticationChoice } from "./authentication";
 import { EnvironmentBadge, environmentNames } from "./EnvironmentBadge";
 import { HostMark } from "./HostIdentity";
@@ -892,6 +894,20 @@ export function HostEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [tab, setTab] = useState("connection");
+  const [mode, setMode] = useState(() => startupMode(host?.startupCommand));
+  const [custom, setCustom] = useState(host?.startupCommand ?? "");
+  const [invalidPaste, setInvalidPaste] = useState("");
+  const [approvedFor, setApprovedFor] = useState("");
+  const command = startupValue(mode, custom);
+  const invalidStartup = invalidPaste || startupError(mode, command);
+  const production = form.environmentLabel === "production";
+  const target = JSON.stringify([form.hostname.trim(), form.port, form.username.trim(), form.jumpHostId, command]);
+  const review = production && mode === "custom" &&
+    (host?.startupCommand !== command || host.environmentLabel !== "production" ||
+      host.hostname !== form.hostname.trim() || host.port !== form.port ||
+      host.username !== form.username.trim() || host.jumpHostId !== form.jumpHostId);
+  const needsApproval = review && approvedFor !== target;
   const [environment, setEnvironment] = useState(
     Object.entries(form.environment || {})
       .map(([k, v]) => `${k}=${v}`)
@@ -906,12 +922,25 @@ export function HostEditor({
         if (!v && !busy) onClose();
       }}
       title={host ? "Edit host" : "New host"}
-      description="Save the connection details. Credentials are entered when you connect."
+      description="Configure the SSH connection and what runs after login."
       wide
     >
       <form
+        className="host-editor"
+        noValidate
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
+          const editor = e.currentTarget;
+          if (!editor.checkValidity()) {
+            setTab("connection");
+            requestAnimationFrame(() => { if (editor.isConnected) editor.reportValidity(); });
+            return;
+          }
+          if (invalidStartup || needsApproval) {
+            setTab("startup");
+            return;
+          }
           setBusy(true);
           setError("");
           try {
@@ -920,8 +949,11 @@ export function HostEditor({
             const env: Record<string, string> = {};
             for (const line of environment.split("\n").filter(Boolean)) {
               const i = line.indexOf("=");
-              if (i < 1 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, i)))
+              if (i < 1 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, i))) {
+                setTab("connection");
+                setAdvanced(true);
                 throw new Error("Environment entries must use NAME=value.");
+              }
               env[line.slice(0, i)] = line.slice(i + 1);
             }
             await onSave({
@@ -929,6 +961,7 @@ export function HostEditor({
               name: form.name.trim(),
               hostname: form.hostname.trim(),
               username: form.username.trim(),
+              startupCommand: command || undefined,
               environment: env,
             });
           } catch (e) {
@@ -938,7 +971,14 @@ export function HostEditor({
           }
         }}
       >
-        <div className="modal-body form-grid">
+        <Tabs.Root value={tab} onValueChange={setTab} className="host-editor-tabs">
+          <Tabs.List className="host-editor-nav" aria-label="SSH host settings">
+            <Tabs.Trigger value="connection"><Server size={15}/>Connection</Tabs.Trigger>
+            <Tabs.Trigger value="startup"><TerminalSquare size={15}/>Startup
+              {mode !== "off" && <i aria-hidden className={invalidStartup || needsApproval ? "needs-review" : ""}/>}
+            </Tabs.Trigger>
+          </Tabs.List>
+          <Tabs.Content value="connection" forceMount hidden={tab !== "connection"} className="modal-body form-grid">
           <Field label="Host name">
             <input
               autoFocus
@@ -1120,21 +1160,26 @@ export function HostEditor({
               <label className="checkbox-field" title="Allow this server to request authentication signatures from your local OpenSSH agent.">
                 <input type="checkbox" checked={!!form.agentForwarding} onChange={e => set("agentForwarding", e.target.checked)}/>Forward local SSH agent
               </label>
-              <Field label="Startup command" hint="Runs once in each newly attached shell. Leave empty for a normal prompt.">
-                <input value={form.startupCommand || ""} maxLength={4096} onChange={e => set("startupCommand", e.target.value)} placeholder="Optional"/>
-              </Field>
               <HostForwards rules={form.savedForwards || []} change={rules => set("savedForwards", rules)}/>
             </>
           )}
-          <div className="span-2">
-            <ErrorBox error={error} />
-          </div>
-        </div>
+          </Tabs.Content>
+          <Tabs.Content value="startup" className="modal-body">
+            <HostStartup host={form} mode={mode} command={command} error={invalidStartup}
+              choose={next => {setMode(next);setInvalidPaste("");}}
+              change={draft => {setCustom(draft);setInvalidPaste("");}}
+              rejectPaste={setInvalidPaste}
+              review={review} acknowledged={!needsApproval} acknowledge={ok => setApprovedFor(ok ? target : "")}/>
+          </Tabs.Content>
+        </Tabs.Root>
+        <ErrorBox error={invalidStartup || error}/>
         <footer className="modal-footer">
+          {tab === "connection" && (needsApproval || invalidStartup) &&
+            <Button variant="ghost" onClick={() => setTab("startup")}>Review startup</Button>}
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" busy={busy}>
+          <Button variant="primary" type="submit" busy={busy} disabled={!!invalidStartup || needsApproval}>
             Save host
           </Button>
         </footer>

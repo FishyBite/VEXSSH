@@ -56,6 +56,7 @@ async def main():
     password = secrets.token_urlsafe(24)
     host = asyncssh.generate_private_key("ssh-ed25519")
     verified = asyncio.Event()
+    startup_checks = []
 
     class Server(asyncssh.SSHServer):
         def connection_made(self, connection):
@@ -79,7 +80,22 @@ async def main():
 
     async def remote(process):
         from asyncssh.stream import SSHUNIXStreamSession, SSHReader, SSHWriter
+        if startup_checks:
+            if len(startup_checks) == 1:
+                assert not process.command
+                mode = "skipStartup"
+            else:
+                assert process.command == "cd '/fixture' && exec \"${SHELL:-/bin/sh}\" -i"
+                mode = "open here"
+            assert (await process.stdin.readline()).rstrip("\r\n") == "manual-input"
+            assert (await process.stdin.readline()).rstrip("\r\n") == "finish"
+            startup_checks.append(mode)
+            process.stdout.write("no-startup-verified\n")
+            process.exit(0)
+            return
         assert (await process.stdin.readline()).strip() == "fixture-start"
+        for expected in ("clear", "cls", "  echo ✓"):
+            assert (await process.stdin.readline()).rstrip("\r\n") == expected
         process.stdout.write("startup-received\n")
         connection = process.channel.get_connection()
         channel = connection.create_agent_channel()
@@ -105,6 +121,7 @@ async def main():
         verified.set()
         process.stdout.write("forwarded-signature-verified\n")
         assert (await process.stdin.readline()).strip() == "finish"
+        startup_checks.append("once")
         process.exit(0)
 
     async def echo_session(reader, writer):
@@ -132,6 +149,8 @@ async def main():
             code = await child.wait()
             if code or not verified.is_set():
                 raise SystemExit(code or 1)
+            assert startup_checks == ["once", "skipStartup", "open here"], startup_checks
+            print("Verified startup exactly once, skipped connections and opening a directory.")
         finally:
             server.close()
             await server.wait_closed()

@@ -16,7 +16,13 @@ VEXSSH is a Windows app for working with servers and serial devices. Hosts bring
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
 
-## What's new in 1.6.1
+## What's new in 1.6.2
+
+Open **Hosts → … → Edit host → Startup** to choose what runs after you log in. Choose **Linux / macOS** for `clear`, **Windows** for `cls`, or **Custom** to enter commands for the remote shell. For example, enter `clear`, `cd /var/log` and `pwd` on separate lines. Choose **Off** to keep the normal prompt.
+
+VEXSSH sends the lines together once per new SSH terminal. It skips background reconnects, connections started for files or databases, and **Open terminal here**. Keep secrets out of this field. Commands are saved as plain text in the host profile.
+
+### Also in 1.6.1
 
 Switch workspaces and return to your open terminals, files and query drafts while the app is running. Use **Ctrl+Shift+P** to find an open session or **Ctrl+Shift+T** to start a new one. To search across workspaces, turn on **Include sessions from other workspaces** in the command palette. In **Settings → Appearance**, set a workspace accent and choose which sidebar items appear on this device.
 

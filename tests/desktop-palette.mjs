@@ -26,6 +26,11 @@ const fixture = JSON.parse(
   ),
 );
 if (process.env.VEXSSH_TERMINAL_CLIPBOARD === "1") delete fixture.state_load.settings.copyOnSelect;
+if (process.env.VEXSSH_STARTUP === "1") {
+  Object.assign(fixture.state_load.hosts[0], {
+    name:"Build lab", hostname:"build.example.invalid", environmentLabel:"lab", startupCommand:"pwd",
+  });
+}
 if (process.env.VEXSSH_UI_16 === "1" || process.env.VEXSSH_UI_161 === "1") {
   const { prepareUi16 } = await import("./desktop-ui-16.mjs");
   prepareUi16(fixture);
@@ -552,6 +557,11 @@ try {
       }
       try {
         await page.goto(url);
+        if (process.env.VEXSSH_STARTUP === "1") {
+          const {exerciseStartup} = await import("./desktop-startup.mjs");
+          reports.push(await exerciseStartup({page, expect, fixture, directory:process.env.VEXSSH_HOST_CAPTURE}));
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); continue;
+        }
         if (process.env.VEXSSH_UI_161 === "1") {
           const {exerciseUi161} = await import("./desktop-ui-161.mjs");
           reports.push(await exerciseUi161({page, expect, nav}));

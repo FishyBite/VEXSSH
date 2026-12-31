@@ -68,7 +68,7 @@ export function readNamedLayouts(raw: string | null): NamedLayout[] {
 type LayoutRestore = {
   hosts: () => Host[];
   sessions: () => Session[];
-  connect: (hostId: string) => Promise<Session>;
+  connect: (hostId: string, view: PaneView) => Promise<Session>;
   close: (session: Session) => Promise<void>;
   verify: (session: Session) => Promise<void>;
   commit: (pair: [Session, Session], opened: Session[]) => void;
@@ -99,7 +99,7 @@ export async function restoreNamedLayout(layout: NamedLayout, restore: LayoutRes
       const available = matching.find(s => !layout.panes.some(other => other !== pane && other.tabId === sessionTabId(s)));
       let session = preferred || available;
       if (!session) {
-        session = await restore.connect(pane.hostId);
+        session = await restore.connect(pane.hostId, pane.view);
         opened.push(session);
         verifyProfiles();
         if (session.hostId !== pane.hostId || session.routeToken !== pane.routeToken)

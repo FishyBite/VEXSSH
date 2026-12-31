@@ -24,6 +24,11 @@ function callbacks(live: Session[] = []) {
   };
 }
 describe("named split layouts", () => {
+  it("distinguishes terminal startup from a file-only connection for each restored pane", async () => {
+    const cb = callbacks();
+    await restoreNamedLayout(named, cb);
+    expect(cb.connect.mock.calls).toEqual([["alpha","Terminal"],["beta","Files"]]);
+  });
   it("captures pane order, focused side, modes and both file paths, isolated by workspace", () => {
     expect(named).toMatchObject({ratio:64, split:"vertical", activePane:1,
       panes:[{hostId:"alpha", view:"Terminal", folders:folders(sessions[0])}, {hostId:"beta", view:"Files", folders:folders(sessions[1])}]});

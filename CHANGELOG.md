@@ -4,6 +4,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-31
+
+### SSH startup commands
+
+- Open Hosts → Edit host → Startup. Choose Linux / macOS for `clear`, Windows for `cls`, or Custom for one or more shell commands. Existing commands are preserved. New hosts start with this feature off.
+- Each new SSH terminal sends the commands once. Switching tabs, automatic reconnects, file and database connections, and Open terminal here skip them.
+- Review new custom commands on production hosts before saving. Commands are stored as plain text. Keep passwords and tokens out of the editor.
+- Pressing Enter on an unfinished snippet keeps it in the command bar without opening a production prompt.
+
+### Upgrading from 1.6.0
+
+- Includes the 1.6.1 workspace and session improvements, grouped host list, server notes, certificate reminders, file comparisons, unified transfers, database filters, multi-host monitoring, USB serial recovery and notification shortcuts.
+
 ## [1.6.1] - 2026-12-31
 
 ### Hosts and workspaces
@@ -214,7 +227,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.6.2...HEAD
+[1.6.2]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.2
 [1.6.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.1
 [1.6.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.0
 [1.5.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.1

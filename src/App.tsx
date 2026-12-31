@@ -145,6 +145,7 @@ type ConnectionFlow = {
   onCancelled?: () => void;
   stageForLayout?: boolean;
   recoverInPlace?: boolean;
+  automaticReconnect?: boolean;
 };
 export default function App() {
   const [config, setConfig] = useState<Config>(emptyConfig);
@@ -589,7 +590,7 @@ export default function App() {
           )
             return;
           try {
-            const result = await connectSsh(session.hostId, controller.signal);
+            const result = await connectSsh(session.hostId, controller.signal, {skipStartup:true});
             if (!("sessionId" in result)) {
               if (currentFlow.current || controller.signal.aborted) {
                 if (!controller.signal.aborted) notify(`Reconnect ${session.name} to finish authentication.`, true);
@@ -604,6 +605,7 @@ export default function App() {
                 const destination = viewRef.current === "Database" ? "Database" : viewRef.current === "Files" ? "Files" : "Terminal";
                 const flow = createFlow(host, destination, sessionId);
                 flow.recoverInPlace = true;
+                flow.automaticReconnect = true;
                 presentChallenge(flow, result);
               }
               return;
@@ -895,7 +897,10 @@ export default function App() {
     setConnecting(true);
     setConnectError("");
     try {
-      const result = await connectSsh(connectHost.id, flow.controller.signal, options);
+      const result = await connectSsh(connectHost.id, flow.controller.signal, {
+        ...options,
+        skipStartup: connectDestination !== "Terminal" || !!flow.automaticReconnect,
+      });
       if (currentFlow.current !== flow) {
         if ("sessionId" in result) await request("ssh_disconnect", {sessionId: result.sessionId}).catch(() => {});
         return;
@@ -1080,7 +1085,7 @@ export default function App() {
       await restoreNamedLayout(layout, {
         hosts: () => configRef.current.hosts.filter(host => host.workspaceId === workspace),
         sessions: () => sessionsRef.current,
-        connect: hostId => connectSavedRoute(hostId, controller.signal, "Terminal", undefined, true),
+        connect: (hostId, view) => connectSavedRoute(hostId, controller.signal, view, undefined, true),
         close: session => request<void>("ssh_disconnect", {sessionId:session.id}),
         signal: controller.signal, verify: verifyLayoutSession,
         commit: (pair, opened) => {

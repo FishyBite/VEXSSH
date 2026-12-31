@@ -161,7 +161,7 @@ try {
   await command.press("Tab");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await command.press("Enter");
-  if (await production.isVisible()) await approve();
+  await expect(production).toHaveCount(0);
   await expect(command).toHaveValue("oc get pods -n {{namespace}}");
   await expect(
     page.getByText("Fill in the snippet variables before sending."),

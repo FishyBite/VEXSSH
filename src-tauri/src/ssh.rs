@@ -606,6 +606,25 @@ fn terminal_emitter(app: &tauri::AppHandle) -> TerminalEvents {
     })
 }
 
+// A Files or Database connection can attach a hidden PTY. Only an explicitly
+// opened shell should receive the profile commands. "Open here" already runs
+// its own directory command and must keep that working directory.
+fn startup_input(host: &Value, payload: &Value, command: Option<&str>) -> Option<Vec<u8>> {
+    if payload["skipStartup"] == true || command.is_some() {
+        return None;
+    }
+    let script = host["startupCommand"].as_str()?;
+    if script.trim().is_empty() {
+        return None;
+    }
+    // The profile validator only permits LF. A PTY expects Enter as CR.
+    let mut bytes = script.replace('\n', "\r").into_bytes();
+    if bytes.last() != Some(&b'\r') {
+        bytes.push(b'\r');
+    }
+    Some(bytes)
+}
+
 fn start_terminal(
     state: &AppState,
     emit: TerminalEvents,
@@ -633,11 +652,7 @@ fn start_terminal(
     } else {
         None
     };
-    let mut startup = host["startupCommand"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| format!("{value}\r").into_bytes());
+    let mut startup = startup_input(&host, payload, command);
     let config = state.config()?;
     let profile = config["terminalProfiles"].as_array().and_then(|profiles| {
         profiles
@@ -899,6 +914,31 @@ mod policy_tests {
     use super::*;
 
     #[test]
+    fn startup_input_preserves_lines_and_only_targets_normal_shells() {
+        for (input, output) in [
+            ("clear", "clear\r"),
+            ("cls\n", "cls\r"),
+            ("  echo ✓\nclear\n\n  ls -l", "  echo ✓\rclear\r\r  ls -l\r"),
+            ("clear\n  cls\n", "clear\r  cls\r"),
+        ] {
+            let host = json!({"startupCommand":input});
+            assert_eq!(
+                startup_input(&host, &json!({}), None).unwrap(),
+                output.as_bytes()
+            );
+            assert!(startup_input(&host, &json!({"skipStartup":true}), None).is_none());
+            assert!(startup_input(&host, &json!({}), Some("cd /tmp")).is_none());
+        }
+        for host in [
+            json!({}),
+            json!({"startupCommand":""}),
+            json!({"startupCommand":" \n  "}),
+        ] {
+            assert!(startup_input(&host, &json!({}), None).is_none());
+        }
+    }
+
+    #[test]
     fn legacy_host_key_preferences_do_not_override_transport_policy() {
         for value in [
             json!("ssh-rsa"),
@@ -974,7 +1014,7 @@ mod live_tests {
         let forward = free.local_addr().unwrap();
         drop(free);
         state.save_config(json!({"hosts":[{"id":"test","hostname":"127.0.0.1","port":fixture["port"],"username":"fixture","authMethod":"password","agentForwarding":true,
-            "startupCommand":"fixture-start","savedForwards":[{"id":"echo","type":"local","bindHost":"127.0.0.1","bindPort":forward.port(),"targetHost":"127.0.0.1","targetPort":fixture["echoPort"],"autoStart":true}]}]})).unwrap();
+            "startupCommand":"fixture-start\nclear\ncls\n  echo ✓\n","savedForwards":[{"id":"echo","type":"local","bindHost":"127.0.0.1","bindPort":forward.port(),"targetHost":"127.0.0.1","targetPort":fixture["echoPort"],"autoStart":true}]}]})).unwrap();
         crate::security::trust_host(
             &state,
             "test",
@@ -1048,6 +1088,54 @@ mod live_tests {
             assert_eq!(event, "terminal-data", "{packet}");
         }
         assert!(state.inner.tunnels.lock().unwrap().is_empty());
+
+        // The fixture rejects even a single extra startup line on either
+        // shell. Write before attaching to exercise the implicit attach path.
+        let mut config = state.config().unwrap();
+        config["hosts"][0]["savedForwards"] = json!([]);
+        config["hosts"][0]["agentForwarding"] = json!(false);
+        state.save_config(config).unwrap();
+        let here = directory_command("/fixture").unwrap();
+        for (payload, command) in [
+            (json!({"skipStartup":true}), None),
+            (json!({}), Some(here.as_str())),
+        ] {
+            let (send, receive) = mpsc::channel();
+            let emit: TerminalEvents = Arc::new(move |kind, data| {
+                let _ = send.send((kind.to_owned(), data));
+            });
+            let shell = start_terminal(
+                &state,
+                emit,
+                &payload,
+                open_session(&state, "test").unwrap(),
+                state.capture_binding("test").unwrap(),
+                Instant::now(),
+                command,
+            )
+            .unwrap();
+            let transport = json!({"sessionId":shell["sessionId"],"data":"manual-input\r"});
+            control(&state, "ssh_write", transport.clone()).unwrap();
+            control(&state, "ssh_attach", transport.clone()).unwrap();
+            control(&state, "ssh_attach", transport.clone()).unwrap();
+            control(
+                &state,
+                "ssh_write",
+                json!({"sessionId":shell["sessionId"],"data":"finish\r"}),
+            )
+            .unwrap();
+            let mut output = Vec::new();
+            loop {
+                let (event, packet) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+                if event == "terminal-status" {
+                    assert_eq!(packet["status"], "disconnected");
+                    break;
+                }
+                assert_eq!(event, "terminal-data");
+                output.extend(STANDARD.decode(packet["data"].as_str().unwrap()).unwrap());
+            }
+            assert!(String::from_utf8_lossy(&output).contains("no-startup-verified"));
+        }
     }
 
     #[test]

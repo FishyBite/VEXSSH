@@ -57,6 +57,7 @@ export function TerminalCommandBar({
   }
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!visible || disabled || unresolved || !command.trim() || pending.current) return;
     if (production) {setReview(command);return;}
     void submit(command);
   }

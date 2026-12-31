@@ -6,8 +6,13 @@ use uuid::Uuid;
 pub fn validate_profile(host: &Value) -> Result<(), String> {
     if let Some(command) = host.get("startupCommand") {
         let command = command.as_str().ok_or("Invalid startup command")?;
-        if command.len() > 4096 || command.chars().any(char::is_control) {
-            return Err("Enter a single startup command of at most 4096 bytes.".into());
+        if command.len() > 4096 {
+            return Err("Startup commands must fit in 4096 UTF-8 bytes.".into());
+        }
+        if command.chars().any(|c| c != '\n' && c.is_control()) {
+            return Err(
+                "Only line breaks are allowed as control characters in startup commands.".into(),
+            );
         }
     }
     if let Some(value) = host.get("savedForwards") {
@@ -166,6 +171,29 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), "hello\n✓");
         assert!(save_transcript(&json!({"path":"relative.txt","text":"x"})).is_err());
     }
+    #[test]
+    fn startup_commands_accept_line_feeds_and_count_utf8_bytes() {
+        for value in ["", " ", "\n \n", "clear", "cls", "cd /tmp\n  echo ✓\n"] {
+            assert!(validate_profile(&json!({"startupCommand":value})).is_ok());
+        }
+        let limit = "🖥".repeat(1024);
+        assert_eq!(limit.len(), 4096);
+        assert!(validate_profile(&json!({"startupCommand":limit})).is_ok());
+        assert!(validate_profile(&json!({"startupCommand":limit + "\n"})).is_err());
+        for value in [
+            "\r",
+            "\r\n",
+            "\0",
+            "\t",
+            "\u{001b}[2J",
+            "\u{007f}",
+            "\u{0085}",
+        ] {
+            assert!(validate_profile(&json!({"startupCommand":value})).is_err());
+        }
+        assert!(validate_profile(&json!({"startupCommand":["clear","cls"]})).is_err());
+    }
+
     #[test]
     fn rejects_control_sequences_and_bad_saved_ports() {
         assert!(validate_profile(&json!({"startupCommand":"cd /tmp && ls -l"})).is_ok());
