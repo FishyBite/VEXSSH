@@ -4,7 +4,24 @@
 
 Choose **Installer** to install or update VEXSSH on Windows x64. Choose **Portable** to run it directly with WebView2 already installed. Versions marked `rc` are release candidates.
 
-## 1.6.1 · Latest download
+## 1.6.2 · Latest download
+
+31 December 2026
+
+**SSH startup commands**
+
+- Open Hosts → Edit host → Startup. Choose Linux / macOS for `clear`, Windows for `cls`, or Custom for one or more shell commands. Existing commands are preserved. New hosts start with this feature off.
+- Each new SSH terminal sends the commands once. Switching tabs, automatic reconnects, file and database connections, and Open terminal here skip them.
+- Review new custom commands on production hosts before saving. Commands are stored as plain text. Keep passwords and tokens out of the editor.
+- Pressing Enter on an unfinished snippet keeps it in the command bar without opening a production prompt.
+
+**Upgrading from 1.6.0**
+
+- Includes the 1.6.1 workspace and session improvements, grouped host list, server notes, certificate reminders, file comparisons, unified transfers, database filters, multi-host monitoring, USB serial recovery and notification shortcuts.
+
+[Installer](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.2/VEXSSH-1.6.2-Windows-x64-Online-Setup.exe) · [Portable](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.2/VEXSSH-1.6.2-Windows-x64-Portable.exe) · [Signed update](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.2/VEXSSH-1.6.2-Windows-x64-Update.zip) · [SHA-256](https://github.com/FishyBite/VEXSSH/releases/download/v1.6.2/SHA256SUMS.txt) · [Full release notes](https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.2)
+
+## 1.6.1
 
 31 December 2026
 
