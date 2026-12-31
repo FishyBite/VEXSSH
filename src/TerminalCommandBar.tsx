@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { request } from "./api";
 import { commandSuggestions, type CommandSuggestion } from "./terminalCommands";
 import { message, type Session, type Snippet } from "./types";
-import { Button } from "./ui";
+import { Button, Confirm } from "./ui";
 import { History } from "lucide-react";
 
 export function TerminalCommandBar({
@@ -10,6 +10,7 @@ export function TerminalCommandBar({
   visible,
   snippets,
   workspaceId,
+  production,
   notify,
   focusTerminal,
   beginInput,
@@ -19,12 +20,14 @@ export function TerminalCommandBar({
   visible: boolean;
   snippets: Snippet[];
   workspaceId?: string;
+  production?: boolean;
   notify: (text: string, error?: boolean) => void;
   focusTerminal: () => void;
   reportedHistory?: () => string[];
   beginInput?: () => (() => void) | undefined;
 }) {
   const [command, setCommand] = useState("");
+  const [review,setReview] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [showMatches, setShowMatches] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -52,9 +55,14 @@ export function TerminalCommandBar({
     setShowMatches(false);
     input.current?.focus();
   }
-  async function send(event: FormEvent<HTMLFormElement>) {
+  function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (production) {setReview(command);return;}
+    void submit(command);
+  }
+  async function submit(draft:string) {
     if (
+      draft !== command ||
       !visible ||
       disabled ||
       unresolved ||
@@ -62,8 +70,7 @@ export function TerminalCommandBar({
       pending.current
     )
       return;
-    const form = event.currentTarget;
-    const draft = command;
+    const form = input.current?.form;
     pending.current = true;
     const finishInput = beginInput?.();
     setSending(true);
@@ -75,7 +82,7 @@ export function TerminalCommandBar({
       );
       setCommand((value) => (value === draft ? "" : value));
       if (
-        form.isConnected &&
+        form?.isConnected &&
         form.contains(document.activeElement) &&
         input.current?.value === draft
       )
@@ -95,6 +102,9 @@ export function TerminalCommandBar({
       style={{ display: visible ? "flex" : "none" }}
       onSubmit={(event) => void send(event)}
     >
+      <Confirm open={visible && !!review} title="Send command to production?" danger
+        description={session.name + "\n\n" + review} confirmLabel="Send to production"
+        onClose={()=>setReview("")} onConfirm={()=>submit(review)} onCloseAutoFocus={event=>{event.preventDefault();input.current?.focus();}}/>
       <label htmlFor={commandId}>Command</label>
       <div className="terminal-command-field">
         <textarea

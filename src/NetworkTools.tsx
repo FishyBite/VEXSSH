@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
-import { Activity, ArrowRight, CheckCircle2, Clipboard, Globe2, Search, ShieldCheck, ShieldAlert } from "lucide-react";
+import { Activity, ArrowRight, BellPlus, CheckCircle2, Clipboard, Globe2, Search, ShieldCheck, ShieldAlert, Trash2 } from "lucide-react";
+import { endpointKey, endpointName, expiryBand, expiryLabel, watchLimit, type CertificateResult, type TlsTarget } from "./certificateWatch";
+import type { CertificateWatch } from "./useCertificateWatchlist";
 import { request } from "./api";
 import { writeClipboardText } from "./clipboard";
-import { Button, Empty, ErrorBox, Field, PageHeader } from "./ui";
+import { Button, Empty, ErrorBox, Field, IconButton, PageHeader } from "./ui";
 import { message, type Host } from "./types";
 import "./network-tools.css";
 
@@ -18,24 +20,6 @@ type ProbeResult = {
   timedOut?: boolean;
   truncated?: boolean;
   ports?: { port: number; reachable: boolean; elapsedMs: number; detail?: string }[];
-};
-type Certificate = {
-  subject: string;
-  issuer: string;
-  serial: string;
-  validFrom: string;
-  validUntil: string;
-  secondsRemaining: number;
-  sha256: string;
-  names: string[];
-  pem: string;
-};
-type CertificateResult = {
-  certificates: Certificate[];
-  validated: boolean;
-  validation: string;
-  protocol?: string;
-  chainSource: "presented" | "verification";
 };
 type ApiResponse = {
   status: number;
@@ -63,15 +47,17 @@ function useOperation<T extends CommandResult>() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<T>();
+  const [checkedAt, setCheckedAt] = useState(0);
   const inFlight = useRef(false);
-  const run = async (action: string, payload: Record<string, unknown>) => {
+  const clear = () => { setError(""); setResult(undefined); };
+  const run = async (execute: () => Promise<T | undefined>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
-    setError("");
-    setResult(undefined);
+    clear();
     try {
-      setResult(await request<T>(action, payload));
+      setResult(await execute());
+      setCheckedAt(Date.now());
     } catch (err) {
       setError(message(err));
     } finally {
@@ -79,7 +65,7 @@ function useOperation<T extends CommandResult>() {
       inFlight.current = false;
     }
   };
-  return { busy, error, result, run };
+  return { busy, error, result, run, clear, checkedAt };
 }
 
 function SourceField({ hosts, onSelect, disabled }: { hosts: Host[]; onSelect: (host: Host) => void; disabled: boolean }) {
@@ -114,21 +100,21 @@ function NetworkWorkspace({ hosts }: { hosts: Host[] }) {
   const [operation, setOperation] = useState<NetworkMode>("dns");
   const [startPort, setStartPort] = useState(22);
   const [endPort, setEndPort] = useState(22);
-  const { busy, result, error, run } = useOperation<ProbeResult>();
+  const { busy, result, error, run, clear } = useOperation<ProbeResult>();
   const validRange = Number.isInteger(startPort) && Number.isInteger(endPort) &&
     startPort >= 1 && endPort <= 65535 && endPort >= startPort && endPort - startPort < 64;
   return <section className="page network-page">
     <PageHeader title="Network Toolkit" description="Diagnose connectivity from this computer."/>
     <div className="network-workbench">
-      <form className="network-panel network-controls" onSubmit={event => {
+      <form className="network-panel network-controls" onChangeCapture={clear} onSubmit={event => {
         event.preventDefault();
         if (host.trim() && (operation !== "scan" || validRange))
-          void run("network_probe", { operation, host, startPort, endPort });
+          void run(() => request("network_probe", { operation, host, startPort, endPort }));
       }}>
         <h2>Probe</h2>
         <div role="group" aria-label="Network operation" className="network-segments">
           {networkOperations.map(item => <Button key={item.id} disabled={busy} aria-pressed={operation === item.id}
-            onClick={() => setOperation(item.id)}>{item.label}</Button>)}
+            onClick={() => { if (item.id !== operation) clear(); setOperation(item.id); }}>{item.label}</Button>)}
         </div>
         <SourceField hosts={hosts} disabled={busy} onSelect={item => {
           setHost(item.hostname);
@@ -183,35 +169,75 @@ function NetworkWorkspace({ hosts }: { hosts: Host[] }) {
   </section>;
 }
 
-function CertificatesWorkspace({ hosts }: { hosts: Host[] }) {
+function CertificatesWorkspace({ hosts, watch }: { hosts: Host[]; watch: CertificateWatch }) {
   const [host, setHost] = useState("");
   const [port, setPort] = useState(443);
   const [serverName, setServerName] = useState("");
-  const { busy, result, error, run } = useOperation<CertificateResult>();
+  const { busy, result, error, run, clear, checkedAt } = useOperation<CertificateResult>();
+  const target = {host, port, serverName};
+  const watched = watch.items.some(item => endpointKey(item) === endpointKey(target));
+  const openWatch = (item: TlsTarget) => {
+    setHost(item.host);
+    setPort(item.port);
+    setServerName(item.serverName);
+    void run(() => watch.inspect(item));
+  };
   const inspect = (event: React.FormEvent) => {
     event.preventDefault();
     if (host.trim() && Number.isInteger(port) && port >= 1 && port <= 65535)
-      void run("certificate_inspect", { host, port, serverName });
+      void run(() => watch.inspect(target));
   };
   return <section className="page network-page">
     <PageHeader title="Certificate Manager" description="Inspect a TLS endpoint, its certificate chain and expiry."/>
     <div className="network-workbench">
-      <form className="network-panel network-controls" onSubmit={inspect}>
+      <div className="certificate-side">
+      <form className="network-panel network-controls" onChangeCapture={clear} onSubmit={inspect}>
         <h2>TLS endpoint</h2>
-        <SourceField hosts={hosts} disabled={busy} onSelect={item => setHost(item.hostname)}/>
+        <SourceField hosts={hosts} disabled={busy} onSelect={item => { setHost(item.hostname); setServerName(""); }}/>
         <Field label="Host or IP address"><input required disabled={busy} value={host} maxLength={255} placeholder="server.example.com" onChange={event => setHost(event.target.value)}/></Field>
         <Field label="TLS port"><input required type="number" disabled={busy} min={1} max={65535} value={port || ""} onChange={event => setPort(Number(event.target.value))}/></Field>
         <Field label="Server name (SNI)" hint="Optional hostname for virtual hosts and identity verification.">
           <input disabled={busy} value={serverName} maxLength={255} onChange={event => setServerName(event.target.value)} placeholder="Same as host"/>
         </Field>
-        <Button type="submit" variant="primary" busy={busy} disabled={!host.trim() || !Number.isInteger(port) || port < 1 || port > 65535}><Search size={16}/>Inspect certificate</Button>
+        <Button type="submit" variant="primary" busy={busy} disabled={!!watch.checking || !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535}><Search size={16}/>Inspect certificate</Button>
+        {result && !watched && <Button disabled={watch.items.length >= watchLimit || !!watch.checking}
+          onClick={() => watch.add(target, result, checkedAt)}><BellPlus size={15}/>Add to watchlist</Button>}
       </form>
+      <section className="network-panel certificate-watch" aria-label="Certificate watchlist">
+        <h2>Watchlist · {watch.items.length}</h2>
+        <small className="network-hint">Watched endpoints are checked every 6 hours while this workspace is open on this device. Get alerts at 30, 14 and 7 days, on expiry or when the fingerprint changes.</small>
+        {!watch.items.length && <small className="network-hint">Inspect a certificate to add it here.</small>}
+        {watch.items.length >= watchLimit && <small>Watchlist full. Remove an endpoint to add another.</small>}
+        {[...watch.items].sort((a,b) => a.expiresAt - b.expiresAt).map(item => {
+          const label = endpointName(item);
+          const remaining = item.expiresAt - Date.now();
+          return <article key={endpointKey(item)}>
+            <div><button type="button" disabled={!!watch.checking} onClick={() => openWatch(item)}
+              title="Inspect again" aria-label={"Inspect " + label}>{label}</button>
+              <IconButton label={"Remove " + label + " from watchlist"} onClick={() => watch.remove(item)}><Trash2 size={14}/></IconButton>
+            </div>
+            <small className="network-hint">{watch.checking === endpointKey(item) ? "Checking…" : "Checked " + new Date(item.checkedAt).toLocaleString()}</small>
+            {item.unavailable ? <small className="watch-failure">Check failed · Select endpoint to retry</small> : <>
+              {!item.verified && <small className="watch-failure">Verification failed</small>}
+              <small data-expiry={expiryBand(remaining)}>{expiryLabel(remaining)}</small>
+            </>}
+            {item.baseline !== item.fingerprint && <details>
+              <summary>Fingerprint changed</summary>
+              <small>Previous SHA-256</small><code>{item.baseline}</code>
+              <small>Last observed SHA-256</small><code>{item.fingerprint}</code>
+              <Button variant="ghost" disabled={!!watch.checking || item.unavailable} onClick={() => watch.acknowledge(item)}>Acknowledge change</Button>
+            </details>}
+          </article>;
+        })}
+      </section>
+      </div>
       <section className="network-panel network-results" aria-label="Certificate details">
         <h2>Certificates</h2>
         <ErrorBox error={error}/>
         {busy && <p role="status" className="network-hint">Checking the TLS handshake…</p>}
         {!error && !busy && !result && <Empty title="Ready to inspect" description="Connect to a TLS endpoint to inspect its certificates." icon={<ShieldCheck size={28}/>}/>}
         {result && <>
+          <small className="network-hint certificate-target">{endpointName(target)} · {new Date(checkedAt).toLocaleString()}</small>
           <div className="network-validation" data-good={result.validated} role="status">
             {result.validated ? <CheckCircle2 size={19}/> : <ShieldAlert size={19}/>}
             <div><strong>{result.validated ? "Chain and hostname verified" : "Verification failed"}</strong><p>{result.validated ? result.protocol : result.validation}</p></div>
@@ -220,7 +246,7 @@ function CertificatesWorkspace({ hosts }: { hosts: Host[] }) {
           {result.chainSource === "verification" && <small className="network-hint">Showing the available verification chain.</small>}
           <CopyValue label="Copy certificate chain" value={result.certificates.map(cert => cert.pem).join("")}/>
           {result.certificates.map((certificate, index) => <details key={certificate.sha256} className="network-certificate" open={index === 0}>
-            <summary><span>{index === 0 ? "Server certificate" : `Chain certificate ${index}`}</span><span className="network-status" data-good={certificate.secondsRemaining > 0}>{certificate.secondsRemaining <= 0 ? "Expired" : `${Math.ceil(certificate.secondsRemaining / 86400)} days left`}</span></summary>
+            <summary><span>{index === 0 ? "Server certificate" : `Chain certificate ${index}`}</span><span className="network-status" data-expiry={expiryBand(certificate.secondsRemaining * 1000)}>{expiryLabel(certificate.secondsRemaining * 1000)}</span></summary>
             <dl className="network-data">
               <dt>Subject</dt><dd>{certificate.subject}</dd>
               <dt>Issuer</dt><dd>{certificate.issuer}</dd>
@@ -253,7 +279,7 @@ function ApiWorkspace() {
   const [systemProxy, setSystemProxy] = useState(false);
   const [responseTab, setResponseTab] = useState<"body" | "headers">("body");
   const [pretty, setPretty] = useState(true);
-  const { busy, result, error, run } = useOperation<ApiResponse>();
+  const { busy, result, error, run, clear } = useOperation<ApiResponse>();
   const bodyAllowed = method !== "GET" && method !== "HEAD";
   const needConfirm = mutates(method) || plainHttp(url);
   const updateTarget = (value: string) => { setUrl(value); setConfirmed(false); };
@@ -261,11 +287,11 @@ function ApiWorkspace() {
   return <section className="page network-page">
     <PageHeader title="API Client" description="Send HTTP requests and inspect status, response headers and payloads."/>
     <div className="network-workbench api-workbench">
-      <form className="network-panel network-controls" onSubmit={event => {
+      <form className="network-panel network-controls" onChangeCapture={clear} onSubmit={event => {
         event.preventDefault();
         if (url.trim() && (!needConfirm || confirmed)) {
           setConfirmed(false);
-          void run("api_request", requestPayload);
+          void run(() => request("api_request", requestPayload));
         }
       }}>
         <h2>Request</h2>
@@ -326,8 +352,8 @@ function ApiWorkspace() {
   </section>;
 }
 
-export default function NetworkTools({mode, hosts = []}: {mode: Mode; hosts?: Host[]}) {
+export default function NetworkTools({mode, hosts = [], watch}: {mode: Mode; hosts?: Host[]; watch: CertificateWatch}) {
   if (mode === "network") return <NetworkWorkspace hosts={hosts}/>;
-  if (mode === "certificates") return <CertificatesWorkspace hosts={hosts}/>;
+  if (mode === "certificates") return <CertificatesWorkspace hosts={hosts} watch={watch}/>;
   return <ApiWorkspace/>;
 }

@@ -7,3 +7,4 @@
 .notification-entry time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .notification-error { color:var(--danger); }
 .notification-success { color:var(--success); }
+.notification-entry > button { margin-inline-start:auto; flex:none; }

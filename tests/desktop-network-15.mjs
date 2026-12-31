@@ -24,7 +24,7 @@ export async function exerciseNetwork15({ page, expect, nav, fixture }) {
         return {validated:false,validation:"self-signed certificate",certificates:[{
           subject:"CN=host.example.invalid",issuer:"CN=Test CA",serial:"01",
           validFrom:"Jan 1 00:00:00 2026 GMT",validUntil:"Jan 1 00:00:00 2027 GMT",
-          secondsRemaining:432000,sha256:"AA:BB:CC:DD",names:["host.example.invalid"],pem:"certificate-data"
+          secondsRemaining:432000,sha256:window.fixture.fingerprint || "AA:BB:CC:DD",names:["host.example.invalid"],pem:"certificate-data"
         }],chainSource:"presented"};
       }
       if (action === "api_request") {
@@ -44,6 +44,8 @@ export async function exerciseNetwork15({ page, expect, nav, fixture }) {
   await expect(hostInput).toHaveValue(fixture.state_load.hosts[0].hostname);
   await probe();
   await expect(page.getByText("192.0.2.17",{exact:true})).toBeVisible();
+  await hostInput.fill("other.example.invalid");
+  await expect(page.getByText("192.0.2.17",{exact:true})).toHaveCount(0);
   for (const [label,output] of [["Ping","ping output"],["Traceroute","trace output"]]) {
     await button(label).click();
     await probe();
@@ -70,6 +72,24 @@ export async function exerciseNetwork15({ page, expect, nav, fixture }) {
   await expect(page.getByText("Verification failed",{exact:true})).toBeVisible();
   await expect(page.getByText("AA:BB:CC:DD",{exact:true})).toBeVisible();
   await expect(page.getByText("5 days left",{exact:true})).toBeVisible();
+  await button("Add to watchlist").click();
+  const watchlist = page.getByRole("region",{name:"Certificate watchlist"});
+  await expect(watchlist).toContainText("host.example.invalid:8443");
+  await hostInput.fill("new.example.invalid");
+  await expect(page.getByText("AA:BB:CC:DD",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Ready to inspect",{exact:true})).toBeVisible();
+  await page.evaluate(() => { window.fixture.fingerprint="11:22:33:44"; });
+  await watchlist.getByRole("button",{name:/^Inspect host/}).click();
+  await expect(watchlist).toContainText("Fingerprint changed");
+  await watchlist.getByText("Fingerprint changed").click();
+  await expect(watchlist).toContainText("AA:BB:CC:DD");
+  await expect(watchlist).toContainText("11:22:33:44");
+  await button("Acknowledge change").click();
+  await expect(watchlist).not.toContainText("Fingerprint changed");
+  await page.getByLabel("TLS port",{exact:true}).fill("443");
+  await expect(page.getByText("Ready to inspect",{exact:true})).toBeVisible();
+  await watchlist.getByRole("button",{name:/^Remove host/}).click();
+  await expect(watchlist).toContainText("Watchlist · 0");
   await nav("API Client").click();
   await expect(page.getByRole("heading",{name:"API Client",exact:true})).toBeVisible();
   await page.getByRole("combobox",{name:/Method/}).selectOption("POST");
@@ -84,6 +104,8 @@ export async function exerciseNetwork15({ page, expect, nav, fixture }) {
   await button("Headers (1)").click();
   await expect(page.getByText("application/json",{exact:true})).toBeVisible();
   await button("Body").click();
+  await page.getByLabel("Request URL",{exact:true}).fill("https://example.invalid/new");
+  await expect(page.getByText("201 Created",{exact:true})).toHaveCount(0);
   const calls = await page.evaluate(() => window.fixture.probes);
   assert.equal(calls.filter(call => call.action === "network_probe").length,5);
   assert.deepEqual(calls.at(-2),{action:"certificate_inspect",payload:{
@@ -92,5 +114,5 @@ export async function exerciseNetwork15({ page, expect, nav, fixture }) {
   assert.deepEqual(calls.at(-1),{action:"api_request",payload:{
     method:"POST",url:"http://127.0.0.1:8080/test",headers:"Content-Type: application/json",body:'{"x":1}',systemProxy:false
   }});
-  return {networkDiagnostics:true,tlsDetailsAndErrors:true,httpRequestAndResponse:true};
+  return {networkDiagnostics:true,tlsDetailsAndErrors:true,httpRequestAndResponse:true,watchlist:true,staleResultsCleared:true};
 }

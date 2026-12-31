@@ -8,7 +8,7 @@ export async function exerciseUtility15({page,expect,nav,fixture}) {
       if(args?.action?.startsWith("ftp_")) {
         window.ftpCalls.push({action:args.action,payload:args.payload});
         if(args.action==="ftp_list")return Promise.resolve(args.payload.remotePath==="/" ? ["folder","test.txt"] : ["nested.txt"]);
-        return Promise.resolve(null);
+        return Promise.resolve({id:args.action,status:"queued"});
       }
       if(command==="plugin:dialog|save")return Promise.resolve("C:\\fixture\\new.txt");
       if(command==="plugin:dialog|open")return Promise.resolve("C:\\fixture\\upload.txt");
@@ -35,9 +35,9 @@ export async function exerciseUtility15({page,expect,nav,fixture}) {
   await page.getByRole("button",{name:"Upload file",exact:true}).click();
   await expect(page.getByRole("dialog",{name:"Upload to FTP server?"})).toBeVisible();
   await page.getByRole("dialog",{name:"Upload to FTP server?"}).getByRole("button",{name:"Upload",exact:true}).click();
-  await expect.poll(()=>page.evaluate(()=>window.ftpCalls.some(c=>c.action==="ftp_upload"&&c.payload.confirmed))).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>window.ftpCalls.some(c=>c.action==="ftp_upload"&&c.payload.confirmed&&!!c.payload.workspace))).toBe(true);
   await page.getByRole("button",{name:/^Notifications/}).click();
-  await expect(page.getByRole("dialog",{name:"Notifications"})).toContainText("FTP upload completed");
+  await expect(page.getByRole("dialog",{name:"Notifications"})).toContainText("FTP upload queued");
   await page.getByRole("button",{name:"Clear history",exact:true}).click();
   await expect(page.getByText("You're all caught up")).toBeVisible();
   await page.getByRole("button",{name:"Done",exact:true}).click();

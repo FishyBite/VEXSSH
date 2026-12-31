@@ -1,12 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ArrowDownToLine, ArrowUpToLine, FolderOpen, RefreshCw } from "lucide-react";
 import { request } from "./api";
 import { Button, Confirm, ErrorBox, Field, PageHeader } from "./ui";
-import { message } from "./types";
+import { message, type Transfer } from "./types";
 import "./utility-workspaces.css";
 
-export default function FtpWorkspace({notify, onActivity}: {notify: (text: string, error?: boolean) => void; onActivity:(active:boolean)=>void}) {
+export default function FtpWorkspace({notify, onActivity, refresh, transfers, workspace}: {
+  notify: (text: string, error?: boolean) => void;
+  onActivity:(active:boolean)=>void;
+  refresh:()=>void | Promise<void>;
+  transfers:Transfer[];
+  workspace:string;
+}) {
   const [protocol, setProtocol] = useState("explicit");
   const [host, setHost] = useState("");
   const [port, setPort] = useState(21);
@@ -21,30 +27,45 @@ export default function FtpWorkspace({notify, onActivity}: {notify: (text: strin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [upload, setUpload] = useState<{localPath:string; remotePath:string}>();
+  const pendingUploads = useRef(new Set<string>());
   useEffect(() => { onActivity(busy); return () => onActivity(false); }, [busy, onActivity]);
   const payload = {protocol, host: host.trim(), port, username, password, allowPlaintext, caPath:protocol === "ftp" ? "" : caPath};
   const ready = !!payload.host && !!username && port > 0 && port <= 65535 && (protocol !== "ftp" || allowPlaintext);
   const remoteFile = (name: string) => path.replace(/\/+$/, "") + "/" + name;
 
   function resetListing() {
+    pendingUploads.current.clear();
     setNames([]); setListedPath(""); setSelected("");
   }
   async function list(folder = path) {
-    setBusy(true); setError(""); resetListing();
+    setBusy(true); setError("");
+    if (folder !== listedPath) resetListing();
     try {
       const entries = await request<string[]>("ftp_list", {...payload, remotePath:folder});
       setNames(entries); setPath(folder); setListedPath(folder);
-    } catch (e) { setError(message(e)); }
+    } catch (e) { resetListing(); setError(message(e)); }
     finally { setBusy(false); }
   }
+  // Only reload the same listing, never a new host or credential edited after queuing.
+  useEffect(() => {
+    if (busy || !pendingUploads.current.size || !listedPath) return;
+    let reload = false;
+    for (const job of transfers) {
+      if (!pendingUploads.current.has(job.id) || !["completed","failed","cancelled"].includes(job.status)) continue;
+      pendingUploads.current.delete(job.id);
+      if (job.status === "completed") reload = true;
+    }
+    if (reload) void list();
+  }, [transfers, busy, listedPath]);
   async function download() {
     if (!selected) return;
     setBusy(true); setError("");
     try {
       const localPath = await save({title:"Save FTP file to a new path", defaultPath:selected});
       if (!localPath) return;
-      await request("ftp_download", {...payload, remotePath:remoteFile(selected), localPath});
-      notify("FTP download completed · " + selected);
+      await request("ftp_download", {...payload, workspace, remotePath:remoteFile(selected), localPath});
+      notify("FTP download queued · " + selected);
+      void refresh();
     } catch (e) { setError(message(e)); }
     finally { setBusy(false); }
   }
@@ -60,7 +81,7 @@ export default function FtpWorkspace({notify, onActivity}: {notify: (text: strin
     finally { setBusy(false); }
   }
   return <section className="page utility-page">
-    <PageHeader title="FTP & FTPS" description="Browse, download and upload files using an FTP server."/>
+    <PageHeader title="FTP & FTPS" description="Browse files here. Track or cancel uploads and downloads in Transfers."/>
     <div className="utility-card utility-form">
       <Field label="Protocol"><select disabled={busy} value={protocol} onChange={e => {
         setProtocol(e.target.value); setPort(e.target.value === "implicit" ? 990 : 21);
@@ -105,9 +126,10 @@ export default function FtpWorkspace({notify, onActivity}: {notify: (text: strin
         if (!upload) return;
         setBusy(true); setError("");
         try {
-          await request("ftp_upload", {...payload, ...upload, confirmed:true});
-          notify("FTP upload completed");
-          await list();
+          const job = await request<Transfer>("ftp_upload", {...payload, workspace, ...upload, confirmed:true});
+          pendingUploads.current.add(job.id);
+          notify("FTP upload queued");
+          void refresh();
         } finally { setBusy(false); }
       }}/>
   </section>;

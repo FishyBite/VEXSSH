@@ -9,6 +9,8 @@ import { message } from "./types";
 import "./databaseTable.css";
 
 interface Props {
+  memory?:Map<string,TableView>;
+  production?:boolean;
   id: string;
   object: DbObject;
   readOnly: boolean;
@@ -16,6 +18,10 @@ interface Props {
   connectionLabel?: string;
   onColumns?: (object: DbObject, columns: string[]) => void;
 }
+export type TableView = {
+  criteria: TableRequest; previousOffsets:number[]; columnsVisible:boolean;
+  filterVisible:boolean; filterColumn:string; filterValue:string;
+};
 
 interface PageResponse {
   request: TableRequest;
@@ -29,17 +35,25 @@ export function DatabaseTableBrowser(props: Props) {
   return <TableBrowser key={JSON.stringify([id, object.schema, object.name, object.kind])} {...props} />;
 }
 
-function TableBrowser({ id, object, readOnly, disabled = false, connectionLabel, onColumns }: Props) {
+function TableBrowser({ id, object, readOnly, disabled = false, connectionLabel, onColumns, memory, production }: Props) {
   const { name, schema, kind } = object;
   const caption = [schema, name].filter(Boolean).join(".");
-  const [criteria, setCriteria] = useState<TableRequest>({ offset: 0, limit: 50 });
-  const [previousOffsets, setPreviousOffsets] = useState<number[]>([]);
+  const key = JSON.stringify([id,schema,name,kind]);
+  const saved = memory?.get(key);
+  const [criteria, setCriteria] = useState<TableRequest>(saved?.criteria || { offset: 0, limit: 50 });
+  const [previousOffsets, setPreviousOffsets] = useState<number[]>(saved?.previousOffsets || []);
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState<PageResponse>();
-  const [columnsVisible, setColumnsVisible] = useState(false);
-  const [filterVisible, setFilterVisible] = useState(false);
-  const [filterColumn, setFilterColumn] = useState("");
-  const [filterValue, setFilterValue] = useState("");
+  const [columnsVisible, setColumnsVisible] = useState(saved?.columnsVisible || false);
+  const [filterVisible, setFilterVisible] = useState(saved?.filterVisible || false);
+  const [filterColumn, setFilterColumn] = useState(saved?.filterColumn || "");
+  const [filterValue, setFilterValue] = useState(saved?.filterValue || "");
+  useEffect(()=>{
+    if (!memory) return;
+    memory.delete(key);
+    if (memory.size>=40) memory.delete(memory.keys().next().value!);
+    memory.set(key,{criteria,previousOffsets,columnsVisible,filterVisible,filterColumn,filterValue});
+  },[memory,key,criteria,previousOffsets,columnsVisible,filterVisible,filterColumn,filterValue]);
   const [edit, setEdit] = useState<{ row: EditRow; column: string }>();
   const [exportOpen, setExportOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -159,7 +173,7 @@ function TableBrowser({ id, object, readOnly, disabled = false, connectionLabel,
       <IconButton label="Next page" disabled={locked || !page?.hasMore || !page.rows.length} onClick={() => changePage(true)}><ChevronRight size={16} /></IconButton>
     </footer>
     {notice && <p className="db-note" role="status">{notice}</p>}
-    {edit && <EditCell id={id} object={object} row={edit.row} column={edit.column} target={[connectionLabel, caption].filter(Boolean).join(" · ")}
+    {edit && <EditCell id={id} object={object} row={edit.row} column={edit.column} target={[production && "PRODUCTION",connectionLabel, caption].filter(Boolean).join(" · ")}
       disabled={disabled || readOnly} onClose={() => setEdit(undefined)} onSaved={() => {
         setEdit(undefined);
         setNotice("Cell updated.");

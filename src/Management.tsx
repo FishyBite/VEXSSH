@@ -29,6 +29,8 @@ import type {
 import { maxSftpLimitKiB, message, uid, validSftpLimit } from "./types";
 import { appThemes, appThemeOptions, type AppTheme } from "./appThemes";
 import { WindowBarSample, WindowStylePicker } from "./WindowStylePicker";
+import { sidebarGroups } from "./sidebarPreferences";
+import type { WorkspaceAppearance } from "./workspacePreferences";
 import { SshConfigImport } from "./SshConfigImportDialog";
 import { getTerminalTheme, validTerminalForeground } from "./terminalThemes";
 import { terminalFontFamilies, TerminalPaletteOptions, TerminalPreview, TerminalTextColor } from "./TerminalAppearance";
@@ -714,7 +716,8 @@ export function Snippets({
     && snippetAvailable(snippet, targetWorkspace, session.hostId);
   const review = (snippet: Snippet) => {
     if (!session || !canRunHere(snippet)) return;
-    setExecuting({ snippet, sessionId: session.id, sessionName: session.name });
+    const production = config.hosts.find(h=>h.id===session.hostId)?.environmentLabel==="production";
+    setExecuting({ snippet, sessionId: session.id, sessionName: (production ? "PRODUCTION · " : "") + session.name });
     setCommand(snippet.command);
   };
   useEffect(() => {
@@ -1049,6 +1052,7 @@ export function Snippets({
   );
 }
 export function SettingsView({
+  changes, setChanges, localStyle, onStyleChange, localDirty, resetStyle, persistStyle,
   workspace,
   config,
   appearance,
@@ -1062,6 +1066,13 @@ export function SettingsView({
   notify: Notify;
   reload: () => Promise<void>;
   workspace: string;
+  changes:Partial<Settings>;
+  setChanges:React.Dispatch<React.SetStateAction<Partial<Settings>>>;
+  localStyle: WorkspaceAppearance;
+  onStyleChange: (style:WorkspaceAppearance)=>void;
+  localDirty: boolean;
+  resetStyle:()=>void;
+  persistStyle:()=>void;
 }) {
   const [tab, setTab] = useState("Appearance");
   const settingsScroll = useRef<HTMLDivElement>(null);
@@ -1070,7 +1081,6 @@ export function SettingsView({
   }, [tab]);
   const [shortcutFilter, setShortcutFilter] = useState("");
   const terminalCategory = useRef<HTMLButtonElement>(null);
-  const [changes, setChanges] = useState<Partial<Settings>>({});
   const draft = { ...config.settings, ...changes };
   const matchingShortcuts = filteredShortcuts(shortcutFilter, draft.shortcuts);
   const shortcutKeys = bindingKeys(draft.shortcuts);
@@ -1096,7 +1106,10 @@ export function SettingsView({
   >([]);
   const [remove, setRemove] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const savedSidebar = useRef(config.settings.sidebarCollapsed);
   useEffect(() => {
+    if (savedSidebar.current === config.settings.sidebarCollapsed) return;
+    savedSidebar.current = config.settings.sidebarCollapsed;
     setChanges(current => {
       if (current.sidebarCollapsed === undefined) return current;
       const next = { ...current };
@@ -1124,6 +1137,7 @@ export function SettingsView({
     setBusy(true);
     try {
       await save({ ...config, settings: draft });
+      persistStyle();
       setChanges({});
       notify("Settings saved");
     } catch (e) {
@@ -1174,6 +1188,8 @@ export function SettingsView({
         title="Settings"
         description="Make this workspace feel like yours."
       >
+        {(localDirty || Object.keys(changes).length > 0) && <Button variant="ghost" disabled={busy}
+          onClick={()=>{setChanges({});resetStyle();}}>Discard changes</Button>}
         <Button variant="primary" busy={busy} disabled={(tab === "Terminal" && invalidForeground) || (tab === "File transfer" && invalidTransferLimit)} onClick={() => void persist()}>
           <Save size={15} />
           Save changes
@@ -1214,6 +1230,24 @@ export function SettingsView({
                 <div><strong>SFTP</strong><code>logs/</code></div>
               </div>
               <WindowStylePicker value={draft.windowStyle} onChange={look => set("windowStyle", look)}/>
+              <details className="workspace-personalization">
+                <summary>Workspace accent &amp; sidebar · {config.workspaces.find(w=>w.id===workspace)?.name}</summary>
+                <div className="toolbar">
+                  <input type="color" aria-label="Workspace accent" value={localStyle.accent || draft.uiAccent || "#3b82f6"}
+                    onChange={e=>onStyleChange({...localStyle,accent:e.target.value})}/>
+                  <span>{localStyle.accent || "Use application accent"}</span>
+                  <Button variant="ghost" disabled={!localStyle.accent} onClick={()=>onStyleChange({...localStyle,accent:""})}>Reset accent</Button>
+                  <Button variant="ghost" disabled={!localStyle.hidden.length} onClick={()=>onStyleChange({...localStyle,hidden:[]})}>Show all items</Button>
+                </div>
+                <fieldset><legend>Visible sidebar items on this device</legend>
+                  <div className="sidebar-choices">{Object.values(sidebarGroups).flat().filter(item=>item!=="Hosts").map(item=>
+                    <label key={item} className="checkbox-field">
+                      <input type="checkbox" checked={!localStyle.hidden.includes(item)}
+                        onChange={e=>onStyleChange({...localStyle,hidden:e.target.checked ?
+                          localStyle.hidden.filter(x=>x!==item) : [...localStyle.hidden,item]})}/>{item}
+                    </label>)}</div>
+                </fieldset>
+              </details>
               <h3>Application theme</h3>
               <div className="theme-options" role="group" aria-label="Application theme">
                 {appThemeOptions.map((theme) => (
@@ -1601,7 +1635,7 @@ export function SettingsView({
           <ErrorBox error={error} />
         </div>
         <footer className="modal-footer">
-          <Button onClick={() => setBackup(null)}>Cancel</Button>
+          <Button disabled={busy} onClick={() => {setPassword("");setError("");setBackup(null);}}>Cancel</Button>
           <Button
             busy={busy}
             variant="primary"

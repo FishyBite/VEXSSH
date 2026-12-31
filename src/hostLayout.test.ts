@@ -1,6 +1,31 @@
 import { expect, it } from "vitest";
-import { hostLayoutKey, hostShortcuts, parseHostLayout, showSections, toggleGroup } from "./hostLayout";
-import type { Host } from "./types";
+import { hostDisplayMode, hostLayoutKey, hostShortcuts, parseHostLayout, showSections, toggleGroup } from "./hostLayout";
+import type { Host, RdpProfile } from "./types";
+import type { DatabaseProfile } from "./databaseProfiles";
+import { groupMachines, projectTargets } from "./workspaceProjects";
+
+it("defaults to List, preserves explicit 1.6 choices and stores Machines separately from other views", () => {
+  expect(hostDisplayMode(parseHostLayout(null, "Hosts"))).toBe("list");
+  expect(hostDisplayMode(parseHostLayout(null, "Hosts"), "cards")).toBe("cards");
+  expect(hostDisplayMode(parseHostLayout('{"mode":"machines"}', "Hosts"), "cards")).toBe("machines");
+  expect(hostDisplayMode(parseHostLayout('{"mode":"machines"}', "Recent"))).toBe("list");
+  expect(hostDisplayMode(parseHostLayout('{"mode":"broken"}', "Hosts"), "cards")).toBe("cards");
+});
+
+it("finds all protocols on one machine by group, tag, protocol, normalized address and local shell", () => {
+  const ssh = {id:"one", name:"Test", hostname:"Server.LAN.", username:"ops", port:22, workspaceId:"demo"} as Host;
+  const desktop = {id:"two",name:"Console",hostname:"server.lan",port:3389,workspaceId:"demo"} as RdpProfile;
+  const database = {id:"db",name:"App",host:"localhost",port:5432,presetId:"postgresql",viaSsh:true,sshHostId:ssh.id} as DatabaseProfile;
+  const targets = projectTargets("demo",[ssh,{...ssh,id:"other",workspaceId:"other"}],[desktop],[database],[]);
+  for (const query of ["SFTP","Remote Desktop","Database","Console","server.lan","ops","Team","backend"]) {
+    const matches = new Set(query === "Remote Desktop" ? ["rdp:two"] : ["Team","backend"].includes(query) ? ["ssh:one"] : []);
+    const machines = groupMachines(targets, query, matches);
+    expect([...machines.keys()]).toEqual(["server.lan"]);
+    expect(machines.get("server.lan")!.map(t => t.kind)).toEqual(["ssh","sftp","rdp","db"]);
+  }
+  expect([...groupMachines(targets, "PowerShell", new Set()).keys()]).toEqual(["This computer"]);
+  expect(groupMachines(targets, "nonexistent", new Set()).size).toBe(0);
+});
 
 it("groups saved hosts automatically, while keeping recent connections chronological", () => {
   const layout = parseHostLayout(null, "Hosts");

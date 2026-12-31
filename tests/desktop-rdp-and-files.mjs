@@ -87,7 +87,14 @@ export async function exerciseRemoteDesktopAndFiles({ page, expect, nav, palette
   await expect(button("Clipboard off")).toBeVisible();
   await expect.poll(presented).toBe(second.id);
   await expect.poll(fullscreen).toBe(false);
+  await nav("Hosts").click();
+  await expect.poll(presented).toBeNull();
+  const backgroundChecks = async () => (await actionCalls("rdp_status")).filter(call=>call.id===second.id).length;
+  const beforeDrop = await backgroundChecks();
   await page.evaluate(id => window.fixture.desktops.set(id, {state:"disconnected", reason:516}), second.id);
+  await expect.poll(backgroundChecks, {timeout:9000}).toBeGreaterThan(beforeDrop);
+  await expect(secondTab).toHaveAttribute("aria-description", /disconnected/);
+  await secondTab.click();
   await expect(viewport).toContainText("516");
   await expect.poll(presented).toBeNull();
   await button("Reconnect",viewport).click();

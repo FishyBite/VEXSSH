@@ -255,6 +255,7 @@ fn transport_disconnect_resume_and_conflict_policies() {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 destination: entry.destination.clone(),
                 host_id: "loop".into(),
+                ftp_workspace: None,
                 route_hosts: vec!["loop".into()],
                 direction: conflict_transfer.direction.clone(),
                 batch: batch.clone(),

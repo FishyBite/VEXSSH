@@ -61,6 +61,10 @@ export function OperationsTools({sessions, config, visible, workspace, onEditHos
   const connected = useMemo(() => sessions.filter(session => session.status === "connected" &&
     (!workspace || config.hosts.some(host => host.id === session.hostId && host.workspaceId === workspace))), [sessions, config.hosts, workspace]);
   const [view, setView] = useState<Tool>("Containers");
+  function targetName(session: Session) {
+    const host = config.hosts.find(h=>h.id===session.hostId);
+    return (host?.environmentLabel==="production" ? "PRODUCTION · " : "") + session.name + (host ? " ("+host.hostname+")" : "");
+  }
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [error, setError] = useState("");
   const [inventoryHost, setInventoryHost] = useState("");
@@ -181,7 +185,9 @@ export function OperationsTools({sessions, config, visible, workspace, onEditHos
       finally { setResourceBusy(false); }
     };
     if (operation === "logs" || operation === "describe") { void perform(); return; }
-    const target = connected.find(session => session.id === sessionId)?.name;
+    const chosen = connected.find(session => session.id === sessionId);
+    if (!chosen) return;
+    const target = targetName(chosen);
     setConfirmation({title:"Confirm resource action", description: operation + " " + (resource.namespace ? resource.namespace + "/" : "") + resource.name + " on " + target + (resource.context ? " · " + resource.context : "") + "?", run:() => void perform()});
   }
 
@@ -189,9 +195,12 @@ export function OperationsTools({sessions, config, visible, workspace, onEditHos
     if (!command.trim() || batchBusy || !targets.length || targets.length > 12) return;
     const input = command;
     const selected = targets.slice();
-    setConfirmation({title:"Run command on " + selected.length + " sessions?", description: selected.map(session => session.name).join(", ") + "\n\n" + input,
+    setConfirmation({title:"Run command on " + selected.length + " sessions?", description: selected.map(targetName).join(", ") + "\n\n" + input,
       run: () => {
         if (batchBusy) return;
+        if (!selected.every(s=>connected.some(t=>t.hostId===s.hostId && t.id===s.id))) {
+          setError("The selected sessions changed. Review your targets again."); return;
+        }
         setBatchBusy(true);
         setError("");
         setBatchResults([]);
@@ -224,7 +233,7 @@ export function OperationsTools({sessions, config, visible, workspace, onEditHos
     const detail = task.input.kind === "command" ? task.input.command : "Archive " + task.input.source + " in " + task.input.destination;
     setConfirmation({
       title:"Arm scheduled task?",
-      description:task.label + " on " + task.hostName + ". Runs in " + delay + " minutes" + (repeat ? " and repeats every " + repeat + " minutes." : " once.") + "\n\n" + detail,
+      description:task.label + " on " + targetName(taskSession) + ". Runs in " + delay + " minutes" + (repeat ? " and repeats every " + repeat + " minutes." : " once.") + "\n\n" + detail,
       run:() => {setTasks(list => [...list, {...task, nextRun:Date.now() + delay * 60_000}]); setTaskName(""); notify?.("Task armed.");},
     });
   }
@@ -265,7 +274,7 @@ export function OperationsTools({sessions, config, visible, workspace, onEditHos
         <div className="ops-targets">{connected.map(session => <label className="ops-target" key={session.id}>
           <input type="checkbox" checked={checked.includes(session.id)} disabled={batchBusy || (!checked.includes(session.id) && targets.length >= 12)}
             onChange={event => setChecked(current => event.target.checked ? [...current, session.id] : current.filter(id => id !== session.id))}/>
-          <span>{session.name}</span><small>{config.hosts.find(host => host.id === session.hostId)?.hostname}</small>
+          <span>{session.name}{config.hosts.find(h=>h.id===session.hostId)?.environmentLabel==="production" && <strong className="production-warning"> · Production</strong>}</span><small>{config.hosts.find(host => host.id === session.hostId)?.hostname}</small>
         </label>)}</div>
         {!connected.length && <p>Connect a host to run commands.</p>}
         <small>{targets.length} selected</small>
@@ -302,6 +311,15 @@ export function OperationsTools({sessions, config, visible, workspace, onEditHos
           <ErrorBox error={task.error || ""}/>
           {task.result && <Output result={task.result} onCopy={copyOutput}/>}
           <div className="ops-actions">
+            {(task.status==="failed" || task.status==="stopped") && <Button onClick={()=>{
+              const live = connected.find(s=>s.id===task.sessionId && s.hostId===task.hostId);
+              if (!live) {setError("The original SSH session is unavailable. Review the destination and create a new task.");return;}
+              const details = task.input.kind==="command" ? task.input.command : "Archive "+task.input.source+" in "+task.input.destination;
+              setConfirmation({title:"Resume task?", description:task.label+" on "+targetName(live)+". Runs now"+
+                (task.intervalMs ? " and every "+task.intervalMs/60000+" minutes." : " once.")+"\n\n"+details,
+                run:()=>{stopped.current.delete(task.id);setTasks(list=>list.map(t=>t.id===task.id ?
+                  {...t,nextRun:Date.now(),status:"armed",error:undefined,result:undefined} : t));}});
+            }}>Review &amp; resume</Button>}
             {task.status === "armed" && <Button onClick={() => {
               stopped.current.add(task.id);
               setTasks(current => current.map(item => item.id === task.id && item.status === "armed" ? {...item, status:"stopped"} : item));

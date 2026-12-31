@@ -82,6 +82,21 @@
 .network-data dt { color: var(--muted); }
 .network-data dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 .network-data dd code { font: 12px/1.5 var(--ui-mono); }
+.certificate-side { display: grid; gap: 16px; min-width: 0; }
+.certificate-target, .certificate-watch { overflow-wrap: anywhere; }
+.certificate-watch article { display: grid; gap: 3px; border-top: 1px solid var(--border); padding-top: 10px; }
+.certificate-watch article > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.certificate-watch article > div button:first-child {
+  border: 0; background: transparent; color: var(--accent-text); text-align: left;
+  font: 12px/1.5 var(--ui-mono); overflow-wrap: anywhere; padding: 0; cursor: pointer;
+}
+.certificate-watch article > div button:first-child:hover { text-decoration: underline; }
+.certificate-watch summary { cursor: pointer; font-size: 12px; color: var(--warning); }
+.certificate-watch details code { display: block; font: 11px/1.5 var(--ui-mono); user-select: text; }
+.certificate-watch small, .certificate-target { font-variant-numeric: tabular-nums; }
+.network-certificate .network-status { color: var(--success); }
+.network-page [data-expiry] { color: var(--warning); }
+.network-page :is([data-expiry="7"], [data-expiry="0"], .watch-failure) { color: var(--error); }
 @media (max-width: 940px) {
   .network-workbench, .network-workbench.api-workbench { grid-template-columns: 1fr; }
 }

@@ -47,4 +47,37 @@ export async function exerciseArchiveAndMonitor({page, expect, nav, paletteActio
   await button("Terminate process 51").click();
   await button("Send SIGTERM", dialog).click();
   await expect.poll(async () => await calls("monitor_terminate")).toEqual([{sessionId:job.sessionId, pid:51, started:"719"}]);
+  await nav("Terminal").click();
+  await page.locator(".session-tab [role=tab]").first().click({button:"right"});
+  await page.getByRole("menuitem",{name:"Duplicate connection",exact:true}).click();
+  await expect(page.locator(".session-tab [role=tab]")).toHaveCount(2);
+  if (!await nav("Tools section").isVisible()) await button("Sidebar").click();
+  if (!await nav("Monitoring").isVisible()) await nav("Tools section").click();
+  await nav("Monitoring").click();
+  await button("Monitor all servers (2)").click();
+  await expect(page.locator(".monitor-summaries progress")).toHaveCount(6);
+  const chooser = page.getByLabel("Server details",{exact:true});
+  const ids = await chooser.locator("option").evaluateAll(items=>items.map(item=>item.value));
+  const nextId = ids.find(id => id !== job.sessionId);
+  assert.ok(nextId);
+  await chooser.selectOption(job.sessionId);
+  await expect(page.locator(".monitor-summaries button").first()).toHaveAttribute("aria-pressed","true");
+  await button("Pause").click();
+  await button("Refresh metrics").click();
+  await expect.poll(async () => new Set((await calls("monitor")).slice(-2).map(item=>item.sessionId))).toEqual(new Set(ids));
+  await expect(page.locator(".monitor-summaries")).toContainText("KB/s");
+  await page.evaluate(sessionId => {
+    const api = window.__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    api.invoke = (command, args) => {
+      if (args?.action === "tunnels_list") {
+        const rule = {id:"example", type:"local", sessionId, bindHost:"127.0.0.1", bindPort:8443, targetHost:"service.invalid",targetPort:443,status:"error",error:"Forward unavailable"};
+        return Promise.resolve([rule, {...rule, id:"foreign", sessionId:"other-workspace", error:"Hidden forward"}]);
+      }
+      return invoke(command,args);
+    };
+  },job.sessionId);
+  await nav("Tunnels").click();
+  await expect(page.getByText("Forward unavailable")).toBeVisible();
+  await expect(page.getByText("Hidden forward")).toHaveCount(0);
 }

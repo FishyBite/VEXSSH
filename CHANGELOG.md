@@ -4,6 +4,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-31
+
+### Hosts and workspaces
+
+- New workspaces start with a compact grouped list. Saved view preferences still apply. Machines brings SSH, SFTP, Remote Desktop and database profiles for the same address together. Add notes to a profile or jump back to a running session.
+- Switch workspaces without closing the previous workspace's terminals, split panes, file editors or SQL drafts. Choose an accent and hide unused sidebar items in Settings → Appearance.
+- Quick connect prioritizes exact names and addresses. When multiple hosts match, choose one before pressing Enter. The command palette favors an open session.
+- Production profiles ask for confirmation before a multiline paste, a command from the command bar or a SQL query. Review the destination before approving.
+
+### Files and tools
+
+- Compare text files side by side before synchronizing folders. Filter out unchanged lines or check differences in line endings.
+- Track FTP and FTPS alongside SFTP, SCP and host-to-host transfers. Bulk retries skip cancelled jobs. Restart FTP and FTPS jobs from the original connection.
+- The database browser remembers filters, sort order and paging for each table during a session.
+- Compare several SSH sessions in Monitoring. Add a certificate to the local watchlist to get expiry reminders at 30, 14 and 7 days and alerts when its fingerprint changes.
+- Serial recognizes a returning USB adapter by its serial number and offers to reconnect even if its COM port changed. Open the affected tool or transfer from Notifications.
+
+### Fixes
+
+- Close tabs to the right follows the displayed order and leaves pinned and filtered tabs alone.
+- Remote Desktop updates connection status in the background. After SSH reconnects, VNC checks the original tab, host and route before allowing a manual reconnect.
+- Names stay readable in narrow windows. Machines includes group and tag matches in its result count.
+- Changing a certificate target clears the old result. Switching pages keeps unsaved settings. Cancelling a backup clears its password field.
+
 ## [1.6.0] - 2026-12-31
 
 ### Hosts
@@ -190,7 +214,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Restored terminal colors, monospace alignment and fullscreen terminal rendering.
 
-[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/FishyBite/VEXSSH/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.1
 [1.6.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.6.0
 [1.5.1]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.1
 [1.5.0]: https://github.com/FishyBite/VEXSSH/releases/tag/v1.5.0

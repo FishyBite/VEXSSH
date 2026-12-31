@@ -34,7 +34,7 @@ enum Priority {
     High,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transfer {
     id: String,
@@ -99,6 +99,7 @@ struct JobControl {
     host_id: String,
     direction: String,
     batch: String,
+    ftp_workspace: Option<String>,
     route_hosts: Vec<String>,
     conflict: Option<(String, bool)>,
     decision: Option<Choice>,
@@ -124,10 +125,10 @@ pub fn shutdown() {
     }
 }
 
-pub(crate) fn cancel_for_hosts(hosts: &std::collections::HashSet<String>) {
+pub(crate) fn cancel_for_workspace(workspace: &str, hosts: &std::collections::HashSet<String>) {
     let (lock, condition) = queue();
     let queue_state = lock.lock().unwrap_or_else(|e| e.into_inner());
-    queue_state.cancel_for_hosts(hosts);
+    queue_state.cancel_for_workspace(workspace, hosts);
     condition.notify_all();
 }
 
@@ -141,9 +142,11 @@ impl Queue {
             .map(|(id, _)| id.as_str())
     }
 
-    fn cancel_for_hosts(&self, hosts: &std::collections::HashSet<String>) {
+    fn cancel_for_workspace(&self, workspace: &str, hosts: &std::collections::HashSet<String>) {
         for job in self.jobs.values() {
-            if job.route_hosts.iter().any(|host| hosts.contains(host)) {
+            if job.ftp_workspace.as_deref() == Some(workspace)
+                || job.route_hosts.iter().any(|host| hosts.contains(host))
+            {
                 job.cancelled.store(true, Ordering::Release);
             }
         }
@@ -953,16 +956,40 @@ fn enqueue(
     app: &tauri::AppHandle,
     mut transfer: Transfer,
     retry_existing: bool,
+    ftp: Option<crate::ftp::Job>,
 ) -> Result<Value, String> {
     // Serialize admission with workspace deletion so a validated request cannot
     // appear in the queue just after the deletion has cancelled its jobs.
     let _profile_guard = state.inner.config_lock.lock().map_err(|e| e.to_string())?;
-    let binding = transfer
-        .binding
-        .as_ref()
-        .ok_or("This transfer has no verified server binding")?;
+    if ftp.is_none() && transfer.binding.is_none() {
+        return Err("This transfer has no verified server binding".into());
+    }
     let mut route_hosts = Vec::new();
-    for route in std::iter::once(binding).chain(transfer.source_binding.iter()) {
+    let ftp_workspace = if let Some(job) = ftp.as_ref() {
+        let id = job.workspace()?;
+        let cfg = state.config()?;
+        let space = cfg["workspaces"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["id"] == id))
+            .ok_or("Workspace no longer exists")?;
+        if let Some(name) = space["name"].as_str() {
+            if let Some(endpoint) = transfer
+                .source_host_name
+                .as_mut()
+                .or(transfer.destination_host_name.as_mut())
+            {
+                *endpoint = format!("{name} / {endpoint}");
+            }
+        }
+        Some(id.to_owned())
+    } else {
+        None
+    };
+    for route in transfer
+        .binding
+        .iter()
+        .chain(transfer.source_binding.iter())
+    {
         state.check_binding(route)?;
         route_hosts.push(route.host_id.clone());
         route_hosts.extend(
@@ -1005,6 +1032,7 @@ fn enqueue(
             direction: transfer.direction.clone(),
             host_id: transfer.host_id.clone(),
             batch: conflict::scope(&transfer),
+            ftp_workspace,
             route_hosts,
             conflict: None,
             decision: None,
@@ -1045,8 +1073,27 @@ fn enqueue(
             let started = Instant::now();
             transfer.status = if active { "running" } else { "cancelled" }.into();
             transfer.started_at = now();
-            let result = publish(&worker_state, &worker_app, &transfer)
-                .and_then(|_| execute(&worker_state, &worker_app, &mut transfer, &cancelled));
+            let result = publish(&worker_state, &worker_app, &transfer).and_then(|_| {
+                check_cancel(&cancelled)?;
+                if let Some(job) = ftp {
+                    // Never persist raw curl/server output in the shared history.
+                    let bytes = job.execute(&cancelled).map_err(|_| {
+                        if cancelled.load(Ordering::Acquire) {
+                            "Transfer cancelled".to_owned()
+                        } else {
+                            "FTP transfer failed. Check the connection, permissions and destination, then try again in FTP / FTPS.".to_owned()
+                        }
+                    })?;
+                    transfer.total_bytes = bytes;
+                    transfer.transferred_bytes = bytes;
+                    if transfer.direction == "download" {
+                        transfer.completed_files.insert(transfer.destination.clone(), String::new());
+                    }
+                    Ok(())
+                } else {
+                    execute(&worker_state, &worker_app, &mut transfer, &cancelled)
+                }
+            });
             transfer.status = match &result {
                 Ok(_) if transfer.skipped_paths.contains(&transfer.destination) => "skipped",
                 Ok(_) => "completed",
@@ -1131,6 +1178,24 @@ pub fn dispatch(
 ) -> Result<Value, String> {
     initialize(state)?;
     match action {
+        "ftp_download" | "ftp_upload" => {
+            let job = crate::ftp::Job::prepare(payload, action == "ftp_upload")?;
+            let meta = job.record();
+            let transfer = Transfer {
+                id: uuid::Uuid::new_v4().to_string(),
+                host_id: files::text(&meta, "hostId")?.into(),
+                source: files::text(&meta, "source")?.into(),
+                destination: files::text(&meta, "destination")?.into(),
+                source_host_name: meta["sourceHostName"].as_str().map(str::to_owned),
+                destination_host_name: meta["destinationHostName"].as_str().map(str::to_owned),
+                protocol: files::text(&meta, "protocol")?.into(),
+                direction: files::text(&meta, "direction")?.into(),
+                status: "queued".into(),
+                started_at: now(),
+                ..Default::default()
+            };
+            enqueue(state, app, transfer, false, Some(job))
+        }
         "transfer_list" => {
             let db = state.db()?;
             let mut statement = db
@@ -1187,6 +1252,23 @@ pub fn dispatch(
             if source.contains(['\r', '\n']) || destination.contains(['\r', '\n']) {
                 return Err("Paths containing line breaks cannot be transferred".into());
             }
+            let config = state.config()?;
+            let display_name = |id: &str| {
+                let Some(host) = config["hosts"]
+                    .as_array()
+                    .and_then(|hosts| hosts.iter().find(|host| host["id"].as_str() == Some(id)))
+                else {
+                    return id.to_owned();
+                };
+                let name = host["name"].as_str().unwrap_or(id);
+                let space = config["workspaces"]
+                    .as_array()
+                    .and_then(|items| items.iter().find(|item| item["id"] == host["workspaceId"]))
+                    .and_then(|item| item["name"].as_str());
+                space
+                    .map(|label| format!("{label} / {name}"))
+                    .unwrap_or_else(|| name.to_owned())
+            };
             let (source_session_id, source_binding, source_host_name, destination_host_name) =
                 if relay {
                     validate_relay_path(source)?;
@@ -1196,17 +1278,6 @@ pub fn dispatch(
                     if source_binding.host_id == binding.host_id {
                         return Err("Select two different hosts for this transfer".into());
                     }
-                    let config = state.config()?;
-                    let display_name = |id: &str| {
-                        config["hosts"]
-                            .as_array()
-                            .and_then(|hosts| {
-                                hosts.iter().find(|host| host["id"].as_str() == Some(id))
-                            })
-                            .and_then(|host| host["name"].as_str())
-                            .unwrap_or(id)
-                            .to_owned()
-                    };
                     let source_name = display_name(&source_binding.host_id);
                     (
                         Some(source_id.to_owned()),
@@ -1215,7 +1286,12 @@ pub fn dispatch(
                         Some(display_name(&binding.host_id)),
                     )
                 } else {
-                    (None, None, None, None)
+                    (
+                        None,
+                        None,
+                        (direction == "download").then(|| display_name(&binding.host_id)),
+                        (direction == "upload").then(|| display_name(&binding.host_id)),
+                    )
                 };
             enqueue(
                 state,
@@ -1265,6 +1341,7 @@ pub fn dispatch(
                     renamed_paths: HashMap::new(),
                 },
                 false,
+                None,
             )
         }
         "transfer_set_priority" => {
@@ -1355,7 +1432,7 @@ pub fn dispatch(
             transfer.started_at = now();
             transfer.finished_at = None;
             transfer.duration_seconds = None;
-            enqueue(state, app, transfer, !repeat)
+            enqueue(state, app, transfer, !repeat, None)
         }
         _ => Err("Unknown transfer action".into()),
     }
@@ -1393,6 +1470,7 @@ mod tests {
             host_id: String::new(),
             direction: "relay".into(),
             batch: String::new(),
+            ftp_workspace: None,
             route_hosts: routes,
             conflict: None,
             decision: None,
@@ -1405,7 +1483,11 @@ mod tests {
         queue_state
             .jobs
             .insert(other.clone(), mock_job(vec!["unrelated-host".into()]));
-        queue_state.cancel_for_hosts(&std::collections::HashSet::from([host]));
+        let mut ftp = mock_job(vec![]);
+        ftp.ftp_workspace = Some("workspace".to_owned());
+        queue_state.jobs.insert("ftp".into(), ftp);
+        queue_state.cancel_for_workspace("workspace", &std::collections::HashSet::from([host]));
+        assert!(queue_state.jobs["ftp"].cancelled.load(Ordering::Acquire));
         assert!(queue_state
             .jobs
             .remove(&affected)

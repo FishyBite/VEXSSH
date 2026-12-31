@@ -26,9 +26,14 @@ const fixture = JSON.parse(
   ),
 );
 if (process.env.VEXSSH_TERMINAL_CLIPBOARD === "1") delete fixture.state_load.settings.copyOnSelect;
-if (process.env.VEXSSH_UI_16 === "1") {
+if (process.env.VEXSSH_UI_16 === "1" || process.env.VEXSSH_UI_161 === "1") {
   const { prepareUi16 } = await import("./desktop-ui-16.mjs");
   prepareUi16(fixture);
+  if (process.env.VEXSSH_UI_161 === "1") {
+    delete fixture.state_load.settings.hostView;
+    fixture.state_load.settings.restoreWorkspace = true;
+    fixture.state_load.hosts.find(h=>h.id==="east-201").environmentLabel="production";
+  }
 }
 if (process.env.VEXSSH_TRANSFER_LAYOUT === "1") {
   const [first,second]=fixture.state_load.hosts;
@@ -547,6 +552,11 @@ try {
       }
       try {
         await page.goto(url);
+        if (process.env.VEXSSH_UI_161 === "1") {
+          const {exerciseUi161} = await import("./desktop-ui-161.mjs");
+          reports.push(await exerciseUi161({page, expect, nav}));
+          assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); continue;
+        }
         if (process.env.VEXSSH_WINDOW_STYLES === "1") {
           const {exerciseWindowStyles} = await import("./desktop-window-styles.mjs");
           reports.push(await exerciseWindowStyles({page, expect, nav, fixture}));

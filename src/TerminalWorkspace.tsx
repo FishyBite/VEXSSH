@@ -9,7 +9,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import type { WebglAddon } from "@xterm/addon-webgl";
 import { BroadcastPicker, resolveBroadcast, type BroadcastTarget } from "./terminalBroadcast";
 import { TerminalTabGroupDialog } from "./TerminalTabGroupDialog";
-import { tabColors, assignTab, type TabGroup, type HostLayout } from "./terminalPreferences";
+import { tabColors, assignTab, closeTargets, type TabGroup, type HostLayout } from "./terminalPreferences";
 import { TerminalHistoryDialog } from "./TerminalHistoryDialog";
 import { observeCommands, type TerminalReader } from "./terminalNotebook";
 import { exportScrollback, scrollback, useTerminalRecording } from "./terminalCapture";
@@ -52,7 +52,6 @@ import { protectsKeyboardInput, shouldPasteOnRightClick } from "./sessionShortcu
 import { TerminalTabSwitcher } from "./TerminalTabSwitcher";
 import { request, subscribe } from "./api";
 import { readClipboardText, writeClipboardText } from "./clipboard";
-import { editLibrary } from "./configLibraries";
 import { quoteRemotePath } from "./terminalCommands";
 import { observeShellPrompt } from "./shellPrompt";
 import { startTerminalPathDrag } from "./terminalPathDrag";
@@ -87,7 +86,6 @@ import {
   effectiveSessionGroup,
   resolveSplitPair,
   sessionTabId,
-  terminalLayoutKey,
   terminalSettings,
 } from "./terminalLayout";
 import "./terminal-workspace.css";
@@ -143,6 +141,7 @@ interface Props {
   tabs: OpenSessionTab[];
   activeTab: string;
   showSessionStrip: boolean;
+  allSessions: Session[];
   onSelectTab: (id: string) => void;
   sessions: Session[];
   active: string;
@@ -182,14 +181,14 @@ interface Props {
     placement: TabPlacement,
   ) => void;
   onDuplicate: (id: string) => void;
-  onCloseOthers: (id: string, side: "all" | "right") => void;
+  onCloseOthers: (ids:string[]) => void;
   onUpdateSession: (id: string, patch: SessionPatch) => void;
 }
 
 export function TerminalWorkspace({
   immersive, sidebarOpen, sidebarTrigger, onSidebar, windowFullscreen, fullscreenButton,
   layout, setLayout, openPaneView,
-  tabs, activeTab, showSessionStrip, onSelectTab,
+  tabs, activeTab, showSessionStrip, onSelectTab, allSessions,
   sessions,
   active,
   setActive,
@@ -247,7 +246,7 @@ export function TerminalWorkspace({
   useEffect(() => {
     if (broadcast.length && !targets.length) setBroadcast([]);
   }, [broadcast.length, targets.length]);
-  const capture = useTerminalRecording(sessions, notify);
+  const capture = useTerminalRecording(allSessions, notify);
   const topline = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [name, setName] = useState("");
@@ -261,13 +260,13 @@ export function TerminalWorkspace({
     setLayout(previous => ({...previous, groups:edit(previous.groups ?? [])}));
   const priorTabIds = useRef<string[]>([]);
   useEffect(() => {
-    const ids = sessions.map(sessionTabId);
+    const ids = allSessions.map(sessionTabId);
     const closed = priorTabIds.current.filter(id => !ids.includes(id));
     priorTabIds.current = ids;
     if (closed.length && tabGroups.some(g => g.tabs.some(id => closed.includes(id)))) {
       updateTabGroups(groups => groups.map(g => ({...g, tabs:g.tabs.filter(id => !closed.includes(id))})).filter(g => g.tabs.length));
     }
-  }, [sessions]);
+  }, [allSessions]);
   const readers = useRef(new Map<string, TerminalReader>());
   const [historyMode, setHistoryMode] = useState<"commands" | "search" | null>(null);
   const jumpAfterClose = useRef<{ id: string; go: () => boolean } | null>(null);
@@ -291,8 +290,8 @@ export function TerminalWorkspace({
   const focusOnOpen = useRef("");
   const drawerBindings = useRef(new Map<string, string>());
   useLayoutEffect(() => {
-    const openIds = new Set(sessions.map((session) => session.id));
-    const openTabs = new Set(sessions.map(sessionTabId));
+    const openIds = new Set(allSessions.map((session) => session.id));
+    const openTabs = new Set(allSessions.map(sessionTabId));
 
     for (const tab of drawerDownloads.current.keys()) {
       if (!openTabs.has(tab)) drawerDownloads.current.delete(tab);
@@ -304,16 +303,16 @@ export function TerminalWorkspace({
       if (session.status === "connected" && !drawerBindings.current.has(session.id))
         drawerBindings.current.set(session.id, fileSessionBinding(session.hostId, config.hosts));
     }
-  }, [sessions, config.hosts]);
+  }, [allSessions, sessions, config.hosts]);
   const transferProgress = useMemo(
     () => progressBySession(transfers || []),
     [transfers],
   );
   const paneSessions = useRef<Session[]>([]);
-  paneSessions.current = stableSessionOrder(paneSessions.current, sessions);
+  paneSessions.current = stableSessionOrder(paneSessions.current, allSessions);
   const panesRef = useRef<HTMLDivElement>(null);
   const previousSession = useRef("");
-  const pair = resolveSplitPair(paneSessions.current, active, primaryTabId, secondaryTabId);
+  const pair = resolveSplitPair(paneSessions.current.filter(s=>sessions.includes(s)), active, primaryTabId, secondaryTabId);
   const workspaceShown = visible || filesVisible || databaseVisible;
   useLayoutEffect(() => {
     if (!immersive || !showSessionStrip || !topline.current) return;
@@ -341,6 +340,7 @@ export function TerminalWorkspace({
   const groupedSessions = tabs.filter(tab => tab.kind === "tool" ||
     !group || effectiveSessionGroup(tab, config) === group);
   const visibleTabs = groupedSessions.filter(tab => tab.kind === "tool" || tab.id === active || !tabGroup(tab)?.collapsed);
+  const visibleSsh = visibleTabs.filter(tab => tab.kind === "ssh");
   const pinnedIds = new Set(sessions.filter(session => session.pinned).map(session => session.id));
   const tabReorder = useTabReorder(
     visibleTabs.map((session) => session.id),
@@ -557,8 +557,6 @@ export function TerminalWorkspace({
   }, [config.settings.restoreWorkspace]);
   useEffect(() => {
     try {
-      void editLibrary(terminalLayoutKey, () => config.settings.restoreWorkspace ? layout : null)
-        .catch(error => notify(message(error), true));
       localStorage.setItem(
         "vexssh.terminal.expanded",
         String(layout.fullscreen),
@@ -674,7 +672,7 @@ export function TerminalWorkspace({
             const label = sessionHostLabel(session.name, host);
             const menuProps = {
               session,
-              sessions,
+              sessions:visibleSsh,
               config,
               onDuplicate,
               onDisconnect,
@@ -1291,6 +1289,7 @@ export function TerminalWorkspace({
                     settings={terminalSettings(session, config, appearance)}
                     snippets={config.snippets}
                     workspaceId={host?.workspaceId}
+                    production={host?.environmentLabel==="production"}
                     onTerminalActionConsumed={(delivered) => {
                       setLocalAction((current) =>
                         current === delivered ? undefined : current,
@@ -1506,15 +1505,15 @@ function SessionMenuItems({
       </Menu.Sub>
       <Menu.Separator />
       <Menu.Item
-        disabled={sessions.length < 2}
-        onSelect={() => onCloseOthers(session.id, "all")}
+        disabled={!closeTargets(sessions,session.id,"all").length}
+        onSelect={() => onCloseOthers(closeTargets(sessions,session.id,"all"))}
       >
         <X size={15} />
         Close other tabs
       </Menu.Item>
       <Menu.Item
-        disabled={sessions.at(-1)?.id === session.id}
-        onSelect={() => onCloseOthers(session.id, "right")}
+        disabled={!closeTargets(sessions,session.id,"right").length}
+        onSelect={() => onCloseOthers(closeTargets(sessions,session.id,"right"))}
       >
         <ChevronRight size={15} />
         Close tabs to the right
@@ -1534,6 +1533,7 @@ function TerminalPane({
   session,
   broadcast,
   paneVisible, paneMode, address, onViewChange, onClosePane,
+  production,
   onOpenPath,
   hostname,
   settings,
@@ -1554,6 +1554,7 @@ function TerminalPane({
   session: Session;
   broadcast: BroadcastTarget[];
   paneVisible: boolean;
+  production: boolean;
   paneMode: PaneView;
   address: string;
   onViewChange: (mode: PaneView) => void;
@@ -1581,6 +1582,10 @@ function TerminalPane({
   appChordKeys.current = Object.values(bindingKeys(settings.shortcuts));
   const broadcastRef = useRef(broadcast);
   broadcastRef.current = broadcast;
+  const productionRef = useRef(production);
+  productionRef.current = production;
+  const [reviewPaste,setReviewPaste] = useState<{id:string;text:string; targets:string[]}>();
+  const approvedPaste = useRef<((text:string)=>void) | null>(null);
   const retainedOutput = useRef("");
   const [previousOutput, setPreviousOutput] = useState("");
   const transport = useRef({ id: session.id, live: session.status === "connected" });
@@ -1609,6 +1614,7 @@ function TerminalPane({
   useLayoutEffect(() => {
     transport.current = { id: session.id, live: session.status === "connected" };
     connected.current = visible && active && session.status === "connected";
+    setReviewPaste(undefined);
     focusRevision.current++;
   }, [visible, active, session.id, session.status]);
   const resizeTerminal = useRef<(() => void) | null>(null);
@@ -1769,6 +1775,11 @@ function TerminalPane({
             !document.hasFocus()
           )
             return "";
+          const group = broadcastRef.current.some(t=>t.id===session.id) ? broadcastRef.current : [];
+          if ((productionRef.current || group.some(t=>t.production)) && /[\r\n]/.test(text)) {
+            setReviewPaste({id:session.id,text,targets:group.map(t=>t.id)});
+            return "";
+          }
           let input = "";
           collectPaste = (value) => {
             input += value;
@@ -1785,6 +1796,12 @@ function TerminalPane({
       );
     };
     pasteFromClipboard.current = paste;
+    approvedPaste.current = text => {
+      let input = "";
+      collectPaste = chunk=>{input+=chunk;};
+      try {terminal.paste(text);} finally {collectPaste=undefined;}
+      enqueueInput(input,undefined,undefined,false,true);
+    };
     const invalidatePaste = () => {
       focusRevision.current++;
     };
@@ -1883,6 +1900,7 @@ function TerminalPane({
       notebook.dispose();
       prompt.dispose();
       pasteFromClipboard.current = null;
+      approvedPaste.current = null;
       window.removeEventListener("blur", invalidatePaste);
       container.removeEventListener("focusout", invalidatePaste);
       container.removeEventListener("paste", markTextInput, true);
@@ -2177,6 +2195,7 @@ function TerminalPane({
       )}
       <TerminalCommandBar
         key={session.id}
+        production={production}
         reportedHistory={() => readers.get(session.id)?.notebook.blocks.map(block => block.command) ?? []}
         beginInput={() => shellPrompt.current?.beginInput().finish}
         session={session}
@@ -2188,6 +2207,21 @@ function TerminalPane({
           if (connected.current) term.current?.focus();
         }}
       />
+      {reviewPaste && active && visible && <Modal open title="Paste multiple lines into production?"
+          description={session.name + (reviewPaste.targets.length ? " · Broadcasting to " + reviewPaste.targets.length + " sessions" : "") + ". A line break can execute a command immediately."}
+          onOpenChange={open=>{if(!open)setReviewPaste(undefined);}}
+          onCloseAutoFocus={e=>{e.preventDefault();if(connected.current)term.current?.focus();}}>
+        <div className="modal-body"><strong>{reviewPaste.text.split(/\r\n|\r|\n/).length} lines · {reviewPaste.text.length} characters</strong>
+          <details><summary>Review clipboard text</summary><pre className="clipboard-review">{reviewPaste.text}</pre></details></div>
+        <footer className="modal-footer"><Button autoFocus onClick={()=>setReviewPaste(undefined)}>Cancel</Button>
+          <Button variant="danger" onClick={()=>{
+            const group = broadcastRef.current.some(t=>t.id===session.id) ? broadcastRef.current.map(t=>t.id) : [];
+            if (connected.current && reviewPaste.id===session.id && JSON.stringify(group)===JSON.stringify(reviewPaste.targets))
+              approvedPaste.current?.(reviewPaste.text);
+            else notify("The paste destination changed. Check the session and try again.",true);
+            setReviewPaste(undefined);
+          }}>Paste on production</Button></footer>
+      </Modal>}
       {folderReview && visible && active && (
         <Modal
           open

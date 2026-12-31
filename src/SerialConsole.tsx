@@ -17,6 +17,7 @@ import {
 } from "./serialProfile";
 import { message, type Settings } from "./types";
 import { Button, ErrorBox } from "./ui";
+import { recoveryPorts, serialPortLabel, type DetectedPort } from "./useSerialPorts";
 
 type Status = "Connecting" | "Connected" | "Disconnected";
 
@@ -28,11 +29,17 @@ export default function SerialConsole({
   onConnected,
   onOpenError,
   onStatusChange,
+  devices,
+  onPortChange,
+  onAdapterReady,
 }: {
   profile: SerialProfile | LocalShellProfile;
   onConnected?: () => void;
   onOpenError?: (error:string) => void;
   onStatusChange?: (status: string) => void;
+  devices?: DetectedPort[];
+  onPortChange?: (port: string) => void;
+  onAdapterReady?: (port: string) => void;
   visible: boolean;
   settings: Settings;
   appearance: Settings["terminalTheme"];
@@ -58,6 +65,24 @@ export default function SerialConsole({
   const [status, setStatus] = useState<Status>("Connecting");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(1);
+  const [adapter, setAdapter] = useState<DetectedPort>();
+  const [portChoice, setPortChoice] = useState("");
+  const reconnectDevice = useRef<DetectedPort | undefined>(undefined);
+  const recovering = !local && status === "Disconnected" && !!adapter && attempt > 0;
+  const matches = recovering ? recoveryPorts(adapter, devices ?? []) : [];
+  const suggested = matches.length === 1 && adapter?.usbSerial ? matches[0].name : "";
+  const choice = matches.find(port => port.name === (portChoice || suggested));
+  const awaitingAdapter = useRef(false);
+  useEffect(() => {
+    if (!recovering) {
+      awaitingAdapter.current = false;
+    } else if (devices && !matches.length) {
+      awaitingAdapter.current = true;
+    } else if (awaitingAdapter.current && suggested) {
+      awaitingAdapter.current = false;
+      onAdapterReady?.(suggested);
+    }
+  }, [devices, recovering, matches.length, suggested, onAdapterReady]);
   const recording = useRef<{ id: string; path: string; started: boolean } | null>(null);
   const changingRecording = useRef(false);
   const [recordingPath, setRecordingPath] = useState("");
@@ -66,6 +91,34 @@ export default function SerialConsole({
   const [logError, setLogError] = useState("");
   const theme = settings.followAppTheme ? appearance : settings.terminalTheme;
   useEffect(() => { reportStatus.current?.(status.toLowerCase()); }, [status]);
+  useEffect(() => {
+    if (local || status === "Disconnected" || adapter) return;
+    const usb = devices?.find(device => device.name === profile.port && device.kind === "USB" && device.usbId);
+    if (usb) setAdapter(usb);
+  }, [devices, adapter, local, profile, status]);
+  const missingOnLastScan = useRef(false);
+  useEffect(() => {
+    if (!adapter || !devices || local || status !== "Connected") {
+      missingOnLastScan.current = false;
+      return;
+    }
+    // Some drivers keep returning zero bytes when a device is unplugged.
+    // Require two successful polls to avoid disconnecting on a transient rescan.
+    const found = devices.some(p => p.name === profile.port && p.usbId === adapter.usbId &&
+      (!adapter.usbSerial || p.usbSerial === adapter.usbSerial));
+    const missing = !found && missingOnLastScan.current;
+    missingOnLastScan.current = !found;
+    if (!missing || !transport.current) return;
+    const id = transport.current;
+    transport.current = null;
+    void request("serial_close", {id}).then(() => {
+      finishRecording(true);
+      setError(profile.port + " was disconnected.");
+    }, reason => {
+      finishRecording(false);
+      setError(message(reason));
+    }).finally(() => setStatus("Disconnected"));
+  }, [adapter, devices, local, profile, status]);
 
   function finishRecording(saved: boolean) {
     if (saved && recording.current?.started) setSavedLog(recording.current.path);
@@ -273,7 +326,9 @@ export default function SerialConsole({
       opening = true;
       // ConPTY may ask xterm for a cursor report before the open promise resolves.
       if (local) transport.current = id;
-      await request(protocol + "_open", { ...profile, id, cols: term.cols, rows: term.rows });
+      const expected = reconnectDevice.current;
+      await request(protocol + "_open", { ...profile, id, cols: term.cols, rows: term.rows,
+        ...(expected ? {expectedUsbId:expected.usbId, expectedUsbSerial:expected.usbSerial} : {}) });
       if (disposed || ended) {
         await close();
         return;
@@ -311,6 +366,7 @@ export default function SerialConsole({
     const id = transport.current;
     if (!id) return;
     transport.current = null;
+    setAdapter(undefined);
     try {
       await request(protocol + "_close", { id });
       finishRecording(true);
@@ -345,7 +401,17 @@ export default function SerialConsole({
             {recordingPath ? "Stop recording" : "Record log"}
           </Button>}
           {status === "Disconnected" ? (
-            <Button onClick={() => setAttempt((n) => n + 1)}>
+            <Button disabled={recovering && !choice} onClick={() => {
+              if (recovering && !choice) return;
+              reconnectDevice.current = choice;
+              if (!choice) setAdapter(undefined);
+              if (choice) {
+                setAdapter(choice);
+                onPortChange?.(choice.name);
+              }
+              setPortChoice("");
+              setAttempt((n) => n + 1);
+            }}>
               <RotateCw size={15} />
               Reconnect
             </Button>
@@ -360,6 +426,17 @@ export default function SerialConsole({
           )}
         </div>
       </header>
+      {recovering && <div className="serial-recovery" aria-live="polite">
+        {!devices ? "Port detection unavailable. Check your USB adapter." :
+          !matches.length ? "Waiting for the USB adapter. Reconnect the cable or check if the port is in use." : <>
+            <span>{suggested ? "Adapter detected again. Confirm the port to reconnect."
+              : "Verify the adapter before reconnecting. More than one device may use this model."}</span>
+            <select aria-label="Recovery port" value={choice?.name ?? ""} onChange={event => setPortChoice(event.target.value)}>
+              {!suggested && <option value="">Choose adapter…</option>}
+              {matches.map(port => <option key={port.name} value={port.name}>{serialPortLabel(port)}</option>)}
+            </select>
+          </>}
+      </div>}
       {(recordingPath || savedLog) && <div className="serial-recording-note" aria-live="polite">
         {recordingPath ? "Recording to " : "Log saved to "}<span>{recordingPath || savedLog}</span>
       </div>}

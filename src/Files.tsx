@@ -95,6 +95,8 @@ import { FolderSyncDialog, type SyncPair } from "./FolderSyncDialog";
 import { AdjacentFilePreview } from "./AdjacentFilePreview";
 import { LocalSaveUpload } from "./LocalSaveUpload";
 import { FileChecksum } from "./FileChecksum";
+import { FileTextDiff, type TextPair } from "./FileTextDiff";
+import { parsePreviewDocument, serializePreviewDocument, updatePreviewDocument, type PreviewDocument } from "./previewDocument";
 import { FileImagePreview, type ImageTarget } from "./FileImagePreview";
 import { RemoteArchiveDialog, type ArchiveSelection } from "./RemoteArchiveDialog";
 import { EnvironmentBadge } from "./EnvironmentBadge";
@@ -166,8 +168,10 @@ type EditorFile = {
   side: Side;
   path: string;
   content: string;
+  draft: PreviewDocument;
   revision: string;
   saved: string;
+  savedEndings: string;
   sessionId?: string;
   serverName?: string;
 };
@@ -247,6 +251,7 @@ export function FilesView({
   const [showPreview, setShowPreview] = useState(false);
   const [previewSide, setPreviewSide] = useState<Side>("remote");
   const [syncPair, setSyncPair] = useState<SyncPair>();
+  const [diffPair, setDiffPair] = useState<TextPair>();
   const [comparisonEnabled, setComparisonEnabled] = useState(false);
   const [folderStore, setFolderStore] = useState(() => {
     try {
@@ -399,6 +404,13 @@ export function FilesView({
   const editorReadEpoch = useRef(0);
   const editorReadSession = useRef<string | undefined>(undefined);
   const [editor, setEditor] = useState<EditorFile | null>(null);
+  const editorDirty = !!editor && (editor.content !== editor.saved || editor.draft.endings !== editor.savedEndings);
+  const endings = editor?.draft.endings;
+  const editorEol = useMemo(() => {
+    if (!endings) return "No line breaks";
+    const kinds = (["L","C","R"] as const).filter(kind => endings.includes(kind));
+    return kinds.length > 1 ? "Mixed EOL" : ({L:"LF", C:"CRLF", R:"CR"})[kinds[0]];
+  }, [endings]);
   const [previewImage, setPreviewImage] = useState<ImageTarget | null>(null);
   const [editorBusy, setEditorBusy] = useState(false);
   const [editorError, setEditorError] = useState("");
@@ -438,6 +450,8 @@ export function FilesView({
       !!insert ||
       !!form ||
       !!deleting ||
+      !!diffPair ||
+      !!syncPair ||
       !!editor ||
       !!previewImage ||
       editorBusy,
@@ -855,7 +869,7 @@ export function FilesView({
       !insert &&
       !form &&
       !deleting &&
-      !editor && !previewImage && !syncPair,
+      !editor && !previewImage && !syncPair && !diffPair,
     () => onTransfer(false),
   );
   const queueTransfers = async (
@@ -932,13 +946,17 @@ export function FilesView({
         onSqlFile?.(sessionId, entry.name, file.content);
         return;
       }
+      const draft = parsePreviewDocument(file.content);
+      const content = draft.doc.toString();
       setEditor({
         side,
         sessionId,
         serverName,
         path: entry.path,
-        content: file.content,
-        saved: file.content,
+        content,
+        saved: content,
+        savedEndings: draft.endings,
+        draft,
         revision: file.revision,
       });
     } catch (e) {
@@ -960,7 +978,7 @@ export function FilesView({
         {
           ...payload(editor.side, editor.sessionId),
           path: editor.path,
-          content: editor.content,
+          content: serializePreviewDocument(editor.draft),
           revision: editor.revision,
           backup: true,
         },
@@ -969,7 +987,7 @@ export function FilesView({
         current &&
         current.path === editor.path &&
         current.sessionId === editor.sessionId
-          ? { ...current, revision: result.revision, saved: editor.content }
+          ? { ...current, revision: result.revision, saved: editor.content, savedEndings: editor.draft.endings }
           : current,
       );
       notify(
@@ -988,16 +1006,16 @@ export function FilesView({
     }
   };
   useEffect(() => {
-    onDirtyChange(!!editor && editor.content !== editor.saved);
+    onDirtyChange(editorDirty);
     const before = (e: BeforeUnloadEvent) => {
-      if (editor && editor.content !== editor.saved) {
+      if (editorDirty) {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", before);
     return () => window.removeEventListener("beforeunload", before);
-  }, [editor]);
+  }, [editorDirty, onDirtyChange]);
   const mutation = async () => {
     if (!form) return;
     const base = form.path;
@@ -1043,7 +1061,9 @@ export function FilesView({
   };
   useEffect(() => { if (!visible || syncPair?.identity !== syncIdentity) setSyncPair(undefined); }, [visible, syncIdentity, syncPair?.identity]);
   const comparing = comparisonEnabled && readyToCompare;
-  const checksumPair = readyToCompare && !peer ? checksumFiles(local.entries, remoteDirectory.entries, selected) : undefined;
+  const checksumPair = readyToCompare ? checksumFiles(local.entries, remoteDirectory.entries, selected) : undefined;
+  const diffIdentity = JSON.stringify([syncIdentity, checksumPair?.local.path, checksumPair?.remote.path]);
+  useEffect(() => { if (!visible || diffPair?.identity !== diffIdentity) setDiffPair(undefined); }, [visible, diffIdentity, diffPair?.identity]);
   const comparisons = {
     local: comparing
       ? compareFolderEntries(local.entries, remoteDirectory.entries)
@@ -1289,11 +1309,17 @@ export function FilesView({
       {(comparisonEnabled || checksumPair) && (
         <div className="file-compare-note checksum-actions">
           <span>{comparisonEnabled && (!comparing ? "Waiting for both folders to load. " : "Comparing names, types and sizes. ")}
-            {checksumPair ? `Compare contents of ${checksumPair.local.name}${checksumPair.remote.name !== checksumPair.local.name ? ` and ${checksumPair.remote.name}` : ""}.` : !peer && "Select one file per pane or one file with the same name on both sides."}</span>
+            {checksumPair ? "Compare the selected files." : "Select one file per pane or one file with the same name on both sides."}</span>
           {comparisonEnabled && <Button disabled={!readyToCompare || !!local.skipped || !!remoteDirectory.skipped} onClick={openSync}>Synchronize folders…</Button>}
+          {checksumPair && visible && session && <Button onClick={() => setDiffPair({
+            identity: diffIdentity,
+            left: {name:peer?.name || "This computer", sessionId:peer?.id, path:checksumPair.local.path},
+            right: {name:session.name, sessionId:session.id, path:checksumPair.remote.path},
+          })}><GitCompare size={15}/>Compare text</Button>}
           {!peer && visible && session && <FileChecksum key={JSON.stringify([session.id, checksumPair?.local.path, checksumPair?.remote.path])} sessionId={session.id} pair={checksumPair} />}
         </div>
       )}
+      {diffPair && visible && diffPair.identity === diffIdentity && <FileTextDiff pair={diffPair} close={() => setDiffPair(undefined)}/>}
       {syncPair && visible && syncPair.identity === syncIdentity && <FolderSyncDialog pair={syncPair} close={() => setSyncPair(undefined)}
         queue={async plan => {
           const origin = sessions.find(item => item.id === plan.requests[0]?.sessionId && item.status === "connected");
@@ -1634,7 +1660,7 @@ export function FilesView({
         open={!!editor}
         onOpenChange={(v) => {
           if (!v) {
-            if (editor?.content !== editor?.saved) setEditorDiscard(true);
+            if (editorDirty) setEditorDiscard(true);
             else setEditor(null);
           }
         }}
@@ -1648,16 +1674,17 @@ export function FilesView({
       >
         <div className="editor-toolbar">
           <span>
-            {editor?.content !== editor?.saved ? "Unsaved changes" : "Saved"} ·{" "}
+            {editorDirty ? "Unsaved changes" : "Saved"} ·{" "}
             {editor?.sessionId
               ? `Remote file on ${editor.serverName || "original session"}`
               : "Local file"}
+            {editor && " · " + editorEol}
           </span>
           <Button
             variant="primary"
             busy={editorBusy}
             onClick={() => void saveEditor()}
-            disabled={editor?.content === editor?.saved}
+            disabled={!editorDirty}
           >
             <Save size={15} />
             Save with backup
@@ -1669,8 +1696,9 @@ export function FilesView({
           height="52vh"
           theme={theme === "light" ? "light" : "dark"}
           extensions={editor ? language(editor.path) : []}
-          onChange={(value) =>
-            setEditor((e) => (e ? { ...e, content: value } : e))
+          onChange={(value, update) =>
+            setEditor((e) => (e ? { ...e, content: value,
+              draft: updatePreviewDocument(e.draft, update.changes, update.state.doc) } : e))
           }
           basicSetup={{
             lineNumbers: true,

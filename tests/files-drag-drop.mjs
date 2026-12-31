@@ -295,6 +295,42 @@ try {
   const relay = (sourceSessionId, destinationSessionId, source, destination) => ({
     ...plan("relay", source, destination, "sftp", destinationSessionId), sourceSessionId,
   });
+  await run("host-to-host text comparison reads both remote sessions and invalidates stale results", async page => {
+    await chooseLeft(page, "Beta");
+    await visit(page, "local", "/srv/beta");
+    await visit(page, "remote", "/srv/alpha");
+    await pane(page,"remote").getByRole("checkbox",{name:"Select two.txt",exact:true}).check();
+    await page.getByRole("button",{name:"Compare text",exact:true}).click();
+    const dialog = page.getByRole("dialog",{name:"Compare text files"});
+    await expect(dialog).toContainText("Files are identical");
+    assert.deepEqual(await page.evaluate(()=>fixture.calls.filter(c=>c.action==="file_read").map(c=>c.payload)),[
+      {side:"remote", sessionId:"beta-1", path:"/srv/beta/two.txt"},
+      {side:"remote", sessionId:"alpha-1", path:"/srv/alpha/two.txt"},
+    ]);
+    await page.evaluate(() => fixture.setSessions(items=>items.map(s=>s.id==="beta-1"?{...s,status:"disconnected"}:s)));
+    await expect(dialog).toHaveCount(0);
+  });
+  await run("FTP and FTPS jobs share history and keep credentials out of retry actions", async page => {
+    await page.evaluate(() => {
+      const job = {id:"upload",direction:"upload",sessionId:"",source:"C:/source/upload.txt",
+        destination:"/destination/upload.txt",destinationHostName:"ftps.example.test:990",
+        status:"queued",protocol:"ftps",startedAt:1,totalBytes:0,transferredBytes:0,speedBytesPerSecond:0,etaSeconds:null};
+      fixture.setTransfers([job,{...job,id:"download",protocol:"ftp",status:"failed",direction:"download",
+        source:"/download.txt",destination:"C:/downloads/download.txt",destinationHostName:null,sourceHostName:"test.invalid:21"}]);
+      fixture.showQueue(true);
+    });
+    const queue=page.locator(".transfers-page");
+    await expect(queue.locator(".transfer-row")).toHaveCount(2);
+    await expect(queue).toContainText("ftps.example.test:990");
+    await expect(queue).toContainText("test.invalid:21");
+    await expect(queue.getByRole("button",{name:/Retry/})).toHaveCount(0);
+    await queue.getByRole("searchbox").fill("FTPS");
+    const row=queue.locator(".transfer-row");
+    await expect(row).toHaveCount(1);
+    await row.hover();
+    await row.getByRole("button",{name:"Cancel transfer"}).click();
+    await expect.poll(()=>page.evaluate(()=>fixture.calls.filter(c=>c.action==="transfer_cancel"))).toEqual([{action:"transfer_cancel",payload:{id:"upload"}}]);
+  });
   await run("host-to-host drag, reverse selection and return to desktop", async page => {
     await chooseLeft(page, "Beta");
     await expect(directoryPath(page, "local")).toHaveValue("/srv/shared");

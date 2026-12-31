@@ -57,7 +57,7 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
   const currentId = visible && current ? current.id : null;
   const fullDesktop = !!currentId && fullscreen;
   useToolSessionTabs("Remote Desktop", tabs.map(({id, profile}) => ({
-    id, name: profile.name, workspace, status: statuses[id]?.state ?? "connecting",
+    id, profileId: profile.id, name: profile.name, workspace, status: statuses[id]?.state ?? "connecting",
     detail: serverAddress("", profile.hostname, profile.port),
   })), selected, showTab, id => { void disconnect(id); });
   useRdpSurface(surface, status?.state === "disconnected" || surfaceError ? null : currentId,
@@ -71,30 +71,36 @@ export default function RemoteDesktopWorkspace({ workspace, config, save, notify
     };
   }, []);
   useEffect(() => {
-    if (!currentId) return;
+    if (!tabs.length) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll(id: string) {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    async function poll(tab: DesktopTab) {
+      const {id,profile} = tab;
       try {
         const result = await request<DesktopStatus>("rdp_status", {id});
-        if (stopped) return;
+        if (stopped || !owned.current.has(id)) return;
         if (result.state === "connected") finishLaunch(id);
         if (result.state === "disconnected") finishLaunch(id, result.description || "Remote desktop disconnected.");
-        if (result.state === "connected" && current && !recorded.current.has(id)) {
+        if (result.state === "connected" && !recorded.current.has(id)) {
           recorded.current.add(id);
-          void recordHostActivity(workspace, "rdp", current.profile.id).catch(e => notify(message(e), true));
+          void recordHostActivity(workspace, "rdp", profile.id).catch(e => notify(message(e), true));
         }
         setStatuses(old => old[id]?.state === result.state && old[id]?.reason === result.reason &&
           old[id]?.redirectClipboard === result.redirectClipboard ? old : {...old, [id]:result});
         if (result.state === "disconnected") return;
-        timer = setTimeout(() => void poll(id), result.state === "connecting" ? 600 : 2000);
+        const delay = result.state === "connecting" ? 600 : id === currentId ? 2000 : 5000;
+        timers.set(id, setTimeout(() => void poll(tab), delay));
       } catch (err) {
-        if (!stopped) { finishLaunch(id, message(err)); setSurfaceError(message(err)); }
+        if (stopped || !owned.current.has(id)) return;
+        finishLaunch(id, message(err));
+        if (currentId === id) setSurfaceError(message(err));
+        else timers.set(id, setTimeout(() => void poll(tab), 5000));
       }
     }
-    void poll(currentId);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [currentId]);
+    // A background connection can finish or disconnect without presenting its surface.
+    for (const tab of tabs) if (statuses[tab.id]?.state !== "disconnected") void poll(tab);
+    return () => { stopped = true; timers.forEach(timer => clearTimeout(timer)); };
+  }, [currentId,tabs]);
 
   function showTab(id: string | null) {
     setExpanded(false);

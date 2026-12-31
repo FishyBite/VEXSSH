@@ -75,7 +75,9 @@ export async function exerciseTransferHistory(page, expect) {
     {...items.find(item => item.id === "failed"), id:"partial", resumable:true, status:"cancelled"},
     {...items.find(item => item.id === "relay"), id:"relay-failed", status:"failed"},
   ]));
-  await status.getByRole("button",{name:/Failed\s*3/}).click();
+  await status.getByRole("button",{name:/Cancelled\s*1/}).click();
+  await expect(history.getByRole("button",{name:"Resume",exact:true})).toHaveCount(1);
+  await status.getByRole("button",{name:/All\s*6/}).click();
   const options = history.getByRole("button",{name:/^Transfer filters and actions/});
   await options.focus();
   await options.press("Enter");
@@ -84,8 +86,9 @@ export async function exerciseTransferHistory(page, expect) {
   await expect.poll(() => page.evaluate(() => fixture.calls.filter(c =>
     ["transfer_retry", "transfer_resume"].includes(c.action) && ["failed","partial","relay-failed"].includes(c.payload.id)
   ).map(c => [c.action, c.payload.id]).sort())).toEqual([
-    ["transfer_resume","partial"], ["transfer_retry","failed"], ["transfer_retry","relay-failed"],
+    ["transfer_retry","failed"], ["transfer_retry","relay-failed"],
   ]);
+  await status.getByRole("button",{name:/Failed\s*2/}).click();
 
   // Constrain the panel as when the desktop sidebar is expanded; the viewport stays wide.
   await page.setViewportSize({width:1366,height:768});

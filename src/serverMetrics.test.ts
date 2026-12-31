@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { networkRates, readingSummary, sortedProcesses } from "./serverMetrics";
+import { appendReading, networkRates, pollServers, readingSummary, sortedProcesses } from "./serverMetrics";
 import type { Metrics } from "./types";
 
 const sample = (uptime: number, rx: number, tx: number): Metrics => ({
@@ -7,6 +7,28 @@ const sample = (uptime: number, rx: number, tx: number): Metrics => ({
   ram: { used: 0, total: 1 }, disk: { used: 0, total: 1 }, network: { rx, tx }, processes: [],
 });
 describe("server samples", () => {
+  it("retains 30 readings per session and clears plots after a restart or host change", () => {
+    let readings: Metrics[] = [];
+    for (let i = 0; i < 80; i++) readings = appendReading(readings, sample(i, i, i));
+    expect(readings).toHaveLength(30);
+    expect(readings[0].uptime).toBe(50);
+    expect(appendReading(readings, sample(1, 0, 0))).toHaveLength(1);
+    expect(appendReading(readings, {...sample(90, 0, 0), hostname:"other"})).toHaveLength(1);
+  });
+  it("limits simultaneous remote monitor commands and visits each session once", async () => {
+    let active = 0;
+    let peak = 0;
+    const seen: string[] = [];
+    const ids = ["one", "two", "three", "four", "five"];
+    await pollServers(ids, async id => {
+      peak = Math.max(++active, peak);
+      seen.push(id);
+      await Promise.resolve();
+      active--;
+    });
+    expect(peak).toBe(3);
+    expect(seen).toEqual(ids);
+  });
   it("summarizes recent valid readings including zeros", () => {
     expect(readingSummary([])).toBeNull();
     expect(readingSummary([NaN, Infinity])).toBeNull();

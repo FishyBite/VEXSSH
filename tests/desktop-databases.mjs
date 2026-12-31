@@ -70,7 +70,14 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await paneA.getByRole("button", {name: "Show Objects sidebar"}).click();
   await expect(sidebar).toBeVisible();
   await paneA.getByRole("textbox", { name: "SQL query" }).fill("SELECT 'hold'");
-  await paneA.getByRole("button", { name: "Run", exact: true }).click();
+  const review = page.getByRole("dialog", {name:"Run on production?"});
+  const approve = () => review.getByRole("button",{name:"Run on production",exact:true}).click();
+  const run = paneA.getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await review.getByRole("button",{name:"Cancel"}).click();
+  assert.equal(await page.evaluate(()=>window.fixture.dbCalls.some(c=>c.action==="db_query")), false);
+  await run.click();
+  await approve();
   await expect.poll(() => page.evaluate(() => !!window.fixture.releaseDbQuery)).toBe(true);
   form = await openForm();
   await form.getByLabel("Connection name").fill("Local B");
@@ -84,6 +91,16 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await page.getByRole("button", { name: /accounts table/ }).click();
   await expect(paneB.getByRole("cell", { name: "db-2 accounts" })).toBeVisible();
   await expect(paneB.getByText(/db-1 /)).toHaveCount(0);
+  await paneB.getByRole("button",{name:"Filter",exact:true}).click();
+  await paneB.getByLabel("Contains text").fill("account");
+  await paneB.getByRole("button",{name:"Apply",exact:true}).click();
+  await paneB.getByRole("button",{name:"Sort by value"}).click();
+  await paneB.getByLabel("Rows per page").selectOption("25");
+  await paneB.getByRole("button",{name:"Query editor"}).click();
+  await paneB.locator(".db-workbench-mode").getByRole("button",{name:"accounts"}).click();
+  await expect(paneB.getByLabel("Rows per page")).toHaveValue("25");
+  await expect(paneB.locator(".db-table-summary")).toContainText("account");
+  await expect(paneB.getByRole("columnheader",{name:/value/})).toHaveAttribute("aria-sort","ascending");
   await page.getByRole("button", { name: "Switch to Reporting A" }).click();
   await expect(paneA.getByRole("cell", { name: "db-1 SELECT 'hold'" })).toBeVisible();
   await nav("Terminal").click();
@@ -97,6 +114,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await editor.press("End");
   for (let index = 0; index < "SELECT 'chosen'".length; index++) await editor.press("Shift+ArrowLeft");
   await editor.press("Control+Enter");
+  await approve();
   await expect(paneA.getByRole("cell",{name:"db-1 SELECT 'chosen'"})).toBeVisible();
   await paneA.getByRole("columnheader", {name:"value"}).getByRole("button").click();
   await expect(paneA.getByRole("columnheader", {name:/value/})).toHaveAttribute("aria-sort","ascending");
@@ -117,6 +135,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await paneA.getByRole("button",{name:"New query tab"}).click();
   await editor.fill("SELECT 1");
   await paneA.getByRole("button",{name:"Run",exact:true}).click();
+  await approve();
   await paneA.getByRole("button",{name:"History",exact:true}).click();
   const history = page.getByRole("dialog",{name:"Query history"});
   await expect(history.getByText("SELECT 'chosen'", {exact:true})).toHaveCount(0);
@@ -134,6 +153,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await expect(history.getByText("No queries have been run for this profile.")).toBeVisible();
   await history.getByRole("button",{name:"Close dialog"}).click();
   await paneA.getByRole("button",{name:"Explain",exact:true}).click();
+  await approve();
   await expect.poll(() => page.evaluate(() => window.fixture.dbCalls.filter(c => c.action === "db_explain").at(-1)?.query)).toBe("SELECT 1");
   await editor.fill("select name from accounts where id=1");
   await paneA.getByRole("button",{name:"Format SQL",exact:true}).click();
@@ -148,6 +168,7 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   await expect(editor).toHaveText("SELECT 'never'; SELECT 'chosen'");
   await editor.fill("SELECT 'cancel'");
   await editor.press("Control+Enter");
+  await approve();
   await paneA.getByRole("button",{name:"Cancel query",exact:true}).click();
   await expect(paneA.getByRole("alert")).toContainText("cancelled");
   await editor.fill("SELECT 'keep draft'");
@@ -227,16 +248,14 @@ export async function exerciseDatabases({ page, expect, nav, paletteAction }) {
   const createWorkspace = page.getByRole("dialog", {name:"Create workspace"});
   await createWorkspace.getByLabel("Workspace name").fill("Other workspace");
   await createWorkspace.getByRole("button", {name:"Create workspace"}).click();
-  const switching = page.getByRole("dialog", {name:"Switch workspace?"});
-  await expect(switching).toContainText("Unsaved query edits");
-  await switching.getByRole("button", {name:"Cancel"}).click();
-  await page.getByRole("button", {name:"Switch to Reporting A"}).click();
+  await expect(page.getByText("No saved connections", {exact:true})).toBeVisible();
+  await expect(paneA).toBeHidden();
+  await page.getByLabel("Workspace", {exact:true}).selectOption("fixture-workspace");
   await expect(editor).toHaveText("SELECT 'after reconnect'");
   await page.evaluate(() => window.fixture.emit("tauri://close-requested", null));
   const closing = page.getByRole("dialog", {name:"Close VEXSSH?"});
   await expect(closing).toContainText("Unsaved query edits");
   await closing.getByRole("button", {name:"Cancel"}).click();
   await page.getByLabel("Workspace", {exact:true}).selectOption({label:"Other workspace"});
-  await switching.getByRole("button", {name:"Discard and switch"}).click();
   await expect(page.getByText("No saved connections", {exact:true})).toBeVisible();
 }

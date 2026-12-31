@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type DragEvent, type ReactElement, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import {
-  Folder, MoreHorizontal, X,
+  Folder, MoreHorizontal, X, Files, NotebookPen, TerminalSquare, CornerUpRight,
   Server,
   Cable,
   Database,
@@ -36,7 +36,10 @@ import {
   clockDate,
 } from "./ui";
 import { MachineCards, WorkspaceLaunchpad } from "./WorkspaceLaunchpad";
-import { projectTargets, type ProjectItem } from "./workspaceProjects";
+import { groupMachines, projectTargets, type LaunchKind, type ProjectItem, type ProjectTarget } from "./workspaceProjects";
+import type { OpenSessionTab, ToolView } from "./openSessionTabs";
+import { ProfileNotes, editProfileDetails, useProfileDetails, type NoteEditor } from "./ProfileNotes";
+import { writeClipboardText } from "./clipboard";
 import { ConnectionCard, databaseAddress, serverAddress } from "./ConnectionCard";
 import { request } from "./api";
 import { AuthenticationFields } from "./AuthenticationFields";
@@ -51,12 +54,17 @@ import "./host-filter.css";
 import { applyHostChanges, type HostChange } from "./hostChanges";
 import { useHostActivity } from "./hostActivity";
 import { groupNameKey } from "./hostGroups";
-import { hostLayoutKey, hostSortNames, showSections, toggleGroup, type HostSort } from "./hostLayout";
+import { hostDisplayMode, hostLayoutKey, hostSortNames, showSections, toggleGroup, type HostSort } from "./hostLayout";
 import { HostFilters, HostShortcuts, HostViewOptions, useHostLayout } from "./HostDisplay";
+const profileKinds: Partial<Record<ToolView, LaunchKind>> = {
+  "Remote Desktop":"rdp", "Local shell":"local", Serial:"serial", Databases:"db",
+};
 type Props = {
   config: Config;
   workspace: string;
   sessions: Session[];
+  openTabs: OpenSessionTab[];
+  onSwitchTab: (id: string) => void;
   view: string;
   save: (c: Config) => Promise<void>;
   connect: (h: Host) => void;
@@ -83,6 +91,8 @@ function HostPage({
   config,
   workspace,
   sessions,
+  openTabs,
+  onSwitchTab,
   view,
   save,
   connect,
@@ -104,8 +114,10 @@ function HostPage({
   const [search, setSearch] = useState("");
   const [environmentFilter, setEnvironmentFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
-  const [machines, setMachines] = useState(false);
   const {layout, changeLayout} = useHostLayout(workspace, view);
+  const mode = hostDisplayMode(layout, config.settings.hostView);
+  const machines = mode === "machines";
+  const list = mode === "list";
   const [more, setMore] = useState(false);
   const moreId = useId();
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -114,6 +126,8 @@ function HostPage({
     if (more) moreActions.current?.querySelector("button")?.focus();
   }, [more]);
   const activity = new Map(useHostActivity(workspace).map(entry => [entry.id, entry.at]));
+  const details = new Map(useProfileDetails(workspace).map(entry => [entry.id, entry]));
+  const [noteEditor, setNoteEditor] = useState<NoteEditor>();
   const [filteredClosed, setFilteredClosed] = useState<string[]>([]);
   const [editor, setEditor] = useState<Host | null | undefined>(undefined);
   const [checking, setChecking] = useState<DiagnosticHost|null>(null);
@@ -143,7 +157,6 @@ function HostPage({
     setDraggingHost(false);
     setDropGroup(null);
   }
-  const list = config.settings.hostView === "list";
   const rowInfo = (at?: string, environment?: ReactNode, group?: string) =>
     list ? { lastConnected: clockDate(at), environment, group } : undefined;
   const editButton = (name: string, edit: () => void) =>
@@ -188,12 +201,10 @@ function HostPage({
   }
   const groupNames = new Map(groups.map(g => [g.id, g.name]));
   const matches = (...fields: string[]) => fields.join(" ").toLowerCase().includes(query);
-  hosts = hosts.filter(
-    (h) =>
-      matches(h.name, serverAddress(h.username, h.hostname, h.port), "SSH", groupNames.get(h.groupId || "") || "", ...h.tags) &&
-      (!group || h.groupId === group) && (!environmentFilter || h.environmentLabel === environmentFilter) &&
-      (!tagFilter || h.tags.includes(tagFilter)),
-  );
+  const allowedHosts = hosts.filter(h => (!group || h.groupId === group) &&
+    (!environmentFilter || h.environmentLabel === environmentFilter) && (!tagFilter || h.tags.includes(tagFilter)));
+  hosts = allowedHosts.filter(h => matches(h.name, serverAddress(h.username, h.hostname, h.port),
+    "SSH SFTP", groupNames.get(h.groupId || "") || "", ...h.tags));
   const visibleIds = new Set(hosts.map(h => h.id));
   const selected = selectedIds.filter(id => visibleIds.has(id));
   function startHostDrag(event: DragEvent<HTMLElement>, host: Host) {
@@ -243,28 +254,77 @@ function HostPage({
     setGroupError("");
     setGroupOpen(true);
   }
-  const showProfiles = view === "Hosts" && !group && !tagFilter;
-  const desktops = showProfiles && !environmentFilter ? (config.rdpProfiles ?? []).filter(profile =>
-    profile.workspaceId === workspace &&
-    matches(profile.name, serverAddress("", profile.hostname, profile.port), "Remote Desktop RDP")) : [];
-  const serial = showProfiles && !environmentFilter ? serialProfiles.filter(p => matches(p.name, p.port, "Serial COM", String(p.baud), serialFraming(p))) : [];
-  const databases = showProfiles ? databaseProfiles.filter(p => matches(p.name, databaseAddress(p), p.database, "Database DB", presetFor(p).title) &&
+  const showProfiles = view !== "Groups" && !group && !tagFilter;
+  const included = (id:string) => view === "Favorites" ? details.get(id)?.favorite : view === "Recent" ? activity.has(id) : true;
+  const allowedDesktops = showProfiles && !environmentFilter ? (config.rdpProfiles ?? []).filter(p =>
+    p.workspaceId === workspace && included("rdp:" + p.id)) : [];
+  const allowedSerial = showProfiles && !environmentFilter ? serialProfiles.filter(p =>
+    p.workspaceId === workspace && included("serial:" + p.id)) : [];
+  const allowedDatabases = showProfiles ? databaseProfiles.filter(p => included("db:" + p.id) &&
     (!environmentFilter || (environmentFilter === "production" && p.production))) : [];
-  const hostCount = hosts.length + desktops.length + serial.length + databases.length;
+  const desktops = allowedDesktops.filter(p => matches(p.name, serverAddress("", p.hostname, p.port), "Remote Desktop RDP"));
+  const serial = allowedSerial.filter(p => matches(p.name, p.port, "Serial COM", String(p.baud), serialFraming(p)));
+  const databases = allowedDatabases.filter(p => matches(p.name, databaseAddress(p), p.database, "Database DB", presetFor(p).title));
   const targets = projectTargets(workspace, config.hosts, config.rdpProfiles ?? [], databaseProfiles, serialProfiles);
-  const machineTargets = targets.filter(t => {
-    if (t.kind === "local") return !tagFilter && !group && !environmentFilter;
-    if (t.kind === "db") return databases.some(p => p.id === t.profile);
-    if (t.kind === "rdp") return desktops.some(p => p.id === t.profile);
-    if (t.kind === "serial") return serial.some(p => p.id === t.profile);
-    return visibleIds.has(t.profile);
-  });
+  const machineGroups = machines ? groupMachines(
+    projectTargets(workspace, allowedHosts, allowedDesktops, allowedDatabases, allowedSerial)
+      .filter(t => t.kind !== "local" || !filterCount),
+    search, new Set([
+      ...hosts.map(h => "ssh:" + h.id), ...desktops.map(p => "rdp:" + p.id),
+      ...serial.map(p => "serial:" + p.id), ...databases.map(p => "db:" + p.id),
+    ]),
+  ) : new Map<string,ProjectTarget[]>();
+  const hostCount = machines ? machineGroups.size : hosts.length + desktops.length + serial.length + databases.length;
+  const connectionCount = machines ? [...machineGroups.values()].reduce((n, items) => n + items.length, 0) : 0;
+  const activeByProfile = new Map<string,OpenSessionTab[]>();
+  for (const tab of openTabs) {
+    if (tab.status.toLowerCase() !== "connected") continue;
+    const kind = tab.kind === "ssh" ? "ssh" : profileKinds[tab.view];
+    const profile = tab.kind === "ssh" ? tab.hostId : tab.workspace === workspace && tab.profileId;
+    if (!profile || !kind) continue;
+    const key = kind + ":" + profile;
+    const tabs = activeByProfile.get(key) ?? [];
+    tabs.push(tab);
+    activeByProfile.set(key, tabs);
+  }
   const update = async (h: Host) => {
     await save({
       ...config,
       hosts: config.hosts.map((x) => (x.id === h.id ? h : x)),
     });
   };
+  function editNotes(id: string, name: string, address: string, host?: Host) {
+    setNoteEditor({name, address, notes: host?.notes ?? details.get(id)?.notes ?? "", save: async notes => {
+      if (host) await update({...host, notes});
+      else await editProfileDetails(workspace, id, {notes});
+      notify("Server notes saved");
+    }});
+  }
+  function profileActions(id:string, name:string, address:string, host?:Host) {
+    const active = activeByProfile.get(id);
+    const item = details.get(id);
+    return <>
+      {active?.map(tab => <DropdownMenu.Item key={tab.id} onSelect={() => onSwitchTab(tab.id)}>
+        <CornerUpRight size={15}/>Switch to {tab.name}
+      </DropdownMenu.Item>)}
+      {host && <>
+        <DropdownMenu.Item onSelect={() => connect(host)}><TerminalSquare size={15}/>{active ? "New SSH session" : "Connect SSH"}</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => launchProject([{kind:"sftp",profile:host.id}], host.name)}><Files size={15}/>Open SFTP</DropdownMenu.Item>
+      </>}
+      <DropdownMenu.Item onSelect={() => editNotes(id,name,address,host)}>
+        <NotebookPen size={15}/>Server notes
+      </DropdownMenu.Item>
+      {!!address && <DropdownMenu.Item onSelect={() => void writeClipboardText(address).then(
+        () => notify("Address copied"), error => notify(message(error), true))}><Copy size={15}/>Copy address</DropdownMenu.Item>}
+      {!host && <DropdownMenu.Item onSelect={() => void editProfileDetails(workspace,id,{favorite:!item?.favorite})
+        .catch(error => notify(message(error), true))}><Star size={15}/>{item?.favorite ? "Remove favorite" : "Add favorite"}</DropdownMenu.Item>}
+      <DropdownMenu.Separator className="ui-menu-separator"/>
+    </>;
+  }
+  const markers = (id:string, host?:Host) => <>
+    {(host?.favorite ?? details.get(id)?.favorite) && <Star size={11} fill="currentColor" aria-label="Favorite"/>}
+    {(host?.notes ?? details.get(id)?.notes)?.trim() && <NotebookPen size={12} aria-label="Has notes"/>}
+  </>;
   const addGroup = async () => {
     const name = groupName.trim();
     if (!name || groupSaving) return;
@@ -310,6 +370,7 @@ function HostPage({
                 : view
           }
           <span className="host-count" aria-hidden="true">{hostCount}</span>
+          {machines && <span className="machine-count">{hostCount === 1 ? "machine" : "machines"} · {connectionCount} {connectionCount === 1 ? "connection" : "connections"}</span>}
         </>}
       >
         {view === "Hosts" ? <IconButton ref={moreButton} aria-expanded={more} aria-controls={moreId}
@@ -416,15 +477,13 @@ function HostPage({
               onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}>#{tag}</button>)}
           </div></fieldset>}
         </HostFilters>
-        <HostViewOptions dashboard={view === "Hosts"} mode={machines ? "machines" : list ? "list" : "cards"}
+        <HostViewOptions dashboard={view === "Hosts"} mode={mode}
           grouped={grouped} layout={layout} onLayout={changeLayout} onMode={mode => {
-            setMachines(mode === "machines");
-            if (mode === "machines") { setSelected([]); return; }
-            if (mode !== config.settings.hostView)
-              void save({...config, settings:{...config.settings, hostView:mode}}).catch(e => notify(message(e), true));
+            changeLayout({mode});
+            if (mode === "machines") setSelected([]);
           }}/>
         <span className="sr-only" role="status">
-          {hostCount} {hostCount === 1 ? "host" : "hosts"}
+          {hostCount} {machines ? (hostCount === 1 ? "machine" : "machines") : (hostCount === 1 ? "host" : "hosts")}
         </span>
       </div>
       {filterCount > 0 && <div className="host-chips host-active-filters" aria-label="Active filters">
@@ -447,7 +506,10 @@ function HostPage({
           </Button>
         </div>
       )}
-      {view === "Hosts" && machines ? <MachineCards targets={machineTargets} search={search} launch={launchProject}/> : hostCount === 0 ? (
+      {machines ? <MachineCards machines={machineGroups} active={activeByProfile} onSwitchTab={onSwitchTab}
+        launch={launchProject} reset={() => { clearFilters(); setSearch(""); }}
+        onNotes={item => editNotes(item.kind + ":" + item.profile,item.name,item.address,
+          item.kind === "ssh" ? workspaceHosts.find(h => h.id === item.profile) : undefined)}/> : hostCount === 0 ? (
         <Empty
           icon={<Server size={30} strokeWidth={1.4} />}
           title={
@@ -475,7 +537,7 @@ function HostPage({
           }
         />
       ) : (
-        <HostCollection list={list}>
+        <HostCollection list={list} grouped={grouped} hasEnvironment={hosts.some(h => h.environmentLabel) || databases.some(p => p.production)}>
           {arrangeCards([
           ...hosts.map((h) => {
             const connected = sessions.some(s => s.hostId === h.id && s.status === "connected");
@@ -489,7 +551,7 @@ function HostPage({
               summary={[auth, groupName, ...h.tags].filter(Boolean).join(" · ")}
               status={connected ? "Connected" : undefined}
               method={layout.details ? auth : "SSH"}
-              favorite={h.favorite && <Star size={11} fill="currentColor" aria-label="Favorite" />}
+              favorite={markers("ssh:" + h.id,h)}
               details={<><EnvironmentBadge value={h.environmentLabel} />{!grouped && groupName && <span>{groupName}</span>}
                 {layout.details && h.tags.slice(0, 2).map(t => <span key={t}>#{t}</span>)}
                 {view === "Recent" && <span>{clockDate(h.lastConnected)}</span>}</>}
@@ -501,6 +563,7 @@ function HostPage({
               selectControl={selected.length > 0 && <label className="connection-select"><input type="checkbox" aria-label={`Select ${h.name}`}
                 checked={selected.includes(h.id)} onChange={() => setSelected(ids => ids.includes(h.id) ? ids.filter(id => id !== h.id) : [...ids,h.id])} /></label>}
               actions={<>
+                    {profileActions("ssh:" + h.id,h.name,serverAddress("",h.hostname,h.port),h)}
                     <DropdownMenu.Sub>
                       <DropdownMenu.SubTrigger><FolderTreeIcon size={15}/>Move to group</DropdownMenu.SubTrigger>
                       <DropdownMenu.Portal>
@@ -565,6 +628,8 @@ function HostPage({
               </>} /> };
           }),
           ...desktops.map(profile => ({profile: {...profile, lastConnected:activity.get("rdp:" + profile.id)}, card: <RdpCard key={"rdp-" + profile.id} profile={profile} row={rowInfo(activity.get("rdp:" + profile.id))}
+            extraActions={profileActions("rdp:" + profile.id,profile.name,serverAddress("",profile.hostname,profile.port))}
+            favorite={markers("rdp:" + profile.id)} status={activeByProfile.has("rdp:" + profile.id) ? "Connected" : undefined}
             onConnect={() => connectDesktop(profile)} onEdit={() => setDesktopEditor(profile)}
             onDelete={() => setDeletingDesktop(profile)}/> })),
           ...serial.map(profile => ({profile: {...profile, lastConnected:activity.get("serial:" + profile.id)}, card: <ConnectionCard key={"serial-" + profile.id} name={profile.name}
@@ -573,7 +638,8 @@ function HostPage({
             quickActions={editButton(profile.name, () => openSerial({action:"edit", profile:profile.id}))}
             icon={<Cable size={20}/>} method={`Serial · ${profile.baud} bps · ${serialFraming(profile)}`}
             onOpen={() => openSerial({action:"connect", profile:profile.id})}
-            actions={<ProfileMenu profile={profile.id} onAction={openSerial}/>} /> })),
+            favorite={markers("serial:" + profile.id)} status={activeByProfile.has("serial:" + profile.id) ? "Connected" : undefined}
+            actions={<>{profileActions("serial:" + profile.id,profile.name,profile.port)}<ProfileMenu profile={profile.id} onAction={openSerial}/></>} /> })),
           ...databases.map(profile => ({profile: {...profile, lastConnected:activity.get("db:" + profile.id)}, card: <ConnectionCard key={"db-" + profile.id} name={profile.name}
             label={"Connect to " + profile.name} address={databaseAddress(profile)}
             {...(presetFor(profile).engine !== "sqlite" && {endpoint:databaseAddress({...profile, username:""}), username:profile.username})}
@@ -583,10 +649,12 @@ function HostPage({
             details={<>{profile.viaSsh && <span>SSH tunnel</span>}{profile.readOnly && <span>Read only</span>}
               {profile.production && <span className="environment-badge env-production">Production</span>}</>}
             onOpen={() => openDatabase({action:"connect", profile:profile.id})}
-            actions={<ProfileMenu profile={profile.id} onAction={openDatabase}/>} /> })),
+            favorite={markers("db:" + profile.id)} status={activeByProfile.has("db:" + profile.id) ? "Connected" : undefined}
+            actions={<>{profileActions("db:" + profile.id,profile.name,databaseAddress({...profile,username:""}))}<ProfileMenu profile={profile.id} onAction={openDatabase}/></>} /> })),
           ], layout.sort, grouped, groups, closedGroups, list, toggleSection, editGroup, setDeletingGroup, groupDropHandlers, draggingHost)}
         </HostCollection>
       )}
+      {noteEditor && <ProfileNotes editor={noteEditor} close={() => setNoteEditor(undefined)}/>}
       {desktopEditor !== undefined && <RdpProfileDialog workspace={workspace} config={config} profile={desktopEditor}
         save={save} onConnect={connectDesktop} onClose={() => setDesktopEditor(undefined)}/>}
       {checking && <HostDiagnostics host={checking} onClose={() => setChecking(null)}/>}
@@ -747,9 +815,10 @@ function HostPage({
   );
 }
 const bulkLabels = {group: "Move to group", tag: "Add tag", environment: "Set environment"};
-function HostCollection({list, children}: {list: boolean; children: ReactNode}) {
+function HostCollection({list, grouped, hasEnvironment, children}: {list: boolean; grouped:boolean; hasEnvironment:boolean; children: ReactNode}) {
   if (!list) return <div className="connections-grid" aria-label="Saved hosts">{children}</div>;
-  return <div className="host-table-scroll"><table className="host-table" aria-label="Saved hosts">
+  return <div className="host-table-scroll"><table className="host-table" aria-label="Saved hosts"
+    data-grouped={grouped} data-environment={hasEnvironment}>
     <thead><tr>{["Name", "Address", "Environment", "Group", "Last connected", "Quick actions"].map(label =>
       <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>{children}</tbody>
   </table></div>;

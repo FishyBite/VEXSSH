@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { recordHostActivity } from "./hostActivity";
 import { ChevronRight, Database, FolderTree, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Search, Table2, Trash2, Unplug } from "lucide-react";
 import { SplitDivider } from "./SplitDivider";
@@ -10,7 +10,7 @@ import { DropdownMenu } from "radix-ui";
 import { ConnectionCard, databaseAddress } from "./ConnectionCard";
 import { DatabaseConnection } from "./DatabaseConnection";
 import { DatabaseQueryEditor, ResultGrid } from "./DatabaseQueryEditor";
-import { DatabaseTableBrowser } from "./DatabaseTableBrowser";
+import { DatabaseTableBrowser, type TableView } from "./DatabaseTableBrowser";
 import { bindHost, historyKey, hostMatch, libraryKey, targetLabel, type DatabaseContext, type DatabaseFileRequest, type HostBinding } from "./databaseQueries";
 import { editLibrary } from "./configLibraries";
 import { connectionArgs, engines, newProfile, presetFor, presets, readProfiles, editProfiles, type DatabaseProfile, type DbGrid, type DbObject } from "./databaseProfiles";
@@ -59,7 +59,7 @@ export default function DatabaseWorkspace({ workspace, sessions, hosts = [], act
   const isLive = (connection: Connection) => !connection.sshId ||
     sessions.some(session => session.id === connection.sshId && session.status === "connected");
   useToolSessionTabs("Databases", connections.map(connection => ({
-    id: connection.slot, workspace, name: connection.profile.name,
+    id: connection.slot, workspace, profileId: connection.profile.id, name: connection.profile.name,
     status: isLive(connection) ? "connected" : "disconnected", detail: connection.route, panel,
   })), selected, select, id => {
     const connection = connections.find(item => item.slot === id);
@@ -295,6 +295,7 @@ interface SessionProps {
 }
 function DatabaseSession({ workspace, connection:c, visible, routeLost, closing, file, onFileConsumed, onDisconnect, onReconnect, onDirtyChange, sidebarOpen, onToggleSidebar }: SessionProps) {
   const { profile, id, readOnly } = c;
+  const tableMemory = useMemo(()=>new Map<string,TableView>(),[id]);
   const { engine } = presetFor(profile);
   const relational = engine !== "mongodb" && engine !== "redis";
   const target = targetLabel(profile,engine);
@@ -352,10 +353,10 @@ function DatabaseSession({ workspace, connection:c, visible, routeLost, closing,
       {routeLost && <div className="db-file-banner" role="status">SSH disconnected. Reconnect the SSH session, then reconnect this database to use your drafts.<Button onClick={onReconnect}>Reconnect</Button></div>}
       {table && <div className="db-workbench-mode"><Button aria-pressed={!showTable} onClick={() => setShowTable(false)}>Query editor</Button>
         <Button aria-pressed={showTable} onClick={() => setShowTable(true)}><Table2 size={14}/>{table.name}</Button></div>}
-      <DatabaseQueryEditor workspace={workspace} profileId={profile.id} nativeId={id} engine={engine} objects={objects} columns={columns} target={profile.name + " · " + target}
+      <DatabaseQueryEditor workspace={workspace} production={profile.production} profileId={profile.id} nativeId={id} engine={engine} objects={objects} columns={columns} target={profile.name + " · " + target}
         shown={!showTable} enabled={!unavailable} file={file} onFileConsumed={onFileConsumed} onRunning={setBusy} onDirtyChange={reportDirty}/>
       {table && showTable && (relational
-        ? <DatabaseTableBrowser key={JSON.stringify([id, table.schema, table.name, table.kind])} id={id} object={table} readOnly={readOnly} disabled={unavailable} onColumns={rememberColumns} connectionLabel={profile.name + " · " + target}/>
+        ? <DatabaseTableBrowser key={JSON.stringify([id, table.schema, table.name, table.kind])} id={id} object={table} readOnly={readOnly} disabled={unavailable} memory={tableMemory} production={profile.production} onColumns={rememberColumns} connectionLabel={profile.name + " · " + target}/>
         : <ObjectPreview key={JSON.stringify([id,table.schema,table.name])} id={id} object={table} disabled={unavailable}/>)}
     </section>
   </div>;

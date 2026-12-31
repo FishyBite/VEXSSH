@@ -47,3 +47,9 @@ export function assignTab(groups: TabGroup[], tab: string, destination: string) 
     ...group.tabs.filter(t => t !== tab), ...(group.id === destination ? [tab] : []),
   ] })).filter(group => group.tabs.length);
 }
+
+export function closeTargets(visible: {id:string; pinned?:boolean}[], current:string, side:"all"|"right") {
+  const index = visible.findIndex(tab => tab.id === current);
+  if (index < 0) return [];
+  return visible.filter((tab,i) => !tab.pinned && i !== index && (side === "all" || i > index)).map(tab => tab.id);
+}

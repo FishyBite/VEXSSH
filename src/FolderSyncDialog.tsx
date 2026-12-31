@@ -64,7 +64,7 @@ export function FolderSyncDialog({ pair, queue, close }: {
       <small>Compares names, sizes and modification times. Extra files in the destination are kept. Existing files go through conflict review. Same-size files with different timestamps are optional.</small>
       <ErrorBox error={error}/>
       {!rows && !error && <p role="status">Comparing folders…</p>}
-      {rows && !rows.length && <p role="status">The folders match by name, size and modification time.</p>}
+      {rows && !rows.length && <p role="status">Nothing to copy from {source.name} to {target.name} based on available file details. Files unique to the destination are kept.</p>}
       {!!rows?.length && <>
         <label><input type="checkbox" checked={!!eligible.length && selected.size === eligible.length} disabled={!eligible.length || applying}
           onChange={event => setSelected(new Set(event.target.checked ? eligible.map(row => row.source) : []))}/> Select all changes</label>

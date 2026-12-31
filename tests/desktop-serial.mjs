@@ -85,4 +85,27 @@ export async function exerciseSerial({page, expect}) {
   await button("Close Console A").click();
   await expect(pane).toHaveCount(0);
   await expect(button("Console A")).toBeVisible();
+  await button("New serial session").click();
+  const plug = async name => page.evaluate(name => {
+    window.fixture.detectedPorts = name ? [
+      {name, kind:"USB", usbId:"0403:6001", usbSerial:"known-adapter"},
+      {name:"COM99", kind:"USB", usbId:"0403:6001", usbSerial:"other-adapter"},
+    ] : [];
+  }, name);
+  await plug("COM14");
+  await expect(port.locator('option[value="port:COM14"]')).toHaveCount(1, {timeout:8000});
+  await port.selectOption("port:COM14");
+  await button("Connect",form).click();
+  const usb = page.getByRole("region",{name:"Serial terminal COM14"});
+  await expect(usb.getByRole("status")).toHaveText("Connected");
+  await plug(null);
+  await expect(usb.getByText(/Waiting for the USB adapter/)).toBeVisible({timeout:10000});
+  await expect(button("Reconnect",usb)).toBeDisabled();
+  await plug("COM17");
+  await expect(usb.getByLabel("Recovery port")).toHaveValue("COM17",{timeout:8000});
+  await expect(usb.getByLabel("Recovery port").locator("option")).toHaveCount(1);
+  await expect(usb.getByRole("status")).toHaveText("Disconnected");
+  await button("Reconnect",usb).click();
+  await expect(page.getByRole("region",{name:"Serial terminal COM17"}).getByRole("status")).toHaveText("Connected");
+  await expect.poll(()=>page.evaluate(()=>window.fixture.calls.filter(c=>c.args?.action==="serial_open").at(-1).args.payload.expectedUsbSerial)).toBe("known-adapter");
 }

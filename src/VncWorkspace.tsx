@@ -4,18 +4,28 @@ import { Maximize2 } from "lucide-react";
 import { Button, ErrorBox, Field, IconButton } from "./ui";
 import { message, type Host, type Session } from "./types";
 import { VncChannel } from "./vncChannel";
+import { sessionTabId } from "./terminalLayout";
 import { useToolSessionTabs } from "./openSessionTabs";
 import "./vnc.css";
 
-type Tab = {id:string; sessionId:string; workspace:string; port:number; name:string};
-function Desktop({tab, visible, toggleFullscreen, onStatusChange}:{
-  tab:Tab; visible:boolean; toggleFullscreen:()=>Promise<void>; onStatusChange:(status:string)=>void;
+type Tab = {
+  id:string; sessionId:string; workspace:string; port:number; name:string;
+  sshTabId:string; hostId:string; routeToken?:string;
+};
+function Desktop({tab, parent, visible, toggleFullscreen, onStatusChange}:{
+  tab:Tab; parent?:Session; visible:boolean; toggleFullscreen:()=>Promise<void>; onStatusChange:(status:string)=>void;
 }) {
   const target = useRef<HTMLDivElement>(null);
   const client = useRef<RFB|null>(null);
   const [status,setStatus] = useState("Connecting…");
   const [error,setError] = useState("");
-  const [attempt,retry] = useState(0);
+  // Bind each RFB connection to a concrete SSH transport. Replacing an SSH
+  // transport invalidates the old attempt without initiating a new one.
+  const [attempt,retry] = useState<{id:string} | null>({id:tab.sessionId});
+  const changed = parent && (parent.hostId !== tab.hostId || parent.routeToken !== tab.routeToken ||
+    (parent.id !== tab.sessionId && !tab.routeToken));
+  const available = parent?.status === "connected" && !changed;
+  const bound = available && parent.id === attempt?.id;
   const [fields,setFields] = useState<string[]>([]);
   const [credentials,setCredentials] = useState<Record<string,string>>({});
   const [fingerprint,setFingerprint] = useState("");
@@ -23,6 +33,15 @@ function Desktop({tab, visible, toggleFullscreen, onStatusChange}:{
   reportStatus.current = onStatusChange;
   useEffect(() => { reportStatus.current(status === "Connecting…" ? "connecting" : status.toLowerCase()); }, [status]);
   useEffect(() => {
+    if (!attempt || !bound) {
+      if (attempt) retry(null);
+      setStatus("Disconnected");
+      setCredentials({});
+      setFields([]);
+      setFingerprint("");
+      setError("");
+      return;
+    }
     let current = true;
     const channel = new VncChannel(e=>{ if(current) setError(e); });
     const rfb = new RFB(target.current!,channel);
@@ -42,16 +61,18 @@ function Desktop({tab, visible, toggleFullscreen, onStatusChange}:{
         if(current) setFingerprint("SHA256:"+btoa(String.fromCharCode(...new Uint8Array(hash))).replace(/=+$/,""));
       }).catch(e=>{ if(current){setError(message(e));rfb.disconnect();} });
     });
-    void channel.connect(tab.sessionId,tab.port);
+    void channel.connect(attempt.id,tab.port);
     return () => {current=false;rfb.disconnect();channel.close();client.current=null;};
-  },[tab,attempt]);
+  },[tab,attempt,bound]);
   useEffect(()=>{if(visible && status==="Connected")client.current?.focus();},[visible,status]);
   return <section hidden={!visible} className="vnc-session" aria-label={"VNC "+tab.name}>
     <div className="rdp-status"><span>{tab.name} · TCP {tab.port}</span><span role="status">{status}</span>
       {status==="Connected" && <Button onClick={()=>client.current?.sendCtrlAltDel()}>Ctrl+Alt+Del</Button>}
-      {status==="Disconnected" && <Button onClick={()=>retry(n=>n+1)}>Reconnect</Button>}
+      {status==="Disconnected" && <Button disabled={!available} onClick={()=>{if(available) retry({id:parent.id});}}>Reconnect</Button>}
       <IconButton label="Toggle full screen" onClick={()=>void toggleFullscreen()}><Maximize2 size={16}/></IconButton></div>
-    <ErrorBox error={error}/>
+    <ErrorBox error={changed ? "The SSH host or route changed. Open a new VNC desktop to review the target."
+      : !parent ? "The original SSH tab is gone. Open a new VNC desktop."
+      : !available ? "Reconnect the original SSH tab first." : error}/>
     {fingerprint && <div className="vnc-sign-in"><p>Verify the VNC server’s RSA key before continuing.</p><code>{fingerprint}</code>
       <Button onClick={()=>{client.current?.approveServer();setFingerprint("");}}>Trust this session</Button>
       <Button onClick={()=>client.current?.disconnect()}>Cancel</Button></div>}
@@ -86,7 +107,8 @@ export default function VncWorkspace({visible,sessions,hosts,workspace,workspace
   useEffect(()=>{setTabs(list=>list.filter(t=>workspaces.some(w=>w.id===t.workspace)));},[workspaces]);
   function connect() {
     if(!session)return;
-    const tab={id:crypto.randomUUID(),workspace,sessionId:session.id,port,name:session.name};
+    const tab={id:crypto.randomUUID(),workspace,sessionId:session.id,port,name:session.name,
+      sshTabId:sessionTabId(session),hostId:session.hostId,routeToken:session.routeToken};
     setTabs(all=>[...all,tab]);select(tab.id);showChooser(false);
   }
   return <section hidden={!visible} className="vnc-page" aria-label="VNC desktops">
@@ -99,6 +121,7 @@ export default function VncWorkspace({visible,sessions,hosts,workspace,workspace
       <Field label="VNC port on that host"><input type="number" required min={1} max={65535} value={port||""} onChange={e=>setPort(Number(e.target.value))}/></Field>
       <Button type="submit" variant="primary" disabled={!session}>Connect</Button></form>}
     {tabs.map(t=><Desktop key={t.id} tab={t} visible={visible&&!chooser&&active===t} toggleFullscreen={toggleFullscreen}
+      parent={sessions.find(s => sessionTabId(s) === t.sshTabId && hosts.some(h => h.id === s.hostId && h.workspaceId === t.workspace))}
       onStatusChange={status => setStatuses(current => current[t.id] === status ? current : {...current, [t.id]: status})}/>)}
   </section>;
 }

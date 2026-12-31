@@ -6,6 +6,7 @@ export async function exerciseSessionTools({page, expect, nav}) {
   await page.evaluate(() => {
     const native = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
     const streams = new Map();
+    window.fixture.vncOpens = [];
     const text = (s) => [...new TextEncoder().encode(s)];
     const b64 = (arr) => btoa(String.fromCharCode(...arr));
     const screen = [0,2,0,2,32,24,0,1,0,255,0,255,0,255,16,8,0,0,0,0,0,0,0,3,...text("Lab")];
@@ -13,7 +14,10 @@ export async function exerciseSessionTools({page, expect, nav}) {
       if (command !== "request") return native(command,args);
       const {action,payload} = args;
       const id = payload?.id;
-      if(action === "vnc_open") {streams.set(id,{step:0,queue:[text("RFB 003.008\n")]});return;}
+      if(action === "vnc_open") {
+        window.fixture.vncOpens.push(payload.sessionId);
+        streams.set(id,{step:0,queue:[text("RFB 003.008\n")]});return;
+      }
       if(action === "vnc_close") {streams.delete(id);return;}
       const s=streams.get(id);
       if(action === "vnc_read") {
@@ -108,4 +112,38 @@ export async function exerciseSessionTools({page, expect, nav}) {
   await expect(local).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>window.fixture.localActions.filter(action=>action==="local_shell_close").length)).toBe(1);
   await expect.poll(()=>page.evaluate(()=>window.fixture.sessions.size)).toBe(1);
+  const vncTab = strip.locator('[data-session-tool="VNC"] [role="tab"]');
+  const vncPane = page.locator(".vnc-session");
+  const reconnect = vncPane.getByRole("button", {name:"Reconnect",exact:true});
+  const opens = () => page.evaluate(() => window.fixture.vncOpens);
+  const sessionId = () => page.evaluate(() => [...window.fixture.sessions.keys()][0]);
+  const first = await sessionId();
+  assert.deepEqual(await opens(), [first]);
+  async function replaceParent(routeRevision) {
+    await vncTab.click();
+    await page.evaluate(revision => {
+      const fixture = window.fixture;
+      const [sessionId] = fixture.sessions.keys();
+      fixture.sessions.delete(sessionId);
+      fixture.routeRevision = revision;
+      fixture.emit("terminal-status", {sessionId,status:"disconnected"});
+    },routeRevision);
+    await expect(reconnect).toBeDisabled();
+    await strip.locator(".session-tab:not([data-session-tool])").getByRole("tab",{name:sshName,exact:true}).click();
+    await page.locator(".terminal-pane.focused").getByRole("button",{name:"Reconnect",exact:true}).click();
+    await expect.poll(()=>page.evaluate(()=>window.fixture.sessions.size)).toBe(1);
+    await vncTab.click();
+  }
+  await replaceParent(1);
+  const second = await sessionId();
+  assert.notEqual(second, first);
+  await expect(reconnect).toBeEnabled();
+  assert.deepEqual(await opens(), [first]);
+  await reconnect.click();
+  await expect(vncPane.getByRole("status")).toHaveText("Connected");
+  assert.deepEqual(await opens(), [first, second]);
+  await replaceParent(2);
+  await expect(reconnect).toBeDisabled();
+  await expect(vncPane.getByRole("alert")).toContainText("host or route changed");
+  assert.deepEqual(await opens(), [first, second]);
 }

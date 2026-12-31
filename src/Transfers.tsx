@@ -13,7 +13,7 @@ import { formatBytes, message, type Transfer } from "./types";
 import { Button, Confirm, Empty, PageHeader } from "./ui";
 import "./transfers.css";
 
-const statusFilters = ["All", "Active", "Completed", "Failed"] as const;
+const statusFilters = ["All", "Active", "Completed", "Failed", "Cancelled"] as const;
 const directionFilters = [
   {value: "all", label: "All directions"},
   {value: "download", label: "Downloads", icon: ArrowDownToLine},
@@ -26,14 +26,13 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sh
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const pageSize = 24;
 
-function retryable(status: string) {
-  return status === "failed" || status === "cancelled";
+function usesFtp(item: Transfer) {
+  return item.protocol === "ftp" || item.protocol === "ftps";
 }
 
 function matchesStatus(item: Transfer, filter: typeof statusFilters[number]) {
   if (filter === "All") return true;
   if (filter === "Active") return activeStatuses.has(item.status);
-  if (filter === "Failed") return retryable(item.status);
   return item.status === filter.toLowerCase();
 }
 
@@ -71,7 +70,8 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: Car
   const {status, direction} = item;
   const active = activeStatuses.has(status);
   const completed = status === "completed";
-  const canRetry = retryable(status);
+  const ftp = usesFtp(item);
+  const canRetry = !ftp && (status === "failed" || status === "cancelled");
   const destination = actualDestination(item);
   const filename = item.source.split(/[\\/]/).filter(Boolean).at(-1) || item.source;
   const date = transferTime(item) ? new Date(transferTime(item)) : null;
@@ -109,7 +109,7 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: Car
         <div className="transfer-row-actions" role="group" aria-label={`Actions for ${filename}`}>
           {direction !== "relay" && actionButton("Open local folder", "transfer_open_folder", FolderOpen)}
           {actionButton("Copy remote path", "copy", Copy)}
-          {completed && actionButton("Re-transfer", "transfer_retransfer", RotateCcw)}
+          {completed && !ftp && actionButton("Re-transfer", "transfer_retransfer", RotateCcw)}
           {canRetry && item.resumable && actionButton("Resume", "transfer_resume", Play)}
           {canRetry && actionButton(item.resumable ? "Restart" : "Retry", "transfer_retry", RotateCcw)}
           {active && actionButton("Cancel transfer", "transfer_cancel", X)}
@@ -119,19 +119,20 @@ const TransferCard = memo(function TransferCard({ item, busy, act, review }: Car
       {active && <progress className="transfer-progress" aria-label={`Progress of ${item.source}`}
         value={percent ?? (status === "queued" ? 0 : undefined)} max={100}/>}
       <div className="transfer-facts">
-        <span>{completed ? formatBytes(item.totalBytes) : `${formatBytes(item.transferredBytes)} / ${formatBytes(item.totalBytes)}`}</span>
+        {(!ftp || completed) && <span>{completed ? formatBytes(item.totalBytes) : `${formatBytes(item.transferredBytes)} / ${formatBytes(item.totalBytes)}`}</span>}
         <span>{item.protocol.toUpperCase()}</span>
         {status === "queued" && <label>Priority <select aria-label={`Priority for ${filename}`} disabled={busy} value={item.priority || "normal"}
           onChange={event => act(event.target.value as PriorityAction, item)}>
           <option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option>
         </select></label>}
         {active && percent !== null && <span>{percent}%</span>}
-        {live && <><span>{formatBytes(item.speedBytesPerSecond)}/s</span>
+        {live && !ftp && <><span>{formatBytes(item.speedBytesPerSecond)}/s</span>
           <span>{item.etaSeconds == null ? "Estimating time" : `${formatDuration(item.etaSeconds)} left`}</span></>}
         {date && <time dateTime={date.toISOString()} title={date.toLocaleString()}>{timeFormat.format(date)}</time>}
         {!active && item.durationSeconds != null && <span>{formatDuration(item.durationSeconds)}</span>}
         {!!item.resumedBytes && <span>Continued from {formatBytes(item.resumedBytes)}</span>}
         {!!item.skippedFiles && <span>{item.skippedFiles} skipped</span>}
+        {ftp && (status === "cancelled" || status === "failed") && <span>Start again in FTP / FTPS</span>}
       </div>
       {item.error && <p className="transfer-row-error">{item.error}</p>}
       {status === "conflict" && <Button className="transfer-conflict-action" onClick={() => review(item.id)}>Review conflict</Button>}
@@ -202,11 +203,11 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
   const conflicts = useConflictReview(transfers, true, refresh);
   const needle = search.trim().toLowerCase();
   const matches = useMemo(() => transfers.filter(item => (direction === "all" || item.direction === direction) &&
-    (!needle || [item.source, item.destination, actualDestination(item), item.sourceHostName, item.destinationHostName]
+    (!needle || [item.source, item.destination, actualDestination(item), item.sourceHostName, item.destinationHostName, item.protocol]
       .some(value => value?.toLowerCase().includes(needle)))), [transfers, direction, needle]);
   const shown = useMemo(() => matches.filter(item => matchesStatus(item, status)).sort((a,b) => transferTime(b) - transferTime(a)), [matches, status]);
   const completed = shown.filter(item => item.status === "completed");
-  const failed = shown.filter(item => retryable(item.status));
+  const failed = shown.filter(item => item.status === "failed" && !usesFtp(item));
   const filtered = !!needle || direction !== "all" || status !== "All";
   const directionLabel = directionFilters.find(filter => filter.value === direction)?.label;
   const retryDisabled = retrying || failed.every(item => busyIds.has(item.id));
@@ -276,7 +277,7 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
     }
   }, [sessionId, notify, refresh]);
   return <section className="page transfers-page">
-    <PageHeader title="Transfers" description="Track uploads, downloads, and transfers between hosts.">
+    <PageHeader title="Transfers" description="SFTP, SCP, FTP and FTPS · Local and host-to-host transfers">
       <label className="inline-field"><input type="checkbox" checked={autoResume} onChange={event => setResumeOnReconnect(event.target.checked)}/> Resume on reconnect</label>
       <Button disabled={refreshing} aria-busy={refreshing} onClick={() => void reload()}>
         <RefreshCw key={rotation} className={rotation ? "refresh-turn" : undefined} size={15} aria-hidden="true"/>Refresh
@@ -285,7 +286,7 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
     <div className="transfer-filters">
       <div className="transfer-filter-row">
         <div className="transfer-segments" role="group" aria-label="Status">
-          {statusFilters.map(filter => <button type="button" key={filter} aria-pressed={status === filter}
+          {statusFilters.filter(filter => filter !== "Cancelled" || status === filter || matches.some(item => item.status === "cancelled")).map(filter => <button type="button" key={filter} aria-pressed={status === filter}
             onClick={() => setStatus(filter)}>{filter}<span>{matches.filter(item => matchesStatus(item, filter)).length}</span></button>)}
         </div>
         <div className="transfer-directions" role="group" aria-label="Direction">
@@ -316,13 +317,13 @@ export default function Transfers({ transfers, sessionId, refresh, notify }: {
       </div>
       <div className="transfer-filter-row">
         <label className="transfer-search"><Search size={16} aria-hidden="true"/>
-          <input ref={searchField} type="search" aria-label="Filter by file name or path" value={search} placeholder="Filter by file name or path…"
+          <input ref={searchField} type="search" aria-label="Filter by file name or path" value={search} placeholder="Filter by host, path or protocol…"
             onChange={event => setSearch(event.target.value)}/>
         </label>
         <div className="transfer-history-actions">
           <span className="transfer-count" aria-live="polite">{shown.length}{filtered && ` of ${transfers.length}`} {transfers.length === 1 ? "transfer" : "transfers"}</span>
           {failed.length > 0 && <Button variant="ghost" busy={retrying} disabled={retryDisabled}
-            title="Retry failed and cancelled transfers in this view, resuming partial files when possible" onClick={() => void retryFailed()}>
+            title="Retry failed SFTP and SCP transfers in this view, resuming partial files when possible" onClick={() => void retryFailed()}>
             <RotateCcw size={14} aria-hidden="true"/>Retry all failed
           </Button>}
           <Button ref={clearButton} variant="ghost" disabled={!completed.length} onClick={confirmClear}>

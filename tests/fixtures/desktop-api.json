@@ -37,6 +37,7 @@
     "snippets": [],
     "terminalProfiles": [],
     "settings": {
+      "hostView": "cards",
       "theme": "dark",
       "terminalTheme": "dark",
       "fontFamily": "Consolas",

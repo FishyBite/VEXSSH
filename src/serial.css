@@ -20,6 +20,11 @@
   padding: 9px 0;
 }
 .serial-devices { flex: none; }
+.serial-recovery {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px;
+  background: var(--selection); color: var(--text); padding: 8px 12px;
+}
+.serial-recovery select { max-width: 100%; min-width: 0; }
 .serial-devices-body {
   display: grid;
   gap: 4px;

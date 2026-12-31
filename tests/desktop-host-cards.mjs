@@ -62,13 +62,33 @@ export async function exerciseHostCards({page, expect, fixture, nav, directory})
   await expect(table.getByRole("columnheader", {name:"Last connected"})).toBeVisible();
   await expect(table.locator(".host-address").first()).toHaveCSS("font-size", "12px");
   await expect(table.locator(".env-production").first()).toHaveCSS("font-size", "11px");
+  for (const width of [760, 1024, 1536]) {
+    await page.setViewportSize({width,height:width === 760 ? 560 : 850});
+    const geometry = await table.evaluate(element => ({
+      overflow: element.scrollWidth - element.clientWidth,
+      tallest: Math.max(...[...element.querySelectorAll(".connection-row")].map(row => row.offsetHeight)),
+      names: [...element.querySelectorAll(".host-row-name strong")].every(el => el.offsetHeight <= 23),
+    }));
+    assert(geometry.overflow <= 1 && geometry.tallest <= 64 && geometry.names, JSON.stringify({width,geometry}));
+  }
+  await table.getByRole("button",{name:first.name, exact:true}).click({button:"right"});
+  await page.getByRole("menuitem",{name:"Server notes"}).click();
+  const notes = page.getByRole("dialog",{name:"Server notes · " + first.name});
+  await notes.getByRole("textbox").fill("Check service logs before restart.");
+  await notes.getByRole("button",{name:"Save notes"}).click();
+  await expect(notes).toBeHidden();
+  await expect.poll(() => page.evaluate(() => fixture.config.hosts[0].notes)).toBe("Check service logs before restart.");
+  await expect(table.locator('[aria-label="Has notes"]')).toHaveCount(1);
+  await page.setViewportSize({width:1380,height:900});
   await table.getByRole("button", {name:"Edit " + first.name}).focus();
   await page.keyboard.press("Enter");
   const editDialog = page.getByRole("dialog", {name:"Edit host"});
   await expect(editDialog).toBeVisible();
   await editDialog.getByRole("button", {name:"Cancel"}).click();
   await expect(editDialog).toBeHidden();
-  await expect.poll(() => page.evaluate(() => fixture.config.settings.hostView)).toBe("list");
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem("vexssh.host-layout.v1.fixture-workspace.Hosts")).mode)).toBe("list");
+  assert.equal(await page.evaluate(() => fixture.config.settings.hostView), "cards", "An individual layout must not change another workspace's default");
   await nav("Favorites").click();
   await nav("Hosts").click();
   await expect(table).toBeVisible();

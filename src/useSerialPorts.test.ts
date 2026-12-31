@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { serialPortLabel, suggestedPort, updateSerialPorts, type DetectedPort } from "./useSerialPorts";
+import { recoveryPorts, serialPortLabel, suggestedPort, updateSerialPorts, type DetectedPort } from "./useSerialPorts";
 
 const port = (name: string, inUse = false): DetectedPort => ({
   name, inUse, kind: "USB", product: "USB UART (" + name + ")",
@@ -8,6 +8,14 @@ const port = (name: string, inUse = false): DetectedPort => ({
 const first = updateSerialPorts({ ports: [], added: new Map() }, [port("COM4")], 0, true);
 
 describe("detecting serial devices", () => {
+  it("follows a known USB adapter across COM changes, excluding in-use and unrelated adapters", () => {
+    const old = {...port("COM7"), usbSerial:"board-a"};
+    const moved = {...port("COM12"), usbSerial:"board-a"};
+    expect(recoveryPorts(old, [moved, {...port("COM7"), usbSerial:"board-b"}, port("COM9")])).toEqual([moved]);
+    expect(recoveryPorts(old, [{...moved, inUse:true}, {...moved, usbId:"0000:1111"}])).toEqual([]);
+    expect(recoveryPorts(port("COM7"), [moved, port("COM9")])).toHaveLength(2);
+    expect(recoveryPorts({...old, kind:"Serial"}, [moved])).toEqual([]);
+  });
   it("keeps names informative even when a driver omits its product or repeats the port name", () => {
     expect(serialPortLabel(port("COM4"))).toBe("COM4 · USB UART · Adapter maker · 0403:6001");
     expect(serialPortLabel({ ...port("COM4"), manufacturer: null, product: null })).toBe("COM4 · USB · 0403:6001");

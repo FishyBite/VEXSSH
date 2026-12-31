@@ -97,20 +97,22 @@ struct DetectedPort {
     product: Option<String>,
     manufacturer: Option<String>,
     usb_id: Option<String>,
+    usb_serial: Option<String>,
     in_use: bool,
 }
 
 fn describe_port(port: SerialPortInfo, in_use: bool) -> DetectedPort {
-    let (kind, product, manufacturer, usb_id) = match port.port_type {
+    let (kind, product, manufacturer, usb_id, usb_serial) = match port.port_type {
         SerialPortType::UsbPort(info) => (
             "USB",
             info.product,
             info.manufacturer,
             Some(format!("{:04X}:{:04X}", info.vid, info.pid)),
+            info.serial_number.filter(|s| !s.trim().is_empty()),
         ),
-        SerialPortType::BluetoothPort => ("Bluetooth", None, None, None),
-        SerialPortType::PciPort => ("PCI", None, None, None),
-        SerialPortType::Unknown => ("Serial", None, None, None),
+        SerialPortType::BluetoothPort => ("Bluetooth", None, None, None, None),
+        SerialPortType::PciPort => ("PCI", None, None, None, None),
+        SerialPortType::Unknown => ("Serial", None, None, None, None),
     };
     DetectedPort {
         name: port.port_name,
@@ -118,6 +120,7 @@ fn describe_port(port: SerialPortInfo, in_use: bool) -> DetectedPort {
         product,
         manufacturer,
         usb_id,
+        usb_serial,
         in_use,
     }
 }
@@ -217,6 +220,22 @@ pub fn dispatch(app: &AppHandle, action: &str, payload: Value) -> Result<Value, 
         "serial_open" => {
             if sessions.contains_key(&id) {
                 return Err("This serial session is already open.".into());
+            }
+            if let Some(expected) = payload.get("expectedUsbId").and_then(Value::as_str) {
+                // Recheck a recovered adapter immediately before opening its port.
+                let name = crate::required(&payload, "port")?;
+                let serial = payload.get("expectedUsbSerial").and_then(Value::as_str);
+                let matched = serialport::available_ports()
+                    .map_err(|e| format!("Could not verify serial adapter: {e}"))?
+                    .into_iter()
+                    .filter(|p| p.port_name == name)
+                    .map(|p| describe_port(p, false))
+                    .any(|p| {
+                        p.usb_id.as_deref() == Some(expected) && p.usb_serial.as_deref() == serial
+                    });
+                if !matched {
+                    return Err("The USB adapter changed. Check the port and try again.".into());
+                }
             }
             let options: Options =
                 serde_json::from_value(payload).map_err(|_| "Incomplete serial settings.")?;
@@ -320,7 +339,7 @@ mod tests {
             info,
             json!({
                 "name":"COM17", "kind":"USB", "product":"USB UART", "manufacturer":"Adapter maker",
-                "usbId":"0403:6001", "inUse":true,
+                "usbId":"0403:6001", "usbSerial":"fixture", "inUse":true,
             })
         );
     }

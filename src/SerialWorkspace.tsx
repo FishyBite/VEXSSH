@@ -32,7 +32,7 @@ interface Props {
   appearance: Config["settings"]["terminalTheme"];
   profileRequest?: ProfileRequest | null;
   onConsumed?: (id: string) => void;
-  notify: (text: string, error?: boolean) => void;
+  notify: (text: string, error?: boolean, view?: "Serial", target?: string, workspace?: string) => void;
 }
 type Session = { id: string; profile: SerialProfile; onResult?: (error?:string) => void };
 const baudRates = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
@@ -66,7 +66,7 @@ export default function SerialWorkspace({
   const [manualPort, setManualPort] = useState(false);
   const [customBaud, setCustomBaud] = useState(false);
   const [remove, setRemove] = useState<SerialProfile | null>(null);
-  const { snapshot, listing, error: portError, refresh } = useSerialPorts(visible);
+  const { snapshot, listing, error: portError, refresh } = useSerialPorts(visible || sessions.length > 0);
   const { ports, added } = snapshot;
   const autoSelect = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -77,7 +77,7 @@ export default function SerialWorkspace({
   const shown =
     localSessions.find((s) => s.id === activeByWorkspace[workspace]) || localSessions.at(-1);
   useToolSessionTabs("Serial", sessions.map(({ id, profile }) => ({
-    id, name: profile.name || profile.port, workspace: profile.workspaceId,
+    id, profileId: profile.id, name: profile.name || profile.port, workspace: profile.workspaceId,
     status: statuses[id] ?? "connecting", detail: profile.port + " · " + profile.baud + " bps",
   })), shown?.id, selectSession, id => {
     sessions.find(session => session.id === id)?.onResult?.("Serial connection closed.");
@@ -272,6 +272,10 @@ export default function SerialWorkspace({
           onStatusChange={status => setStatuses(current => current[s.id] === status ? current : {...current, [s.id]: status})}
           key={s.id}
           profile={s.profile}
+          devices={portError ? undefined : ports}
+          onAdapterReady={port => notify((s.profile.name || s.profile.port) + " · " + port + " available for reconnection", false, "Serial", s.id, s.profile.workspaceId)}
+          onPortChange={port => setSessions(items => items.map(item => item.id !== s.id || item.profile.port === port
+            ? item : {...item, profile:{...item.profile, port}}))}
           visible={visible && shown?.id === s.id}
           settings={config.settings}
           appearance={appearance}

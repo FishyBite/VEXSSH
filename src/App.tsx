@@ -18,7 +18,11 @@ import { useWindowFullscreen } from "./useWindowFullscreen";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { DashboardWidgets } from "./DashboardWidgets";
-import { appendNotification, NotificationCenter, NotificationTrigger, type NotificationEntry } from "./NotificationCenter";
+import { appendNotification, NotificationCenter, NotificationTrigger, type Destination, type NotificationEntry } from "./NotificationCenter";
+import { useActivity } from "./useActivity";
+import { useCertificateWatchlist } from "./useCertificateWatchlist";
+import { readWorkspaceAppearance, workspaceAppearanceKey, type WorkspaceAppearance } from "./workspacePreferences";
+import "./workspace-polish.css";
 import "./window-fullscreen.css";
 import { resolveAppTheme, validAppTheme, type AppTheme } from "./appThemes";
 import { applyInterfacePreferences } from "./interfacePreferences";
@@ -29,7 +33,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { version as appVersion } from "../package.json";
 import { TerminalViewBoundary } from "./TerminalViewBoundary";
 import { WorkspaceBoundary } from "./WorkspaceBoundary";
-import { fuzzyMatch } from "./search";
+import { paletteResults } from "./search";
 import { snippetAvailable } from "./snippetScope";
 import { connectSsh, type CredentialChallenge, type HostVerification, type SshResponse } from "./sshConnection";
 import {
@@ -69,6 +73,7 @@ import {
   message,
   uid,
   type Config,
+  type Settings as AppSettings,
   type Host,
   type RdpProfile,
   type ProfileAction,
@@ -82,13 +87,13 @@ import { Button, IconButton, Modal, Field, ErrorBox, Confirm } from "./ui";
 
 import type { TerminalAction } from "./TerminalWorkspace";
 import { useTransferRecovery } from "./useTransferRecovery";
-import { readLayout } from "./readTerminalLayout";
+import { readLayout, saveLayout } from "./readTerminalLayout";
 import { flushLibraryEdits, replaceLibraries } from "./configLibraries";
-import { PaneDock, useToolSlots } from "./PaneDock";
+import { PaneDock, useWorkspaceSlots } from "./PaneDock";
 import type { TabPlacement } from "./sessionOrder";
 import { SessionTabPublisher, useOpenSessionTabs } from "./openSessionTabs";
 import { orderGroupedTabs } from "./terminalPreferences";
-import { sessionTabId, isPaneView, resolveSplitPair, type PaneView } from "./terminalLayout";
+import { sessionTabId, isPaneView, resolveSplitPair, defaultTerminalLayout, type TerminalLayout, type PaneView } from "./terminalLayout";
 import { closedTab, previousSession, reopenedFolder, visitSession, type ClosedTab, type RemoteFolder } from "./sessionHistory";
 import { fileSessionBinding } from "./fileSessions";
 import { captureLayout, restoreNamedLayout, type LayoutSnapshot, type NamedLayout } from "./namedLayouts";
@@ -154,7 +159,14 @@ export default function App() {
   const [loading, setLoading] = useState(desktop);
   const [loadError, setLoadError] = useState("");
   const [workspace, setWorkspace] = useState("default");
-  const [pendingWorkspace, setPendingWorkspace] = useState<{id: string; view?: string} | null>(null);
+  const [settingsChanges,setSettingsChanges] = useState<Partial<AppSettings>>({});
+  const [preferenceRevision,refreshPreferences] = useState(0);
+  const workspaceAppearance = useMemo(()=>readWorkspaceAppearance(workspace),[workspace,preferenceRevision]);
+  const [styleDrafts,setStyleDrafts] = useState<Record<string,WorkspaceAppearance>>({});
+  const settingsDirty = !!Object.keys(settingsChanges).length || !!Object.keys(styleDrafts).length;
+  const workspaceMemory = useRef(new Map<string,{layout:TerminalLayout; tab:string; panel:number}>());
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
   const [view, setView] = useState("Hosts");
   const workspaceScroll = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -162,13 +174,15 @@ export default function App() {
       workspaceScroll.current.scrollTop = 0;
     }
   }, [view]);
-  const [operationsVisited, setOperationsVisited] = useState(false);
-  const [taskActivity, setTaskActivity] = useState(false);
-  const [ftpVisited, setFtpVisited] = useState(false);
-  const [ftpActivity, setFtpActivity] = useState(false);
+  const [toolOwners, setToolOwners] = useState<string[]>([]);
+  const tasks = useActivity();
+  const ftpJobs = useActivity();
   const [editHostId, setEditHostId] = useState<string>();
-  useEffect(() => { if (view === "Operations") setOperationsVisited(true); }, [view]);
-  useEffect(() => { if (view === "FTP / FTPS") setFtpVisited(true); }, [view]);
+  useEffect(() => {
+    if (view !== "Operations" && view !== "FTP / FTPS") return;
+    const key = view + ":" + workspace;
+    setToolOwners(ids => ids.includes(key) ? ids : [...ids,key]);
+  }, [view,workspace]);
   const [vncVisited, setVncVisited] = useState(false);
   useEffect(() => { if (view === "VNC") setVncVisited(true); }, [view]);
   const projectRun = useRef<AbortController | null>(null);
@@ -187,6 +201,15 @@ export default function App() {
   const viewRef = useRef(view);
   viewRef.current = view;
   const [sessions, setSessions] = useState<Session[]>([]);
+  const workspaceData = useMemo(() => {
+    const byWorkspace = new Map(config.workspaces.map(({id}) => [id, {hosts: [] as typeof config.hosts, sessions: [] as Session[]}]));
+    const owners = new Map(config.hosts.map(host => [host.id, host.workspaceId]));
+    for (const host of config.hosts) byWorkspace.get(host.workspaceId)?.hosts.push(host);
+    for (const session of sessions) byWorkspace.get(owners.get(session.hostId) ?? "")?.sessions.push(session);
+    return byWorkspace;
+  },[sessions,config.hosts,config.workspaces]);
+  const workspaceSessions = workspaceData.get(workspace)?.sessions ?? [];
+  const workspaceConfig = useMemo(() => ({...config, groups:config.groups.filter(g => g.workspaceId === workspace)}), [config,workspace]);
   const { tabs: openTabs, move: moveOpenTab, publish: publishTabs } = useOpenSessionTabs(sessions);
   const [databasePanel, setDatabasePanel] = useState(0);
   const workspaceRestored = useRef(false);
@@ -214,16 +237,16 @@ export default function App() {
   const pendingReopen = useRef<{ tab: ClosedTab; sameIdentity: boolean } | null>(null);
   const closingTabs = useRef(new Set<string>());
   const tabHistory = useRef<string[]>([]);
-  const previousTab = useMemo(() => previousSession(tabHistory.current, sessions, active), [sessions, active]);
+  const previousTab = useMemo(() => previousSession(tabHistory.current, workspaceSessions, active), [workspaceSessions, active]);
   useLayoutEffect(() => {
     tabHistory.current = visitSession(tabHistory.current, sessions, active);
   }, [active, sessions]);
-  const lastClosed = recentlyClosed.find((tab) => config.hosts.some((host) => host.id === tab.hostId));
+  const lastClosed = recentlyClosed.find(tab => config.hosts.some(h => h.id === tab.hostId && h.workspaceId === workspace));
   const fileSessionId = active || null;
   const sessionDatabase = view === "Database";
   const databaseVisible = sessionDatabase || view === "Databases";
   const sessionWorkspace = view === "Terminal" || view === "Files" || sessionDatabase;
-  const [transferScope, setTransferScope] = useState<{tabId:string; name:string; returnView:string} | null>(null);
+  const [transferScope, setTransferScope] = useState<{tabId:string; name:string; returnView:string; jobId?:string} | null>(null);
   const tabForConnection = useRef(new Map<string,string>());
   useLayoutEffect(() => {
     for (const session of sessions) tabForConnection.current.set(session.id, session.tabId || session.id);
@@ -286,24 +309,16 @@ export default function App() {
   const [verification, setVerification] = useState<HostVerification | null>(null);
   const [challenge, setChallenge] = useState<CredentialChallenge | null>(null);
   const [newHost, setNewHost] = useState(0);
-  const [filesOpened, setFilesOpened] = useState(false);
-  const [databasesOpened, setDatabasesOpened] = useState(false);
   const [sqlFile, setSqlFile] = useState<{id:string;sessionId:string;hostId:string;name:string;text:string} | null>(null);
-  const [firstFileDirty, setEditorDirty] = useState(false);
-  const [secondFileDirty, setSecondFileDirty] = useState(false);
+  const dirtyFiles = useActivity();
   const [previewDirty, setPreviewDirty] = useState(false);
-  const [firstQueryDirty, setQueriesDirty] = useState(false);
-  const [secondQueryDirty, setSecondQueryDirty] = useState(false);
-  const queriesDirty = firstQueryDirty || secondQueryDirty;
-  const editorDirty = firstFileDirty || secondFileDirty || previewDirty;
-  const activeWork = taskActivity || ftpActivity || openTabs.some(tab => tab.kind === "tool" ? tab.status !== "disconnected" : tab.status === "connected") ||
+  const dirtyDatabases = useActivity();
+  const queriesDirty = dirtyDatabases.busy;
+  const editorDirty = dirtyFiles.busy || previewDirty;
+  const activeWork = tasks.busy || ftpJobs.busy || openTabs.some(tab => tab.kind === "tool" ? tab.status !== "disconnected" : tab.status === "connected") ||
     transfers.some(t => ["running", "queued", "conflict"].includes(t.status));
   const needsCloseConfirmation = useRef(false);
-  needsCloseConfirmation.current = activeWork || editorDirty || queriesDirty;
-  useEffect(() => {
-    if (view === "Files") setFilesOpened(true);
-    if (view === "Databases" || view === "Database") setDatabasesOpened(true);
-  }, [view]);
+  needsCloseConfirmation.current = activeWork || editorDirty || queriesDirty || settingsDirty;
   const [terminalAction, setTerminalAction] = useState<TerminalAction>();
   const [newWorkspace, setNewWorkspace] = useState(false);
   const [renameId, setRenameId] = useState<string | null>(null);
@@ -347,17 +362,17 @@ export default function App() {
   }, []);
   const [paletteKeys, setPaletteKeys] = useState<KeyInfo[]>([]);
   const [reviewSnippet, setReviewSnippet] = useState<Snippet | null>(null);
-  const activeSession = sessions.find((s) => s.id === active);
+  const activeSession = workspaceSessions.find((s) => s.id === active);
   const splitPair = terminalLayout.split !== "none"
-    ? resolveSplitPair(sessions, active, terminalLayout.primaryTabId, terminalLayout.secondaryTabId)
+    ? resolveSplitPair(workspaceSessions, active, terminalLayout.primaryTabId, terminalLayout.secondaryTabId)
     : undefined;
   const displayedPanes = !sessionWorkspace ? [] : splitPair || (activeSession ? [activeSession] : []);
   const modeForSession = (s: Session) => s.id === active && isPaneView(view)
     ? view : terminalLayout.paneViews[sessionTabId(s)] || "Terminal";
-  const fileSlots = useToolSlots(displayedPanes.filter(s => modeForSession(s) === "Files"),
-    sessions, filesOpened, view === "Files" && !activeSession);
-  const databaseSlots = useToolSlots(displayedPanes.filter(s => modeForSession(s) === "Database"),
-    sessions, databasesOpened, view === "Databases" || (sessionDatabase && !activeSession));
+  const fileSlots = useWorkspaceSlots(workspace, displayedPanes.filter(s => modeForSession(s) === "Files"),
+    workspaceSessions, view === "Files" && !activeSession, config.workspaces, sessions);
+  const databaseSlots = useWorkspaceSlots(workspace, displayedPanes.filter(s => modeForSession(s) === "Database"),
+    workspaceSessions, view === "Databases" || (sessionDatabase && !activeSession), config.workspaces, sessions);
   const openPaneView = (id: string, mode: PaneView) => {
     setActive(id);
     setView(mode);
@@ -370,15 +385,28 @@ export default function App() {
     else setActive(id);
   };
   const shownTabs = useMemo(() => orderGroupedTabs(openTabs.filter(tab =>
-    tab.kind === "ssh" || tab.workspace === workspace), tab =>
+    tab.kind === "ssh" ? workspaceSessions.some(s=>s.id===tab.id) : tab.workspace === workspace), tab =>
       tab.kind === "ssh" ? terminalLayout.groups?.find(group => group.tabs.includes(sessionTabId(tab))) : undefined),
-    [openTabs, workspace, terminalLayout.groups]);
+    [openTabs, workspace, workspaceSessions, terminalLayout.groups]);
   const selectedToolTab = shownTabs.find(tab => tab.kind === "tool" && tab.selected &&
     tab.view === view && (tab.panel === undefined || tab.panel === databasePanel));
   const activeOpenTab = sessionWorkspace ? active : selectedToolTab?.id ?? "";
   const showSessionStrip = sessionWorkspace ||
     shownTabs.some(tab => tab.kind === "tool" || tab.status !== "saved") ||
     ["Local shell", "Serial", "Remote Desktop", "VNC", "Databases"].includes(view);
+  const queuedTab = useRef<{workspace:string;id:string}|undefined>(undefined);
+  useLayoutEffect(()=>{
+    const queued = queuedTab.current;
+    if (!queued || queued.workspace !== workspace) return;
+    queuedTab.current = undefined;
+    if (shownTabs.some(tab=>tab.id===queued.id)) selectOpenTab(queued.id);
+    else notify("That session has closed.", true);
+  }, [workspace,shownTabs]);
+  function switchToTool(id:string,owner:string) {
+    if (owner===workspace) return selectOpenTab(id);
+    queuedTab.current={workspace:owner,id};
+    switchWorkspace(owner);
+  }
   function selectOpenTab(id: string) {
     const tab = shownTabs.find(item => item.id === id);
     if (!tab) return;
@@ -442,9 +470,10 @@ export default function App() {
   }
   const sharedFolderProps = { ...folderProps(activeSession), reportedDirectory: reportedDirectory ?? undefined };
   const displayedSession = sessionWorkspace && activeSession?.status === "connected" ? activeSession : undefined;
-  const notify = useCallback((text: string, error = false) => {
+  const notify = useCallback((text: string, error = false, destination?:Destination, target?:string, owner?:string) => {
     const id = uid();
-    setNotifications(items => appendNotification(items, {id,text,error,timestamp:Date.now()}));
+    const origin = owner ?? (destination === "Certificates" ? workspaceRef.current : undefined);
+    setNotifications(items => appendNotification(items, {id,text,error,timestamp:Date.now(),destination,target,workspace:origin}));
     if (!error) {
       setStatusMessage({ id, text });
       window.setTimeout(() => setStatusMessage((current) => current?.id === id ? null : current), 5000);
@@ -456,6 +485,7 @@ export default function App() {
       error ? 10000 : 5000,
     );
   }, []);
+  const certificateWatch = useCertificateWatchlist(loading || loadError ? "" : workspace, notify);
   useTransferRecovery(sessions, transfers, notify);
   const reload = useCallback(async () => {
     const stored = await request<Config & {libraries?: Record<string, unknown>}>("state_load");
@@ -466,15 +496,17 @@ export default function App() {
       notify("Could not finish migrating saved items. Your original items are kept for the next startup. " + message(error), true);
     }
     const value = normalizeConfig(stored);
-    setTerminalLayout(readLayout(value.settings.restoreWorkspace));
+    setTerminalLayout(readLayout(value.settings.restoreWorkspace, workspaceRef.current));
     configRef.current = value;
     setConfig(value);
     if (!workspaceRestored.current) {
       workspaceRestored.current = true;
       try {
         const restored = restoreWorkspace(localStorage.getItem(WORKSPACE_KEY), value);
+        setTerminalLayout(readLayout(value.settings.restoreWorkspace,restored.workspaceId));
         setSessions(numberSessionTabs(restored.sessions, value.hosts));
-        setActive(restored.view === "Files" && restored.fileSessionId ? restored.fileSessionId : restored.active);
+        const local = restored.sessions.filter(s=>value.hosts.some(h=>h.id===s.hostId && h.workspaceId===restored.workspaceId));
+        setActive(local.find(s=>s.id === (restored.view === "Files" && restored.fileSessionId ? restored.fileSessionId : restored.active))?.id || local[0]?.id || "");
         setWorkspace(restored.workspaceId);
       } catch {}
       return;
@@ -493,6 +525,11 @@ export default function App() {
       else localStorage.removeItem(WORKSPACE_KEY);
     } catch {}
   }, [sessions, active, fileSessionId, workspace, view, loading, config.settings.restoreWorkspace]);
+  useEffect(()=>{
+    if (loading || loadError || !desktop || !workspaceRestored.current || !config.workspaces.some(w=>w.id===workspace)) return;
+    void saveLayout(workspace,terminalLayout,config.workspaces,config.settings.restoreWorkspace)
+      .catch(e=>notify(message(e),true));
+  },[workspace,terminalLayout,config.workspaces,config.settings.restoreWorkspace,loading,loadError,notify]);
   const orderConfigWrite = useCallback((update: () => Promise<void>) => {
     const result = configWrites.current.then(update);
     configWrites.current = result.catch(() => {});
@@ -561,7 +598,9 @@ export default function App() {
               const host = configRef.current.hosts.find(
                 (item) => item.id === session.hostId,
               );
-              if (host) {
+              if (host && host.workspaceId !== workspaceRef.current) {
+                notify(`Reconnect ${session.name} to finish authentication.`, true, "Terminal", sessionTabId(session),host.workspaceId);
+              } else if (host) {
                 const destination = viewRef.current === "Database" ? "Database" : viewRef.current === "Files" ? "Files" : "Terminal";
                 const flow = createFlow(host, destination, sessionId);
                 flow.recoverInPlace = true;
@@ -597,7 +636,7 @@ export default function App() {
             setActive((current) =>
               current === sessionId ? result.sessionId : current,
             );
-            notify(`Reconnected to ${session.name}`);
+            notify(`Reconnected to ${session.name}`,false,"Terminal",sessionTabId(session));
             return;
           } catch (error) {
             if (controller.signal.aborted) return;
@@ -632,7 +671,7 @@ export default function App() {
       document.documentElement.dataset.theme = resolveAppTheme(theme, media.matches ? "dark" : "light");
       document.documentElement.dataset.appTheme = theme;
       document.documentElement.dataset.motion = config.settings.reduceMotion ? "reduced" : "system";
-      applyInterfacePreferences(document.documentElement, config.settings.uiDensity, config.settings.uiAccent);
+      applyInterfacePreferences(document.documentElement, config.settings.uiDensity, workspaceAppearance.accent || config.settings.uiAccent);
       setAppearance(theme);
       if (desktop) {
         windowThemeSync.current = windowThemeSync.current
@@ -647,7 +686,7 @@ export default function App() {
       media.removeEventListener("change", apply);
       forcedColors.removeEventListener("change", apply);
     };
-  }, [config.settings.theme, config.settings.uiDensity, config.settings.uiAccent, config.settings.reduceMotion, loading]);
+  }, [config.settings.theme, config.settings.uiDensity, config.settings.uiAccent, workspaceAppearance.accent, config.settings.reduceMotion, loading]);
   useEffect(() => {
     if (!desktop || loading) return;
     let disposed = false;
@@ -687,8 +726,8 @@ export default function App() {
         const session = sessionsRef.current.find(item => item.id === p.sessionId);
         if (!session) return;
         if (p.sessionId !== activeConnection.current || viewRef.current !== "Terminal") {
-          if (p.status === "error") notify(`${session.name}: ${p.error || "SSH connection lost"}`, true);
-          if (p.status === "disconnected") notify(`${session.name} disconnected`);
+          if (p.status === "error") notify(`${session.name}: ${p.error || "SSH connection lost"}`, true,"Terminal",sessionTabId(session));
+          if (p.status === "disconnected") notify(`${session.name} disconnected`,false,"Terminal",sessionTabId(session));
         }
         if (p.status === "disconnected" || p.status === "error")
           void recoverConnection(p.sessionId);
@@ -702,8 +741,8 @@ export default function App() {
         return list.map((t) => (t.id === p.id ? p : t));
       });
       if (p.status === "completed")
-        notify(`Transfer completed · ${p.source.split(/[\\/]/).pop()}`);
-      if (p.status === "failed") notify(p.error || "Transfer failed", true);
+        notify(`Transfer completed · ${p.source.split(/[\\/]/).pop()}`,false,"Transfers",p.id);
+      if (p.status === "failed") notify(p.error || "Transfer failed", true,"Transfers",p.id);
     }).then((fn) => (disposed ? fn() : cleanups.push(fn)));
     return () => {
       disposed = true;
@@ -932,7 +971,7 @@ export default function App() {
       setChallenge(null);
       setVerification(null);
       flow.onConnected?.(replaced ? {...connectedSession, tabId: sessionTabId(replaced), name: replaced.name} : connectedSession);
-      notify(`Connected to ${connectHost.name}`);
+      notify(`Connected to ${connectHost.name}`,false,"Terminal",replaced ? sessionTabId(replaced) : sessionTabId(connectedSession));
       const updated = {
         ...configRef.current,
         hosts: configRef.current.hosts.map((host) =>
@@ -970,7 +1009,7 @@ export default function App() {
         }
       }
       const tabId = sessionTabId(session);
-      const entry = closedTab(session, view, remoteFolders.current.get(tabId));
+      const entry = closedTab(session, modeForSession(session), remoteFolders.current.get(tabId));
       remoteFolders.current.delete(tabId);
       forgetLayoutFolders(session.id);
       setRecentlyClosed((items) => [entry, ...items].slice(0, 12));
@@ -978,7 +1017,8 @@ export default function App() {
       sessionsRef.current = remaining;
       if (!remaining.length) setTerminalLayout(current => ({...current, fullscreen:false}));
       setSessions((list) => list.filter((s) => s.id !== id));
-      const fallback = previousSession(tabHistory.current, remaining, id) || remaining[0];
+      const local = remaining.filter(s=>configRef.current.hosts.some(h=>h.id===s.hostId && h.workspaceId===workspaceRef.current));
+      const fallback = previousSession(tabHistory.current, local, id) || local[0];
       setActive((current) => current === id ? fallback?.id || "" : current);
     } catch (e) {
       intentionalDisconnects.current.delete(id);
@@ -986,13 +1026,6 @@ export default function App() {
     } finally {
       closingTabs.current.delete(id);
     }
-  };
-  const closeOtherTabs = (id: string, side: "all" | "right") => {
-    const index = sessions.findIndex((session) => session.id === id);
-    if (index < 0) return;
-    const targets = sessions.filter((session, position) => !session.pinned && session.id !== id && (side === "all" || position > index));
-    if (!targets.length) return;
-    setBulkClose(targets.map((session) => session.id));
   };
   const reconnect = async (id: string) => {
     if (closingTabs.current.has(id) || currentFlow.current?.replacementId === id) return;
@@ -1202,7 +1235,7 @@ export default function App() {
     setView("Terminal");
     setTerminalAction({ kind: "write", data: reviewed.command, sessionId, id: Date.now() });
   };
-  const connectedCount = sessions.filter(s => s.status === "connected").length;
+  const connectedCount = workspaceSessions.filter(s => s.status === "connected").length;
   const runningTransfers = transfers.filter(t => ["active", "running", "queued", "conflict"].includes(t.status)).length;
   const failedTransfers = transfers.filter(t => t.status === "failed").length;
   const activeWorkspaceName = config.workspaces.find(w => w.id === workspace)?.name ?? "";
@@ -1253,14 +1286,48 @@ export default function App() {
       requestDialogFocus(revision => revision + 1);
   };
   const switchWorkspace = (id: string, destination?: string) => {
-    if (id !== workspace && queriesDirty) {
-      setPendingWorkspace({ id, view: destination });
-      return;
+    if (id !== workspace) {
+      dismissConnect();
+      setSqlFile(null);
+      setTransferScope(null);
+      setReviewSnippet(null);
+      setTerminalAction(undefined);
+      workspaceMemory.current.set(workspace, {layout: terminalLayout, tab:activeSession ? sessionTabId(activeSession) : "", panel:databasePanel});
+      const saved = workspaceMemory.current.get(id);
+      const available = sessions.filter(s=>configRef.current.hosts.some(h=>h.id===s.hostId && h.workspaceId===id));
+      const selected = available.find(s=>sessionTabId(s)===saved?.tab) || available[0];
+      setActive(selected?.id || "");
+      setTerminalLayout(saved?.layout ?? (config.settings.restoreWorkspace
+        ? readLayout(true,id) : {...defaultTerminalLayout,composerVisible:terminalLayout.composerVisible}));
+      setDatabasePanel(saved?.panel ?? 0);
+      if (!destination && sessionWorkspace) setView(selected ? saved?.layout.paneViews[sessionTabId(selected)] || "Terminal" : "Hosts");
+      setWorkspace(id);
     }
-    if (id !== workspace) { dismissConnect(); setSqlFile(null); }
-    setWorkspace(id);
     if (destination) setView(destination);
   };
+  function openTransfer(id:string) {
+    const job = transfers.find(t=>t.id===id);
+    if (!job) {openAllTransfers();return;}
+    setTransferScope({tabId:"job:"+id,jobId:id,name:job.source.split(/[\\/]/).pop() || job.source,returnView:view});
+    setView("Transfers");
+  }
+  function visitNotification(item: NotificationEntry) {
+    if (!item.destination) return;
+    if (item.destination === "Transfers") return openTransfer(item.target || "");
+    if (item.destination === "Serial" && item.workspace && item.target && openTabs.some(t=>t.id==="Serial:"+item.target))
+      return switchToTool("Serial:"+item.target,item.workspace);
+    if (item.destination === "Terminal") {
+      const tab = sessions.find(s=>sessionTabId(s)===item.target);
+      const owner = config.hosts.find(h=>h.id===tab?.hostId)?.workspaceId;
+      if (!tab || !owner) {notify("That tab has closed.");return;}
+      switchWorkspace(owner,"Terminal");
+      setActive(tab.id);
+      requestDialogFocus(n=>n+1);
+      return;
+    }
+    if (item.workspace && !config.workspaces.some(w=>w.id===item.workspace)) {notify("That workspace has been removed.");return;}
+    switchWorkspace(item.workspace || workspace,item.destination);
+  }
   const toggleSidebar = () => {
     const next = { ...config, settings: { ...config.settings, sidebarCollapsed: !collapsed } };
     if (!desktop) { configRef.current = next; setConfig(next); return; }
@@ -1277,13 +1344,13 @@ export default function App() {
   };
   const actions: PaletteAction[] = [
     ...config.hosts.filter(h => h.workspaceId === workspace).map(h => ({
-      id: h.id, name: h.name, group: "Hosts", kind: "ssh" as const,
+      id: h.id, name: h.name, address: h.hostname, group: "Hosts", kind: "ssh" as const,
       detail: serverAddress(h.username, h.hostname, h.port),
       method: h.authMethod === "key" ? "SSH key" : h.authMethod === "agent" ? "SSH agent" : "Password",
       run: () => showConnect(h),
     })),
     ...(config.rdpProfiles ?? []).filter(p => p.workspaceId === workspace).map(profile => ({
-      id: "rdp-" + profile.id, name: profile.name, group: "Hosts", kind: "rdp" as const, method: "RDP",
+      id: "rdp-" + profile.id, name: profile.name, address: profile.hostname, group: "Hosts", kind: "rdp" as const, method: "RDP",
       detail: serverAddress("", profile.hostname, profile.port), run: () => connectDesktop(profile),
     })),
     ...serialProfiles.map(profile => ({
@@ -1389,12 +1456,23 @@ export default function App() {
       detail: config.workspaces.find((w) => w.id === g.workspaceId)?.name || "",
       run: () => switchWorkspace(g.workspaceId, "Groups"),
     })),
+    ...openTabs.filter(t=>t.kind==="tool").map(t=>({
+      id:t.id,name:t.name,group:"Open sessions",live:t.status!=="disconnected",
+      otherWorkspace:t.workspace!==workspace,
+      detail:[config.workspaces.find(w=>w.id===t.workspace)?.name,t.view,t.detail,t.status].filter(Boolean).join(" · "),run:()=>switchToTool(t.id,t.workspace)
+    })),
     ...sessions.map((s) => ({
       id: s.id,
       name: s.name,
       group: "Terminal sessions",
-      detail: s.status,
+      live:s.status==="connected", address:config.hosts.find(h=>h.id===s.hostId)?.hostname,
+      otherWorkspace: !workspaceSessions.includes(s),
+      detail:[config.workspaces.find(w=>workspaceData.get(w.id)?.sessions.includes(s))?.name,
+        s.status,config.hosts.find(h=>h.id===s.hostId)?.hostname].filter(Boolean).join(" · "),
       run: () => {
+        const owner = config.hosts.find(h=>h.id===s.hostId)?.workspaceId;
+        if (!owner) return;
+        if (owner!==workspace) switchWorkspace(owner);
         if (s.status === "connected") pendingShellFocus.current = s.id;
         setActive(s.id);
         setView("Terminal");
@@ -1422,7 +1500,7 @@ export default function App() {
       name: t.source.split(/[\\/]/).pop() || t.source,
       group: "Transfer history",
       detail: `${t.direction} · ${t.status}`,
-      run: openAllTransfers,
+      run: () => openTransfer(t.id),
     })),
   ];
   return (
@@ -1437,8 +1515,6 @@ export default function App() {
         setReviewSnippet(null);
         setTerminalAction(undefined);
         setNewHost(0);
-        setFilesOpened(false);
-        setEditorDirty(false);
         setPreviewDirty(false);
         setView("Hosts");
       }}
@@ -1522,6 +1598,7 @@ export default function App() {
             {!collapsed && <><span>Quick connect</span><kbd aria-hidden="true">Ctrl+Shift+{shortcutKeys.quick}</kbd></>}
           </button>
           <SidebarNavigation key={workspace} workspace={workspace} compact={collapsed} current={currentNav}
+            hiddenItems={workspaceAppearance.hidden}
             hostCount={config.hosts.filter(h => h.workspaceId === workspace).length +
               (config.rdpProfiles ?? []).filter(p => p.workspaceId === workspace).length +
               serialProfiles.length + databaseProfiles.length}
@@ -1627,11 +1704,11 @@ export default function App() {
                       {...sharedFolderProps}
                       onTransfersQueued={refreshTransfers}
                       onPreviewDirtyChange={setPreviewDirty}
-                      sessions={sessions}
+                      sessions={workspaceSessions} allSessions={sessions}
                       active={active}
                       setActive={focusSession}
                       onReorder={reorderOpenTabs}
-                      config={config}
+                      config={workspaceConfig}
                       onDisconnect={(id) => void disconnect(id)}
                       onReconnect={(id) => void reconnect(id)}
                       onDuplicate={(id) => {
@@ -1642,7 +1719,7 @@ export default function App() {
                           duplicateSessionRef.current = session || null;
                         }
                       }}
-                      onCloseOthers={closeOtherTabs}
+                      onCloseOthers={setBulkClose}
                       onUpdateSession={(id, patch) => setSessions(items => {
                         const updated = items.map(s => s.id === id ? {...s, ...patch} : s);
                         return patch.pinned === undefined ? updated : updated.sort((a,b) => Number(!!b.pinned) - Number(!!a.pinned));
@@ -1698,7 +1775,7 @@ export default function App() {
                     <Hosts
                       config={config}
                       workspace={workspace}
-                      sessions={sessions}
+                      sessions={workspaceSessions} openTabs={shownTabs} onSwitchTab={selectOpenTab}
                       view={view}
                       save={save}
                       connect={showConnect}
@@ -1710,21 +1787,21 @@ export default function App() {
                       editRequest={newHost}
                       editHostId={editHostId}
                       onEditHostConsumed={()=>setEditHostId(undefined)}
-                      dashboardWidgets={<DashboardWidgets sessions={sessions.filter(s=>config.hosts.some(h=>h.id===s.hostId && h.workspaceId===workspace))} onMonitoring={id=>{setActive(id);setView("Monitoring");}}/>}
+                      dashboardWidgets={<DashboardWidgets sessions={workspaceSessions} onMonitoring={id=>{setActive(id);setView("Monitoring");}}/>}
                       onEditRequestConsumed={() => setNewHost(0)}
                       transfers={transfers}
                       onOpenTransfers={openAllTransfers}
                     />
                   )}
-                  {fileSlots.map(({session, shown}, slot) => (
-                    <PaneDock key={slot} sessionId={splitPair ? session?.id : undefined} visible={shown}
+                  {fileSlots.map(({session, shown, owner, key}) => (
+                    <PaneDock key={key} sessionId={splitPair ? session?.id : undefined} visible={shown}
                       activate={() => { if (shown && session && session.id !== active) openPaneView(session.id, "Files"); }}>
                       <Suspense fallback={<div className="loading-block" role="status">Opening SFTP…</div>}>
                       <FilesView
                         {...folderProps(session)}
                         session={session}
-                        sessions={sessions}
-                        hosts={config.hosts}
+                        sessions={workspaceData.get(owner)!.sessions}
+                        hosts={workspaceData.get(owner)!.hosts}
                         transfers={transfers}
                         onOpenTerminalHere={(sourceId,path) => void useRemotePath(sourceId,path,{kind:"openHere"})}
                         onUseFolder={(sourceId,path) => void useRemotePath(sourceId,path,{kind:"useFolder",targetId:sourceId})}
@@ -1758,7 +1835,7 @@ export default function App() {
                         }}
                         theme={appearanceMode}
                         defaultDirectory={config.settings.downloadDirectory}
-                        onDirtyChange={slot === 0 ? setEditorDirty : setSecondFileDirty}
+                        onDirtyChange={dirtyFiles.handler(key)}
                         visible={shown}
                         focused={shown && (!session || session.id === active)}
                       />
@@ -1771,13 +1848,13 @@ export default function App() {
                       <div className="session-transfer-filter">
                         <strong>{transferScope.name}</strong>
                         <Button onClick={openAllTransfers}>Show all transfers</Button>
-                        <Button onClick={() => setView(transferScope.returnView)}>Back to {transferScope.returnView === "Files" ? "SFTP" : transferScope.returnView === "Database" ? "database" : "terminal"}</Button>
+                        {transferScope.returnView !== "Transfers" && <Button onClick={() => setView(transferScope.returnView)}>Back to {transferScope.returnView === "Files" ? "SFTP" : transferScope.returnView === "Database" ? "database" : transferScope.returnView === "Terminal" ? "terminal" : transferScope.returnView}</Button>}
                       </div>
                     )}
                     <Transfers
                       key={transferScope?.tabId || "all"}
                       sessionId={transferScope ? sessions.find((s) => (s.tabId || s.id) === transferScope.tabId)?.id : activeSession?.id}
-                      transfers={transferScope ? transfers.filter(t =>
+                      transfers={transferScope?.jobId ? transfers.filter(t=>t.id===transferScope.jobId) : transferScope ? transfers.filter(t =>
                         (t.tabId || tabForConnection.current.get(t.sessionId) || t.sessionId) === transferScope.tabId ||
                         (t.direction === "relay" && t.sourceSessionId &&
                           (tabForConnection.current.get(t.sourceSessionId) || t.sourceSessionId) === transferScope.tabId)
@@ -1802,6 +1879,17 @@ export default function App() {
                   )}{" "}
                   {view === "Settings" && (
                     <SettingsView
+                      changes={settingsChanges} setChanges={setSettingsChanges}
+                      localStyle={styleDrafts[workspace] || workspaceAppearance}
+                      localDirty={!!styleDrafts[workspace]}
+                      onStyleChange={value=>setStyleDrafts(current=>({...current,[workspace]:value}))}
+                      resetStyle={()=>setStyleDrafts(current=>{const next={...current};delete next[workspace];return next;})}
+                      persistStyle={()=>{
+                        if (!styleDrafts[workspace]) return;
+                        localStorage.setItem(workspaceAppearanceKey(workspace),JSON.stringify(styleDrafts[workspace]));
+                        refreshPreferences(n=>n+1);
+                        setStyleDrafts(current=>{const next={...current};delete next[workspace];return next;});
+                      }}
                       workspace={workspace}
                       appearance={appearance}
                       config={config}
@@ -1810,36 +1898,40 @@ export default function App() {
                       reload={reload}
                     />
                   )}{" "}
-                  {databaseSlots.map(({session, shown}, slot) => (
-                    <PaneDock key={slot} sessionId={splitPair && view !== "Databases" ? session?.id : undefined}
-                      visible={view === "Databases" ? slot === databasePanel : shown}
+                  {databaseSlots.map(({session, shown, owner, current, index:slot, key}) => (
+                    <PaneDock key={key} sessionId={splitPair && view !== "Databases" ? session?.id : undefined}
+                      visible={current && (view === "Databases" ? slot === databasePanel : shown)}
                       activate={() => { if (shown && session && view !== "Databases" && session.id !== active) openPaneView(session.id, "Database"); }}>
                       <Suspense fallback={<div className="loading-block" role="status">Opening databases…</div>}>
-                        <Databases key={workspace} workspace={workspace} sessions={sessions} hosts={config.hosts} active={view === "Databases" ? active : session?.id || active} notify={notify}
+                        <Databases workspace={owner} sessions={workspaceData.get(owner)!.sessions} hosts={workspaceData.get(owner)!.hosts} active={current && view === "Databases" ? active : session?.id || ""} notify={notify}
                           panel={slot}
-                          openRequest={slot === 0 && view === "Databases" && dbOpenRequest?.workspace === workspace ? dbOpenRequest : null} onOpenConsumed={consumeDbOpen}
+                          openRequest={current && slot === 0 && view === "Databases" && dbOpenRequest?.workspace === owner ? dbOpenRequest : null} onOpenConsumed={consumeDbOpen}
                           context={session && view !== "Databases" ? { sessionId: session.id, hostId: session.hostId, name: session.name } : undefined}
-                          onConnectSsh={connectDatabaseRoute}
-                          onDirtyChange={slot === 0 ? setQueriesDirty : setSecondQueryDirty}
-                          fileRequest={sqlFile} onFileConsumed={(id) => setSqlFile(file => file?.id === id ? null : file)} />
+                          onConnectSsh={current ? connectDatabaseRoute : undefined}
+                          onDirtyChange={dirtyDatabases.handler(key)}
+                          fileRequest={current ? sqlFile : null} onFileConsumed={(id) => setSqlFile(file => file?.id === id ? null : file)} />
                       </Suspense>
                     </PaneDock>
                   ))}
                   {view === "Monitoring" && (
-                    <Monitoring session={activeSession?.status === "connected" ? activeSession : undefined} />
+                    <Monitoring key={workspace} sessions={workspaceSessions} session={activeSession?.status === "connected" ? activeSession : undefined} />
                   )}{" "}
                   {view === "Tunnels" && (
-                    <Tunnels sessions={sessions} savedRules={config.hosts.find(host => host.id === activeSession?.hostId)?.savedForwards} session={activeSession?.status === "connected" ? activeSession : undefined} notify={notify} />
+                    <Tunnels key={workspace} sessions={workspaceSessions} savedRules={config.hosts.find(host => host.id === activeSession?.hostId)?.savedForwards} session={activeSession?.status === "connected" ? activeSession : undefined} notify={notify} />
                   )}
-                  {["Network Toolkit","Certificates","API Client"].includes(view) && <NetworkTools key={view}
+                  {["Network Toolkit","Certificates","API Client"].includes(view) && <NetworkTools key={workspace + view} watch={certificateWatch}
                     mode={view === "Certificates" ? "certificates" : view === "API Client" ? "api" : "network"}
                     hosts={config.hosts.filter(h=>h.workspaceId===workspace)}/>}
-                  {(operationsVisited || view === "Operations") && <OperationsTools sessions={sessions} config={config} workspace={workspace}
-                    visible={view === "Operations"} notify={notify} onTaskActivity={setTaskActivity}
-                    onEditHost={host=>{setEditHostId(host.id);setView("Hosts");}}/>}
-                  {(ftpVisited || view === "FTP / FTPS") && <div hidden={view !== "FTP / FTPS"} className="utility-dock">
-                    <FtpWorkspace notify={notify} onActivity={setFtpActivity}/>
-                  </div>}
+                  {config.workspaces.map(({id})=> <Fragment key={id}>
+                    {(toolOwners.includes("Operations:"+id) || (id===workspace && view==="Operations")) &&
+                      <OperationsTools sessions={sessions} config={config} workspace={id}
+                        visible={id===workspace && view==="Operations"} notify={(text,error)=>notify(text,error,"Operations",undefined,id)} onTaskActivity={tasks.handler(id)}
+                        onEditHost={host=>{setEditHostId(host.id);setView("Hosts");}}/>}
+                    {(toolOwners.includes("FTP / FTPS:"+id) || (id===workspace && view==="FTP / FTPS")) &&
+                      <div hidden={id!==workspace || view !== "FTP / FTPS"} className="utility-dock">
+                        <FtpWorkspace workspace={id} notify={notify} onActivity={ftpJobs.handler(id)} refresh={refreshTransfers} transfers={transfers}/>
+                      </div>}
+                  </Fragment>)}
                 </SessionTabPublisher.Provider>
               )}
             </Suspense>
@@ -1868,7 +1960,7 @@ export default function App() {
             <span>VEXSSH {appVersion}</span>
           </footer>
         </div>
-        <NotificationCenter open={notificationsOpen} entries={notifications} onClose={()=>{setNotificationsOpen(false);setLastNotificationRead(Date.now());}} onClear={()=>{setNotifications([]);setLastNotificationRead(Date.now());}}/>
+        <NotificationCenter open={notificationsOpen} entries={notifications} onVisit={visitNotification} onClose={()=>{setNotificationsOpen(false);setLastNotificationRead(Date.now());}} onClear={()=>{setNotifications([]);setLastNotificationRead(Date.now());}}/>
         <CommandPalette
           open={!!palette}
           quick={palette === "quick"}
@@ -2048,7 +2140,14 @@ export default function App() {
             setConfig(configRef.current);
             setDesktopWorkspaces(ids => ids.filter(id => id !== deleteId));
             if (workspace === deleteId) {
-              setWorkspace(next.workspaces[0].id);
+              switchWorkspace(next.workspaces[0].id,"Hosts");
+              workspaceMemory.current.delete(deleteId);
+              try { localStorage.removeItem(workspaceAppearanceKey(deleteId)); } catch { /* optional UI preference */ }
+              setStyleDrafts(old=>{const styles={...old};delete styles[deleteId];return styles;});
+              dirtyFiles.handler(deleteId+":0")(false);
+              dirtyFiles.handler(deleteId+":1")(false);
+              dirtyDatabases.handler(deleteId+":0")(false);
+              dirtyDatabases.handler(deleteId+":1")(false);
               setSqlFile(null);
               setView("Hosts");
             }
@@ -2061,29 +2160,19 @@ export default function App() {
             const remaining = sessionsRef.current.filter(s => !removedHosts.has(s.hostId));
             sessionsRef.current = remaining;
             setSessions(remaining);
-            setActive(current => remaining.some(s => s.id === current) ? current : remaining[0]?.id || "");
             if (!remaining.length) setTerminalLayout(current => ({...current, fullscreen:false}));
             setRecentlyClosed(items => items.filter(item => !removedHosts.has(item.hostId)));
           })}/>
         <Confirm
           open={bulkClose.length > 0}
           title={`Close ${bulkClose.length} tabs?`}
-          description="The selected terminals will disconnect. File operations that use these sessions may be interrupted."
+          description={bulkClose.map(id=>sessions.find(s=>s.id===id)?.name).filter(Boolean).join(", ") +
+            ". These terminals will disconnect. File operations that use these sessions may be interrupted."}
           confirmLabel="Close tabs"
           danger
           onClose={() => setBulkClose([])}
           onConfirm={async () => {
-            for (const id of bulkClose) await disconnect(id);
-          }}
-        />
-        <Confirm open={!!pendingWorkspace} title="Switch workspace?"
-          description="Unsaved query edits in this workspace will be discarded."
-          confirmLabel="Discard and switch" danger onClose={() => setPendingWorkspace(null)}
-          onConfirm={() => {
-            if (!pendingWorkspace) return;
-            setSqlFile(null);
-            setWorkspace(pendingWorkspace.id);
-            if (pendingWorkspace.view) setView(pendingWorkspace.view);
+            for (const id of bulkClose) if (sessionsRef.current.some(s=>s.id===id && !s.pinned)) await disconnect(id);
           }}
         />
         <div className="toast-stack" aria-live="polite">
@@ -2117,6 +2206,7 @@ export default function App() {
       description={[
         editorDirty && "Unsaved file edits will be discarded.",
         queriesDirty && "Unsaved query edits will be discarded.",
+        settingsDirty && "Unsaved changes to Settings will be discarded.",
         activeWork && "Active terminals, desktops, scheduled tasks or transfers will be interrupted.",
       ].filter(Boolean).join(" ")}
       confirmLabel="Close application"
@@ -2130,6 +2220,9 @@ export default function App() {
   );
 }
 interface PaletteAction {
+  address?: string;
+  live?: boolean;
+  otherWorkspace?:boolean;
   id: string;
   name: string;
   group: string;
@@ -2154,19 +2247,18 @@ function CommandPalette({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const ordered = quick || query ? actions : [...actions.filter(a => !a.kind), ...actions.filter(a => a.kind)];
-  const filtered = ordered
-    .filter((a) => fuzzyMatch(query, `${a.name} ${a.detail} ${a.group} ${a.method ?? ""}`))
-    .slice(0, 60);
+  const [includeOther,setIncludeOther] = useState(false);
+  const {items:filtered, ambiguous} = paletteResults(actions.filter(a=>!a.otherWorkspace || (!quick && includeOther)),query,quick);
   useEffect(() => {
     if (open) {
       setQuery("");
+      setIncludeOther(false);
       setSelected(0);
     }
   }, [open]);
   useEffect(() => {
-    setSelected(0);
-  }, [query]);
+    setSelected(ambiguous ? -1 : 0);
+  }, [query,ambiguous,includeOther]);
   useEffect(() => {
     refs.current[selected]?.scrollIntoView({ block: "nearest" });
   }, [selected]);
@@ -2212,6 +2304,10 @@ function CommandPalette({
         />
         <kbd>esc</kbd>
       </div>
+      {!quick && actions.some(a=>a.otherWorkspace) && <label className="checkbox-field palette-scope">
+        <input type="checkbox" checked={includeOther} onChange={e=>setIncludeOther(e.target.checked)}/>
+        Include sessions from other workspaces
+      </label>}
       <div className="palette-results connection-picker">
         {!filtered.length && (
           <div className="compact-empty">No matching hosts or commands.</div>
@@ -2227,7 +2323,9 @@ function CommandPalette({
               }}
               className={"palette-result " + (a.kind ? "picker-card " : "") + (selected === index ? "selected" : "")}
               onClick={() => run(a)}
-              onMouseMove={() => setSelected(index)}
+              onMouseMove={() => { if (!ambiguous) setSelected(index); }}
+              onFocus={()=>setSelected(index)}
+              title={a.name + " · " + a.detail}
             >
               {a.kind && (a.kind === "ssh" ? <Server size={18}/> : a.kind === "rdp" ? <Monitor size={18}/> :
                 a.kind === "serial" ? <Cable size={18}/> : <Database size={18}/>)}
@@ -2235,12 +2333,13 @@ function CommandPalette({
                 <strong>{a.name}</strong>
                 <small>{a.detail}</small>
               </span>
-              {a.method ? <small className="picker-method">{a.method}</small> : <ArrowRight size={16} />}
+              {a.live ? <small className="picker-method">Switch</small> : a.method ? <small className="picker-method">{a.method}</small> : <ArrowRight size={16} />}
             </button>
           </Fragment>
         ))}
       </div>
       <footer className="palette-footer">
+        {ambiguous && selected < 0 && <span role="status">Choose a match first</span>}
         <span>
           <kbd>↑</kbd>
           <kbd>↓</kbd> to navigate

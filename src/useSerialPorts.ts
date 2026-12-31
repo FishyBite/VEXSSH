@@ -8,7 +8,16 @@ export interface DetectedPort {
   product: string | null;
   manufacturer: string | null;
   usbId: string | null;
+  usbSerial?: string | null;
   inUse: boolean;
+}
+
+// A vendor/product ID identifies a model, not a unique device. Always let the
+// operator choose the port if the driver cannot identify a single adapter.
+export function recoveryPorts(original: DetectedPort, ports: DetectedPort[]) {
+  if (original.kind !== "USB" || !original.usbId) return [];
+  return ports.filter(port => port.kind === "USB" && port.usbId === original.usbId &&
+    !port.inUse && (!original.usbSerial || port.usbSerial === original.usbSerial));
 }
 
 type PortSnapshot = {

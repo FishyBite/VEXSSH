@@ -8,6 +8,7 @@ export const hostSortNames = {
 };
 export type HostSort = keyof typeof hostSortNames;
 export type HostLayout = {
+  mode?: "cards" | "list" | "machines";
   sort: HostSort;
   grouped?: boolean;
   closed: string[];
@@ -29,6 +30,8 @@ export function parseHostLayout(raw: string | null, view: string): HostLayout {
     if (parsed && typeof parsed === "object") saved = parsed;
   } catch { /* A malformed preference should not block access to hosts. */ }
   return {
+    mode: saved.mode === "list" || saved.mode === "cards" ||
+      (view === "Hosts" && saved.mode === "machines") ? saved.mode : undefined,
     sort: typeof saved.sort === "string" && Object.hasOwn(hostSortNames, saved.sort)
       ? saved.sort : view === "Recent" ? "recent" : "name",
     grouped: typeof saved.grouped === "boolean" ? saved.grouped : undefined,
@@ -40,6 +43,10 @@ export function parseHostLayout(raw: string | null, view: string): HostLayout {
     metrics: saved.metrics !== false,
     transfers: saved.transfers !== false,
   };
+}
+
+export function hostDisplayMode(layout: HostLayout, legacy?: "cards" | "list") {
+  return layout.mode ?? (legacy === "cards" ? "cards" : "list");
 }
 
 export function showSections(layout: HostLayout, view: string, groupCount: number) {

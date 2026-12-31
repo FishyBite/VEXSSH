@@ -16,7 +16,17 @@ VEXSSH is a Windows app for working with servers and serial devices. Hosts bring
 
 VEXSSH project code is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Code signing policy](CODE_SIGNING.md) for Windows releases.
 
-## What's new in 1.6
+## What's new in 1.6.1
+
+Switch workspaces and return to your open terminals, files and query drafts while the app is running. Use **Ctrl+Shift+P** to find an open session or **Ctrl+Shift+T** to start a new one. To search across workspaces, turn on **Include sessions from other workspaces** in the command palette. In **Settings → Appearance**, set a workspace accent and choose which sidebar items appear on this device.
+
+Use **View → Machines** to find different connections to the same server. A grouped list is the default if you haven't chosen a view. Mark a profile as **Production** to review multiline terminal pastes, command bar submissions and SQL queries before sending them. Normal terminal typing still goes straight to the shell.
+
+Compare text files in a folder sync preview, follow FTP and FTPS jobs in Transfers, and check several SSH hosts at once in Monitoring. In **Certificates**, add a checked endpoint to the watchlist for expiry and fingerprint alerts. VEXSSH rechecks watched endpoints every six hours while their workspace is open.
+
+See the [changelog](CHANGELOG.md) for all fixes and earlier releases.
+
+## Finding your way around
 
 **Hosts** shows saved groups automatically. Collapse the groups you rarely use, then search by name or address to find a host even if its group is closed. Choose **Saved order** to keep your original sequence. Use **View** to switch between Cards, List and Machines, show authentication details or hide the shortcuts for favorite and recent hosts.
 

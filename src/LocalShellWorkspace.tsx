@@ -32,7 +32,7 @@ export default function LocalShellWorkspace({launch, visible, workspaces, worksp
   const current = tabs.filter(t => t.workspaceId === workspace);
   const active = current.find(t => t.id === selected[workspace]) ?? current.at(-1);
   useToolSessionTabs("Local shell", tabs.map(t => ({
-    id: t.id, name: t.name, workspace: t.workspaceId, status: statuses[t.id] ?? "connecting",
+    id: t.id, name: t.name, workspace: t.workspaceId, profileId: t.shell, status: statuses[t.id] ?? "connecting",
     detail: t.shell === "x11" ? "SSH with X11 (WSL)" : "This computer",
   })), active?.id, id => select(s => ({...s, [workspace]: id})), id => {
     finishLaunch(id, "Local shell closed.");

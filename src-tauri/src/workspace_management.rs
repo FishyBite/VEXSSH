@@ -5,6 +5,7 @@ fn owned_library(key: &str, workspace: &str) -> bool {
     for prefix in [
         "db.profiles.v1.",
         "hosts.activity.v1.",
+        "hosts.details.v1.",
         "layouts.v1.",
         "workspace.projects.v1.",
     ] {
@@ -130,7 +131,7 @@ impl AppState {
             }
         });
         drop(sessions);
-        crate::transfers::cancel_for_hosts(&hosts);
+        crate::transfers::cancel_for_workspace(id, &hosts);
         Ok(config)
     }
 }
@@ -173,6 +174,8 @@ mod tests {
         state.save_config(cfg.clone()).unwrap();
         assert!(owned_library(r#"db.queries.v1.["two","xyz"]"#, "two"));
         assert!(!owned_library("layouts.v1.two-longer", "two"));
+        assert!(owned_library("hosts.details.v1.two", "two"));
+        assert!(!owned_library("hosts.details.v1.two-longer", "two"));
         let result = state.delete_workspace("two").unwrap();
         assert!(matches!(
             receiver.try_recv(),

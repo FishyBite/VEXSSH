@@ -16,7 +16,8 @@ import {
   Download,
   Upload,
 } from "lucide-react";
-import type { Session, Metrics, ProcessSample } from "./types";
+import type { Session, ProcessSample } from "./types";
+import { useServerMonitor } from "./useServerMonitor";
 import { networkRates, readingSummary, sortedProcesses, type ProcessColumn } from "./serverMetrics";
 import "./server-monitor.css";
 import { formatBytes, message } from "./types";
@@ -31,54 +32,26 @@ import {
   PageHeader,
   Confirm,
 } from "./ui";
-export function Monitoring({ session }: { session?: Session }) {
-  const [metrics, setMetrics] = useState<Metrics | null>(null);
-  const [history, setHistory] = useState<Metrics[]>([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+export function Monitoring({ session: active, sessions }: { session?: Session; sessions: Session[] }) {
+  const [multiple, setMultiple] = useState(false);
+  const [selected, setSelected] = useState("");
+  const connected = sessions.filter(item => item.status === "connected");
+  const session = connected.find(s => s.id === selected) ?? connected.find(s => s.id === active?.id) ?? connected[0];
   const [paused, setPaused] = useState(false);
   const [interval, setIntervalValue] = useState(5);
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<{column: ProcessColumn; ascending: boolean}>({column: "cpu", ascending: false});
   const [termination, setTermination] = useState<{sessionId: string; process: ProcessSample} | null>(null);
-  const inflight = useRef<{ id: string } | null>(null);
+  const {samples, busy, refresh} = useServerMonitor(multiple ? connected : session ? [session] : [], interval, paused);
+  const sample = session ? samples.get(session.id) : undefined;
+  const history = sample?.history ?? [];
+  const metrics = history.at(-1);
   const current = useRef(session?.id);
   current.current = session?.id;
-  const refresh = async () => {
-    if (!session || inflight.current?.id === session.id) return;
-    const id = session.id;
-    const reading = { id };
-    inflight.current = reading;
-    setBusy(true);
-    try {
-      const value = await request<Metrics>("monitor", { sessionId: id });
-      if (current.current !== id || inflight.current !== reading) return;
-      setMetrics(value);
-      setHistory((p) => [...p.slice(-29), value]);
-      setError("");
-    } catch (e) {
-      if (current.current === id && inflight.current === reading) setError(message(e));
-    } finally {
-      if (inflight.current === reading) {
-        inflight.current = null;
-        setBusy(false);
-      }
-    }
-  };
   useEffect(() => {
-    setMetrics(null);
-    setHistory([]);
     setTermination(null);
-    setError("");
-    setBusy(false);
-    void refresh();
-    return () => { inflight.current = null; };
+    setFilter("");
   }, [session?.id]);
-  useEffect(() => {
-    if (paused || session?.status !== "connected") return;
-    const timer = window.setInterval(() => void refresh(), interval * 1000);
-    return () => window.clearInterval(timer);
-  }, [session?.id, session?.status, paused, interval]);
   const rates = metrics ? networkRates(history.at(-2), metrics) : null;
   const rows = sortedProcesses(metrics?.processes ?? [], filter, sort.column, sort.ascending);
   return (
@@ -115,7 +88,41 @@ export function Monitoring({ session }: { session?: Session }) {
           <RefreshCw size={16} className={busy ? "spin" : ""} />
         </IconButton>
       </PageHeader>
-      <ErrorBox error={error} />
+      {(connected.length > 1 || multiple) && <section className="monitor-fleet" aria-label="Server overview">
+        <header>
+          <label className="inline-field">
+            <span>Details</span>
+            <select aria-label="Server details" value={session?.id || ""} onChange={event => setSelected(event.target.value)}>
+              {connected.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>
+          <Button aria-pressed={multiple} onClick={() => setMultiple(value => !value)}>
+            <Activity size={15}/> Monitor all servers ({connected.length})
+          </Button>
+        </header>
+        {multiple && <div className="monitor-summaries">{connected.map(item => {
+          const data = samples.get(item.id);
+          const reading = data?.history.at(-1);
+          const speed = reading ? networkRates(data?.history.at(-2), reading) : null;
+          const stats = reading && [
+            ["CPU", reading.cpu],
+            ["RAM", reading.ram.used / Math.max(1, reading.ram.total) * 100],
+            ["Disk", reading.disk.used / Math.max(1, reading.disk.total) * 100],
+          ] as const;
+          return <button key={item.id} type="button" aria-pressed={item.id === session?.id}
+            onClick={() => setSelected(item.id)}>
+            <strong>{item.name}</strong>
+            {stats ? <>
+              <div>{stats.map(([title, value]) => <span key={title}>
+                {title} {value == null ? "…" : value.toFixed(1) + "%"}
+                <progress value={value ?? 0} max={100} aria-label={item.name + " " + title}/>
+              </span>)}</div>
+              <small>{speed ? "↓ " + formatBytes(speed.rx) + "/s · ↑ " + formatBytes(speed.tx) + "/s" : "Waiting for network rates…"}</small>
+            </> : <small>{data?.error || (paused ? "Paused" : "Collecting…")}</small>}
+          </button>;
+        })}</div>}
+      </section>}
+      <ErrorBox error={sample?.error ?? ""} />
       {!session ? (
         <Empty
           icon={<Activity size={30} />}
@@ -287,6 +294,7 @@ type Tunnel = {
   targetHost?: string;
   targetPort?: number;
   status: string;
+  error?: string;
 };
 const newTunnel = { type: "local", bindHost: "127.0.0.1", bindPort: 8080, targetHost: "127.0.0.1", targetPort: 80 };
 export function Tunnels({
@@ -320,7 +328,7 @@ export function Tunnels({
     try {
       const items = await request<Tunnel[]>("tunnels_list");
       if (revision !== listRequest.current) return;
-      setTunnels(items);
+      setTunnels(items.filter(item => sessions.some(owner => owner.id === item.sessionId)));
       setError("");
     } catch (e) {
       if (revision === listRequest.current) setError(message(e));
@@ -420,6 +428,7 @@ export function Tunnels({
                   <small>{t.status || "active"}</small>
                 </h2>
                 <p>{owner?.name || "Disconnected SSH session"}</p>
+                {t.status === "error" && t.error && <ErrorBox error={t.error}/>}
                 <p className="tunnel-route">
                   <code>
                     {t.bindHost}:{t.bindPort}

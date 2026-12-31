@@ -21,6 +21,28 @@ export async function exerciseProjects({page,expect,nav}) {
   await expect(machines.getByRole("heading",{name:"key.example.invalid"})).toBeVisible();
   await expect(machines.getByRole("heading",{name:"This computer"})).toBeVisible();
   await expect(machines.getByText("Other console")).toHaveCount(0);
+  const search=page.getByRole("textbox",{name:"Search hosts"});
+  for (const [term, count] of [["SFTP",2],["PowerShell",1],["not-a-host",0]]) {
+    await search.fill(term);
+    await expect(machines.locator(".machine-card")).toHaveCount(count);
+    await expect(page.locator(".hosts-page .host-count")).toHaveText(String(count));
+  }
+  await machines.getByRole("button",{name:"Reset search and filters"}).click();
+  await machines.getByRole("button",{name:"Server notes for Lab desktop"}).click();
+  await page.getByRole("dialog").getByRole("textbox").fill("Demo RDP notes");
+  await page.getByRole("button",{name:"Save notes"}).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await nav("Favorites").click();
+  await nav("Hosts").click();
+  await expect(machines).toBeVisible();
+  await machines.getByRole("button",{name:"Server notes for Lab desktop"}).click();
+  await expect(page.getByRole("dialog").getByRole("textbox")).toHaveValue("Demo RDP notes");
+  await page.getByRole("dialog").getByRole("button",{name:"Cancel"}).click();
+  const workspace=page.getByRole("combobox",{name:"Workspace",exact:true});
+  await workspace.selectOption("fixture-other-profiles");
+  await expect(page.locator(".hosts-page .connections-grid")).toBeVisible();
+  await workspace.selectOption("fixture-workspace");
+  await expect(machines).toBeVisible();
   await page.getByRole("button",{name:"More host actions",exact:true}).click();
   await page.getByRole("button",{name:"Projects",exact:true}).click();
   await page.getByRole("button",{name:"New launch set"}).click();
@@ -44,6 +66,21 @@ export async function exerciseProjects({page,expect,nav}) {
   await strip.getByRole("tab",{name:"File database",exact:true}).click();
   await expect(strip.getByRole("tab",{selected:true})).toHaveAccessibleName("File database");
   await expect(page.getByRole("region",{name:"Database session File database"})).toBeVisible();
+  const openMachines = async () => {
+    const trigger = page.getByRole("button",{name:"Sidebar", exact:true});
+    if (await trigger.isVisible()) await trigger.click();
+    await nav("Hosts").click();
+    await expect(machines.locator(".machine-session")).toHaveCount(5);
+  };
+  for (const name of ["PowerShell","Lab desktop","Rack console","File database","Fixture key host"]) {
+    await openMachines();
+    await machines.locator(".machine-session").filter({hasText:name}).click();
+    await expect(strip.getByRole("tab",{selected:true})).toHaveAccessibleName(name);
+  }
+  await openMachines();
+  await machines.getByRole("button",{name:"Open SFTP for Fixture key host",exact:true}).click();
+  await expect(page.locator('[data-file-side="remote"]:visible')).toBeVisible();
+  await expect(strip.getByRole("tab")).toHaveCount(5);
   await expect.poll(async()=> (await actions()).filter(a=>ordered.includes(a))).toEqual(ordered);
   assert.equal((await actions()).filter(a=>a==="ssh_write").length,0);
   return { machineCatalog:true, exactWorkspace:true, savedMultiProtocolLaunch:ordered };

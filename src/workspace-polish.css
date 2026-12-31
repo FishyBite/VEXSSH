@@ -1,0 +1,31 @@
+.workspace-personalization {
+  margin-block: 20px 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.workspace-personalization summary { cursor:pointer; font-weight:600; }
+.workspace-personalization .toolbar { margin-block:16px; flex-wrap:wrap; gap:10px; }
+.workspace-personalization fieldset { min-width:0; border:none; padding:0; margin:0; }
+.workspace-personalization legend { color:var(--muted); padding:0 0 10px; }
+.workspace-personalization .sidebar-choices { display:grid; grid-template-columns: repeat(auto-fit,minmax(146px,1fr)); gap:10px; }
+.workspace-personalization .checkbox-field { font-size:13px; margin:0; }
+.workspace-personalization input[type=color] { width:40px; padding:3px; }
+.sidebar .workspace-switcher { box-shadow:inset 3px 0 0 var(--accent); }
+.session-tab[data-environment="production"] { box-shadow: inset 0 -2px var(--danger); }
+.production-warning { color:var(--danger); font-weight:600; }
+.clipboard-review { white-space:pre-wrap; max-height:35vh; overflow:auto; overflow-wrap:anywhere; }
+.palette-results .palette-result.selected small { white-space:normal; overflow-wrap:anywhere; }
+.palette-footer [role=status] { color:var(--accent-text); }
+.modal-header p:not(.sr-only) { overflow-wrap:anywhere; max-height:25vh; overflow:auto; white-space:pre-wrap; }
+.palette-scope { margin:10px 24px 0; color:var(--muted); font-size:12px; }
+.palette-footer { display:flex; flex-wrap:wrap; gap:8px; }
+@media(prefers-reduced-motion:no-preference) {
+  :root:not([data-motion="reduced"]) .app-shell :is(.nav-item,.nav-pin,.workspace-switcher,.notification-entry,.session-tab,.ui-button,.connection-row,.palette-result) {
+    transition: background-color 150ms cubic-bezier(.16,1,.3,1), color 150ms ease, border-color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+  }
+  :root:not([data-motion="reduced"]) :is(.ui-menu,.modal,.workspace-personalization[open] fieldset)[data-state="open"],
+  :root:not([data-motion="reduced"]) .workspace-personalization[open] fieldset { animation:vx-reveal 140ms ease-out; }
+}
+@keyframes vx-reveal {from {opacity:0.5} to {opacity:1}}

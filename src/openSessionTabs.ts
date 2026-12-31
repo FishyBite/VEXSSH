@@ -8,6 +8,7 @@ export type ToolView = "Local shell" | "Serial" | "Remote Desktop" | "VNC" | "Da
 type ToolSession = {
   id: string;
   workspace: string;
+  profileId?: string;
   name: string;
   status: string;
   detail?: string;
@@ -48,7 +49,7 @@ export function useToolSessionTabs(
     if (old.length === sessions.length && sessions.every((session, index) => {
       const tab = old[index];
       return tab.id === view + ":" + session.id && tab.name === session.name && tab.workspace === session.workspace &&
-        tab.status === session.status && tab.detail === session.detail && tab.panel === session.panel &&
+        tab.status === session.status && tab.profileId === session.profileId && tab.detail === session.detail && tab.panel === session.panel &&
         tab.selected === (session.id === selected);
     })) return;
     const tabs: ToolTab[] = sessions.map(session => {

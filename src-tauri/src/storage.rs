@@ -170,6 +170,7 @@ impl AppState {
                 validate_library(key, entry)?;
             }
         }
+        prune_profile_details(&mut value);
         tx.execute("INSERT INTO configuration(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data", [value.to_string()]).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         self.inner.sftp_bandwidth.configure(limits);
@@ -208,6 +209,14 @@ impl AppState {
             }
         } else {
             config["libraries"][key] = next;
+        }
+        if key.starts_with("db.profiles.v1.") || key.starts_with("hosts.details.v1.") {
+            prune_profile_details(&mut config);
+            // A second window can delete a connection while its note editor
+            // is open. A retried library edit must not recreate orphan notes.
+            if key.starts_with("hosts.details.v1.") && config["libraries"][key] != payload["next"] {
+                return Err("The connection was removed. Reload before saving notes.".into());
+            }
         }
         tx.execute("INSERT INTO configuration(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data", [config.to_string()]).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -332,6 +341,48 @@ impl AppState {
     }
 }
 
+// Notes for non-SSH connections are local to a workspace. Do not leave them
+// behind after the owning profile has been removed.
+fn prune_profile_details(config: &mut Value) {
+    if !config["libraries"]
+        .as_object()
+        .is_some_and(|map| map.keys().any(|key| key.starts_with("hosts.details.v1.")))
+    {
+        return;
+    }
+    let mut ids = std::collections::HashSet::new();
+    for (key, kind) in [("rdpProfiles", "rdp"), ("serialProfiles", "serial")] {
+        for p in config[key].as_array().into_iter().flatten() {
+            if let (Some(workspace), Some(id)) = (p["workspaceId"].as_str(), p["id"].as_str()) {
+                ids.insert((workspace.to_owned(), format!("{kind}:{id}")));
+            }
+        }
+    }
+    let Some(libraries) = config["libraries"].as_object_mut() else {
+        return;
+    };
+    for (key, entries) in libraries.iter() {
+        if let Some(workspace) = key.strip_prefix("db.profiles.v1.") {
+            for p in entries.as_array().into_iter().flatten() {
+                if let Some(id) = p["id"].as_str() {
+                    ids.insert((workspace.to_owned(), format!("db:{id}")));
+                }
+            }
+        }
+    }
+    for (key, entries) in libraries {
+        if let Some(workspace) = key.strip_prefix("hosts.details.v1.") {
+            if let Some(list) = entries.as_array_mut() {
+                list.retain(|p| {
+                    p["id"]
+                        .as_str()
+                        .is_some_and(|id| ids.contains(&(workspace.to_owned(), id.to_owned())))
+                });
+            }
+        }
+    }
+}
+
 pub(crate) fn validate_library(key: &str, value: &Value) -> Result<(), String> {
     if key.len() > 2048 || key.chars().any(char::is_control) {
         return Err("Invalid library key".into());
@@ -345,6 +396,7 @@ pub(crate) fn validate_library(key: &str, value: &Value) -> Result<(), String> {
             "db.history.v1.",
             "db.profiles.v1.",
             "hosts.activity.v1.",
+            "hosts.details.v1.",
             "workspace.projects.v1.",
         ]
         .iter()
@@ -368,14 +420,30 @@ pub(crate) fn validate_library(key: &str, value: &Value) -> Result<(), String> {
             if !ids.insert(id) {
                 return Err("Duplicate configuration library entry".into());
             }
-            if key.starts_with("hosts.activity.v1.")
-                && (entry.as_object().is_none_or(|record| record.len() != 2)
-                    || !["rdp:", "serial:", "db:"]
-                        .iter()
-                        .any(|prefix| id.starts_with(prefix))
-                    || chrono::DateTime::parse_from_rfc3339(crate::required(entry, "at")?).is_err())
-            {
-                return Err("Invalid profile activity record".into());
+            let activity = key.starts_with("hosts.activity.v1.");
+            if activity || key.starts_with("hosts.details.v1.") {
+                if !["rdp:", "serial:", "db:"]
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix) && id.len() > prefix.len())
+                {
+                    return Err("Invalid profile reference".into());
+                }
+                if activity {
+                    if entry.as_object().is_none_or(|record| record.len() != 2)
+                        || chrono::DateTime::parse_from_rfc3339(crate::required(entry, "at")?)
+                            .is_err()
+                    {
+                        return Err("Invalid profile activity record".into());
+                    }
+                } else if entry.as_object().is_none_or(|record| record.len() != 3)
+                    || !entry["favorite"].is_boolean()
+                    || entry["notes"]
+                        .as_str()
+                        .is_none_or(|s| s.chars().count() > 16384)
+                {
+                    return Err("Invalid profile details".into());
+                }
+                continue;
             }
             if key.starts_with("workspace.projects.v1.") {
                 let items = entry["items"]
@@ -628,6 +696,50 @@ fn default_config() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_and_notes_are_validated_without_a_name_and_pruned_on_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path().into()).unwrap();
+        let mut original = state.config().unwrap();
+        original["serialProfiles"] = json!([{"id":"a","workspaceId":"personal"}]);
+        state.save_config(original.clone()).unwrap();
+        let activity = "hosts.activity.v1.personal";
+        let key = "hosts.details.v1.personal";
+        let recent = json!([{"id":"serial:a","at":"2026-01-02T00:00:00Z"}]);
+        let entries = json!([{"id":"serial:a","notes":"Runbook","favorite":true}]);
+        for (key, next) in [(activity, &recent), (key, &entries)] {
+            state
+                .edit_library(json!({"key":key,"expected":null,"next":next}))
+                .unwrap();
+        }
+        state.save_config(original.clone()).unwrap();
+        assert_eq!(state.config().unwrap()["libraries"][key], entries);
+        assert!(validate_library(key, &recent).is_err());
+        assert!(validate_library(activity, &entries).is_err());
+        assert!(
+            validate_library(key, &json!([{"id":"ssh:a","notes":"a","favorite":true}])).is_err()
+        );
+        original["serialProfiles"] = json!([]);
+        state.save_config(original).unwrap();
+        assert_eq!(state.config().unwrap()["libraries"][key], json!([]));
+        assert!(state
+            .edit_library(json!({"key":key,"expected":[],"next":entries}))
+            .is_err());
+        let db_key = "db.profiles.v1.personal";
+        let db = json!([{"id":"a","name":"Test database"}]);
+        state
+            .edit_library(json!({"key":db_key,"expected":null,"next":db}))
+            .unwrap();
+        let db_notes = json!([{"id":"db:a","notes":"Test","favorite":false}]);
+        state
+            .edit_library(json!({"key":key,"expected":[],"next":db_notes}))
+            .unwrap();
+        assert_eq!(state.config().unwrap()["libraries"][key], db_notes);
+        state
+            .edit_library(json!({"key":db_key,"expected":db,"next":[]}))
+            .unwrap();
+        assert_eq!(state.config().unwrap()["libraries"][key], json!([]));
+    }
     #[test]
     fn library_edits_survive_stale_forms_and_restore_replaces_them() {
         let directory = tempfile::tempdir().unwrap();

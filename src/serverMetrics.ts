@@ -1,5 +1,19 @@
 import type { Metrics, ProcessSample } from "./types";
 
+export function appendReading(history: Metrics[], value: Metrics) {
+  const last = history.at(-1);
+  if (last && (last.hostname !== value.hostname || Number(last.uptime) > Number(value.uptime))) return [value];
+  return [...history.slice(-29), value];
+}
+
+export async function pollServers(ids: string[], read: (id: string) => Promise<void>) {
+  let index = 0;
+  const worker = async () => {
+    while (index < ids.length) await read(ids[index++]);
+  };
+  await Promise.all(Array.from({length:Math.min(ids.length, 3)}, worker));
+}
+
 export function readingSummary(values: readonly number[]) {
   const valid = values.filter(Number.isFinite);
   return valid.length ? {

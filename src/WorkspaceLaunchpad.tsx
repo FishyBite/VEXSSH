@@ -1,25 +1,55 @@
 import { useState } from "react";
-import { Cable, Copy, Database, Files, FolderOpen, Monitor, Pencil, Play, Plus, Server, TerminalSquare, Trash2 } from "lucide-react";
+import { Cable, Copy, CornerUpRight, Database, Files, FolderOpen, Monitor, NotebookPen, Pencil, Play, Plus, Server, TerminalSquare, Trash2 } from "lucide-react";
 import { editLibrary, useLibraryList } from "./configLibraries";
 import { message, uid, type Session } from "./types";
+import type { OpenSessionTab } from "./openSessionTabs";
+import { EnvironmentBadge } from "./EnvironmentBadge";
 import { Button, Confirm, ErrorBox, Field, IconButton, Modal } from "./ui";
 import { kindLabel, projectKey, targetKey, type ProjectItem, type ProjectTarget, type WorkspaceProject } from "./workspaceProjects";
 import "./workspace-launchpad.css";
 
 const protocolIcon = {ssh:TerminalSquare,sftp:Files,rdp:Monitor,db:Database,serial:Cable,local:TerminalSquare};
 
-export function MachineCards({ targets, search, launch }: { targets:ProjectTarget[]; search:string; launch:(items:ProjectItem[], name:string)=>void }) {
-  const machines = new Map<string,ProjectTarget[]>();
-  for (const item of targets) {
-    if (![item.machine,item.name,item.address,kindLabel[item.kind]].some(v => v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))) continue;
-    const list = machines.get(item.machine) || [];
-    list.push(item); machines.set(item.machine,list);
-  }
+export function MachineCards({ machines, active, launch, onSwitchTab, onNotes, reset }: {
+  machines:Map<string,ProjectTarget[]>;
+  active:Map<string,OpenSessionTab[]>;
+  launch:(items:ProjectItem[], name:string)=>void;
+  onSwitchTab:(tabId:string)=>void;
+  onNotes:(item:ProjectTarget)=>void;
+  reset:()=>void;
+}) {
   return <div className="machine-grid" aria-label="Saved machines">{[...machines].map(([machine,items]) =>
-    <article key={machine} className="machine-card"><h3><Server size={17}/>{machine}</h3>
-      {items.map(item => { const Icon = protocolIcon[item.kind]; return <button key={targetKey(item)} title={item.address}
-        onClick={() => launch([item], item.name)}><Icon size={15}/><span>{item.name}</span><small>{kindLabel[item.kind]}</small></button>; })}
-    </article>)}{!machines.size && <p>No matching machines.</p>}</div>;
+    <article key={machine} className="machine-card">
+      <h3><Server size={17}/>{machine}</h3>
+      {items.filter(item => item.kind !== "sftp").map(item => {
+        const Icon = protocolIcon[item.kind];
+        const sessions = active.get(targetKey(item)) ?? [];
+        const title = kindLabel[item.kind] + " · " + item.address;
+        return <div className="machine-profile" key={targetKey(item)}>
+          <div className="machine-main">
+            <button type="button" title={title} onClick={() => {
+              if (sessions.length) onSwitchTab(sessions[0].id);
+              else launch([item], item.name);
+            }}>
+              <Icon size={15}/>
+              <span>{item.name}<small>{item.address}</small></span>
+              {item.production && <EnvironmentBadge value="production"/>}
+              <small>{kindLabel[item.kind]}</small>
+            </button>
+            {item.kind === "ssh" && <button className="machine-sftp" aria-label={"Open SFTP for " + item.name}
+              title={"Open SFTP for " + item.name} onClick={() => launch([{...item, kind:"sftp"}], item.name)}>SFTP</button>}
+            {item.kind !== "local" && <IconButton label={"Server notes for " + item.name}
+              onClick={() => onNotes(item)}><NotebookPen size={14}/></IconButton>}
+          </div>
+          {sessions.map(tab => <button type="button" key={tab.id} className="machine-session"
+            title={"Switch to " + tab.name} onClick={() => onSwitchTab(tab.id)}>
+            <CornerUpRight size={14}/><span>{tab.name}</span>Switch
+          </button>)}
+        </div>;
+      })}
+    </article>)}
+    {!machines.size && <div className="machine-empty"><p>No matching machines.</p><Button onClick={reset}>Reset search and filters</Button></div>}
+  </div>;
 }
 
 export function WorkspaceLaunchpad({ workspace, targets, sessions, launch, notify }: {

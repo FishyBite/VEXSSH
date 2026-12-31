@@ -36,7 +36,7 @@ const compiled = await build({
         if(state.deleted.has(payload.path)) throw new Error('Already removed');
         state.deleted.add(payload.path);
       }
-      if(action==='file_read') return {content:'original',revision:'old'};
+      if(action==='file_read') return {content:payload.path.endsWith('/shared.txt')?'a\\r\\nb\\nc\\r':payload.side==='remote'?'header\\r\\nupdate\\r\\n':'header\\r\\noriginal\\r\\n',revision:'old'};
       if(action==='file_preview_image') {
         if(payload.path.endsWith('broken.png')) return {mime:'image/png',base64:btoa('bad image')};
         if(payload.path.endsWith('large.jpg')) throw new Error('Image preview supports files up to 4 MiB.');
@@ -85,6 +85,36 @@ try {
   await expect(path("remote")).toHaveValue("/srv/alpha");
   await expect(path("local")).toHaveValue("C:/local");
   await expect(remote.locator(".file-environment")).toHaveText("Production");
+  await remote.getByLabel("Select changed.txt", {exact:true}).check();
+  await page.getByRole("button",{name:"Compare text",exact:true}).click();
+  const diff = page.getByRole("dialog",{name:"Compare text files"});
+  await expect(diff).toContainText("1 differing row");
+  await diff.getByRole("checkbox",{name:"Changes only"}).check();
+  await expect(diff.locator(".diff-row")).toHaveCount(1);
+  await expect(diff.locator(".diff-cell code")).toHaveText(["original","update"]);
+  assert.equal(await page.evaluate(()=>fixture.calls.filter(c => c.action==="file_save").length),0);
+  await diff.getByRole("button",{name:"Done"}).click();
+  await remote.getByLabel("Select changed.txt",{exact:true}).uncheck();
+  await remote.getByRole("button",{name:"changed.txt",exact:true}).dblclick();
+  const editor = page.getByRole("dialog",{name:"changed.txt",exact:true});
+  await expect(editor).toContainText("CRLF");
+  await editor.locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("new ");
+  await editor.getByRole("button",{name:"Save with backup"}).click();
+  await expect.poll(()=>page.evaluate(()=>fixture.calls.find(c=>c.action==="file_save")?.payload.content)).toBe("new header\r\nupdate\r\n");
+  await editor.getByRole("button",{name:"Close dialog"}).click();
+  await ready(remote);
+  await remote.getByRole("button",{name:"shared.txt",exact:true}).dblclick();
+  const mixed = page.getByRole("dialog",{name:"shared.txt",exact:true});
+  await expect(mixed).toContainText("Mixed EOL");
+  await mixed.locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("edited ");
+  await mixed.getByRole("button",{name:"Save with backup"}).click();
+  await expect.poll(()=>page.evaluate(()=>fixture.calls.filter(c=>c.action==="file_save").at(-1)?.payload.content)).toBe("edited a\r\nb\nc\r");
+  await mixed.getByRole("button",{name:"Close dialog"}).click();
+  await ready(remote);
   for (const [side, pane, base] of [["local", local, "C:/local"], ["remote", remote, "/srv/alpha"]]) {
     await visit(side, base + "/preview");
     await pane.getByRole("button", {name:"fixture.svg",exact:true}).dblclick();

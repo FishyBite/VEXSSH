@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Monitor, Pencil, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { request } from "./api";
@@ -13,20 +13,24 @@ export interface RdpOpenRequest {
   profile: RdpProfile;
 }
 
-export function RdpCard({ profile, onConnect, onEdit, onDelete, disabled, row }: {
+export function RdpCard({ profile, onConnect, onEdit, onDelete, disabled, row, extraActions, favorite, status }: {
   profile: RdpProfile;
   onConnect: () => void;
   onEdit: () => void;
   onDelete: () => void;
   disabled?: boolean;
   row?: ConnectionRow;
+  extraActions?: ReactNode;
+  favorite?: ReactNode;
+  status?: string;
 }) {
   const [checking, setChecking] = useState(false);
   return <><ConnectionCard name={profile.name} address={serverAddress("", profile.hostname, profile.port)}
     icon={<Monitor size={20}/>} method="RDP" label={`Connect to ${profile.name}`}
-    row={row} disabled={disabled} onOpen={onConnect}
+    row={row} disabled={disabled} onOpen={onConnect} favorite={favorite} status={status}
     quickActions={<IconButton label={`Edit ${profile.name}`} onClick={onEdit}><Pencil size={15}/></IconButton>}
     actions={<>
+      {extraActions}
       <DiagnosticAction onSelect={() => setChecking(true)}/>
       <DropdownMenu.Item onSelect={onEdit}><Pencil size={14}/>Edit profile</DropdownMenu.Item>
       <DropdownMenu.Item onSelect={onDelete}><Trash2 size={14}/>Delete profile</DropdownMenu.Item>

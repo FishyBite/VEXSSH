@@ -70,21 +70,75 @@
 .host-quick-actions, .host-list-actions > .icon-button:not(.connection-card-menu) { opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
 .connection-card:is(:hover,:focus-within) .host-quick-actions, .connection-row:is(:hover,:focus-within) .host-list-actions > .icon-button { opacity: 1; }
 .host-quick-actions .icon-button, .host-list-actions .icon-button { width: 27px; min-width: 27px; height: 27px; min-height: 27px; }
-.host-table-scroll { overflow-x: auto; }
-.host-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.host-table-scroll { container:host-list / inline-size; width:100%; }
+.host-table {
+  width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums;
+  --host-name-col:minmax(0, 1fr);
+  --host-address-col:minmax(0, 1.35fr);
+  --host-env-col:115px; --host-group-col:minmax(0, .65fr); --host-last-col:158px;
+}
+.host-table, .host-table thead, .host-table tbody, .host-table tbody tr:not(.connection-row), .host-table tbody th { display:block; }
+.host-table .connection-row, .host-table thead tr {
+  display:grid;
+  grid-template-columns:var(--host-name-col) var(--host-address-col) var(--host-env-col) var(--host-group-col) var(--host-last-col) 118px;
+}
+.host-table .connection-row > td { min-width:0; align-content:center; }
 .host-table td, .host-table th { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--border); }
 :root[data-density=compact] .hosts-page .host-table td { padding-block:4px; }
 :root[data-density=spacious] .hosts-page .host-table td { padding-block:10px; }
 .host-table thead th { font-weight: 500; color: var(--muted); white-space: nowrap; }
-.host-table .host-address { font-family:var(--ui-mono); overflow-wrap:anywhere; }
+.host-table .host-address { font-family:var(--ui-mono); }
+.host-table .host-address span, .host-table td.host-group-name, .host-row-name strong {
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.host-table .host-address span { display:block; }
 .host-table .host-user { display:block; font-size:11px; color:var(--muted); }
 .host-row-name, .host-row-name button, .host-list-actions { display: flex; align-items: center; gap: 6px; }
-.host-row-name button { color: var(--text); text-align: left; }
-.host-row-name strong { overflow-wrap: anywhere; }
+.host-row-name button { color: var(--text); text-align: left; min-width:0; flex:1; }
+.host-row-name button > svg { flex:none; color:var(--muted); }
+.host-row-name button > svg[aria-label=Favorite] { color:var(--warning); }
 .host-row-name .connection-select { position: static; }
 .host-table .connection-card-icon { width: 26px; height: 26px; }
+.connection-row { cursor:pointer; transition:background-color var(--motion-fast) var(--motion-ease); }
 .connection-row:is(:hover,:focus-within) { background: var(--hover); }
 .connection-row.is-current { background: var(--selection); }
+.host-list-actions { justify-content:flex-end; }
+.host-table thead th:last-child { text-align:right; }
+.host-table[data-grouped=true] { --host-group-col:0px; }
+.host-table[data-environment=false] { --host-env-col:0px; }
+.host-table[data-grouped=true] thead th:nth-child(4), .host-table[data-grouped=true] .host-group-name,
+.host-table[data-environment=false] thead th:nth-child(3), .host-table[data-environment=false] .host-environment { padding:0; overflow:hidden; }
+.host-table .host-group-bar { margin:-3px -6px; }
+.profile-notes { min-height:0; display:flex; flex-direction:column; }
+.profile-notes textarea { width:100%; resize:vertical; font:13px/1.5 var(--ui-mono); min-height:110px; }
+@container host-list (max-width: 925px) {
+  .host-table { --host-group-col:0px; }
+  .host-table thead th:nth-child(4), .host-table .host-group-name { padding:0; overflow:hidden; }
+}
+@container host-list (max-width: 785px) {
+  .host-table { --host-last-col:0px; }
+  .host-table thead th:nth-child(5), .host-table .host-last-connected { padding:0; overflow:hidden; }
+}
+@container host-list (max-width: 630px) {
+  .host-table .host-group-name, .host-table .host-last-connected, .host-table[data-environment=false] .host-environment { display:none; }
+  .host-table thead { position:absolute; overflow:hidden; width:1px; height:1px; clip-path:inset(50%); }
+  .host-table .connection-row {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; padding:6px 4px;
+    border-bottom:1px solid var(--border);
+  }
+  :root[data-density] .hosts-page .host-table .connection-row td { min-width:0; padding:0; border:0; }
+  .host-table .host-address { grid-column:1/-1; grid-row:2; margin-left:32px; display:flex; gap:8px; color:var(--muted); }
+  .host-table .host-address .host-user { flex:1; }
+  .host-table .host-address span:first-child { max-width:100%; }
+  .host-table .host-list-actions { gap:0; }
+  .host-table .connection-row td:last-child { grid-column:3; grid-row:1; }
+  .host-table .host-environment { grid-column:2; grid-row:1; }
+  .host-table .host-row-name { margin-right:6px; }
+  .host-table .host-row-name button { flex:0 1 auto; }
+}
+@container host-list (max-width: 405px) {
+  .host-table .host-list-actions > .icon-button:not(.connection-card-menu) { display:none; }
+}
 [data-host-group-drop][data-drag-over=true] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;

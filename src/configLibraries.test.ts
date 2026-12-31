@@ -2,12 +2,31 @@ import { migrateLibraries } from "./migrateLibraries";
 import { beforeEach, expect, it, vi } from "vitest";
 import { editLibrary, libraryList, libraryValue, replaceLibraries } from "./configLibraries";
 import { normalizeTerminalLayout } from "./terminalLayout";
+import { readLayout, saveLayout } from "./readTerminalLayout";
 import { adoptLocalPreferences } from "./legacyPreferences";
 import { request } from "./api";
 
 vi.mock("./api", () => ({request: vi.fn()}));
 const call = vi.mocked(request);
 beforeEach(async () => { call.mockReset(); await replaceLibraries({}); });
+it("keeps separate split layouts, prunes deleted workspaces and supports legacy data",async()=>{
+  call.mockResolvedValue({applied:true});
+  const key = "terminal.layout.v1";
+  const one = normalizeTerminalLayout({split:"horizontal",ratio:40});
+  const two = normalizeTerminalLayout({split:"vertical",ratio:65});
+  const spaces = [{id:"a"},{id:"b"}];
+  await replaceLibraries({[key]:one});
+  expect(readLayout(true,"a")).toEqual(one);
+  await saveLayout("a",one,spaces,true);
+  await saveLayout("b",two,spaces,true);
+  expect(readLayout(true,"a")).toEqual(one);
+  expect(readLayout(true,"b")).toEqual(two);
+  expect(readLayout(true,"new").split).toBe("none");
+  await saveLayout("b",two,[spaces[1]],true);
+  expect(readLayout(true,"a").split).toBe("none");
+  await saveLayout("b",two,spaces,false);
+  expect(libraryValue(key)).toBeNull();
+});
 function browserStorage(initial: Record<string, string>): Storage {
   const map = new Map(Object.entries(initial));
   return {get length(){return map.size;}, key:i => [...map.keys()][i] ?? null, getItem:k => map.get(k) ?? null,

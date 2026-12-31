@@ -14,12 +14,13 @@ const icons: Record<SidebarItem, LucideIcon> = {
 };
 
 type Props = {
+  hiddenItems?: SidebarItem[];
   workspace: string; compact: boolean; current: string; hostCount: number; tabCount: number;
   running: number; failed: number; monitoredHost?: string; onNavigate: (name: SidebarItem) => void;
 };
 
 export function SidebarNavigation({workspace, compact, current, hostCount, tabCount, running, failed,
-  monitoredHost, onNavigate}: Props) {
+  monitoredHost, onNavigate, hiddenItems = []}: Props) {
   const key = "vexssh.sidebar.v1." + workspace;
   const [prefs, setPrefs] = useState(() => {
     try { return parseSidebar(localStorage.getItem(key)); } catch { return parseSidebar(null); }
@@ -40,7 +41,7 @@ export function SidebarNavigation({workspace, compact, current, hostCount, tabCo
   }
   function section(name: SidebarSection, labels: readonly SidebarItem[]) {
     const pinned = name === "Pinned";
-    const entries = pinned ? labels : labels.filter(label => !prefs.pinned.includes(label));
+    const entries = labels.filter(label => !hiddenItems.includes(label) && (pinned || !prefs.pinned.includes(label)));
     if (!entries.length) return null;
     const open = compact || !prefs.folded.includes(name);
     const selected = entries.find(label => label === current);

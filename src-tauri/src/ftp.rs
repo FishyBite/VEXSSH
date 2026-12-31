@@ -6,6 +6,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 const LIST_LIMIT: u64 = 2 * 1024 * 1024;
@@ -25,7 +27,8 @@ fn endpoint(payload: &Value, file: bool) -> Result<Url, String> {
         .ok_or("Invalid FTP port")?;
     if host.len() > 253
         || host.contains(['/', '\\', '@', '?', '#', '%'])
-        || host.chars().any(char::is_whitespace)
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+        || (host.contains(':') && !(host.starts_with('[') && host.ends_with(']')))
     {
         return Err("Invalid FTP host".into());
     }
@@ -105,7 +108,16 @@ fn curl() -> Result<Command, String> {
     Ok(Command::new("curl"))
 }
 
-fn run(payload: &Value, url: &Url, options: &[&str], output: Option<&Path>) -> Result<(), String> {
+fn run(
+    payload: &Value,
+    url: &Url,
+    options: &[&str],
+    output: Option<&Path>,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Transfer cancelled".into());
+    }
     let config = zeroize::Zeroizing::new(auth_config(payload)?);
     let mut command = curl()?;
     command.arg("--disable");
@@ -143,12 +155,17 @@ fn run(payload: &Value, url: &Url, options: &[&str], output: Option<&Path>) -> R
     if let Some(output) = output {
         command.arg("--output").arg(output);
     }
+    let listing = options.first() == Some(&"--list-only");
     let mut child = command
         .arg("--url")
         .arg(url.as_str())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(if listing {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(|e| format!("Could not start FTP client: {e}"))?;
     if let Err(error) = child
@@ -160,6 +177,22 @@ fn run(payload: &Value, url: &Url, options: &[&str], output: Option<&Path>) -> R
         let _ = child.kill();
         let _ = child.wait();
         return Err(error.to_string());
+    }
+    // Poll only file jobs. Directory listings still use curl's normal blocking wait.
+    if !listing {
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if !cancelled.load(Ordering::Acquire) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("FTP transfer interrupted".into());
+                }
+            }
+        }
     }
     let result = child.wait_with_output().map_err(|e| e.to_string())?;
     if !result.status.success() {
@@ -173,7 +206,81 @@ fn run(payload: &Value, url: &Url, options: &[&str], output: Option<&Path>) -> R
     Ok(())
 }
 
+// A job is moved into the worker and never serialized. Transfer history only
+// receives display metadata, not a payload, credential, or private CA path.
+pub(crate) struct Job {
+    payload: Value,
+    upload: bool,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(Value::String(password)) = self.payload.get_mut("password") {
+            password.zeroize();
+        }
+    }
+}
+
+impl Job {
+    pub(crate) fn prepare(payload: Value, upload: bool) -> Result<Self, String> {
+        let job = Self { payload, upload };
+        let p = &job.payload;
+        endpoint(p, true)?;
+        let _config = zeroize::Zeroizing::new(auth_config(p)?);
+        let local = Path::new(required(p, "localPath")?);
+        if upload {
+            if p["confirmed"] != true {
+                return Err("Confirm the destination before uploading".into());
+            }
+            if !local.is_absolute() || !fs::symlink_metadata(local).is_ok_and(|m| m.is_file()) {
+                return Err("Choose an existing local file".into());
+            }
+        } else if !local.is_absolute() || local.exists() {
+            return Err("Choose a new absolute local file path".into());
+        }
+        Ok(job)
+    }
+
+    pub(crate) fn workspace(&self) -> Result<&str, String> {
+        required(&self.payload, "workspace")
+    }
+
+    pub(crate) fn record(&self) -> Value {
+        let p = &self.payload;
+        let address = format!("{}:{}", p["host"].as_str().unwrap_or_default(), p["port"]);
+        let (source, destination) = if self.upload {
+            (&p["localPath"], &p["remotePath"])
+        } else {
+            (&p["remotePath"], &p["localPath"])
+        };
+        json!({
+            "source":source, "destination":destination, "sessionId":"", "hostId":format!("ftp:{address}"),
+            "sourceHostName":(!self.upload).then_some(&address),
+            "destinationHostName":self.upload.then_some(&address),
+            "direction":if self.upload { "upload" } else { "download" },
+            "protocol":if p["protocol"]=="ftp" { "ftp" } else { "ftps" },
+        })
+    }
+
+    pub(crate) fn execute(&self, cancelled: &AtomicBool) -> Result<u64, String> {
+        let action = if self.upload {
+            "ftp_upload"
+        } else {
+            "ftp_download"
+        };
+        perform(action, &self.payload, cancelled)?;
+        Ok(fs::metadata(required(&self.payload, "localPath")?)
+            .map(|m| m.len())
+            .unwrap_or(0))
+    }
+}
+
 pub fn dispatch(action: &str, payload: &Value) -> Result<Value, String> {
+    perform(action, payload, &AtomicBool::new(false))
+}
+
+fn perform(action: &str, payload: &Value, cancelled: &AtomicBool) -> Result<Value, String> {
     match action {
         "ftp_list" => {
             let url = endpoint(payload, false)?;
@@ -183,6 +290,7 @@ pub fn dispatch(action: &str, payload: &Value) -> Result<Value, String> {
                 &url,
                 &["--list-only", "--max-filesize", "2097152"],
                 Some(temp.path()),
+                cancelled,
             )?;
             if temp.as_file().metadata().map_err(|e| e.to_string())?.len() > LIST_LIMIT {
                 return Err("FTP directory listing is too large".into());
@@ -203,12 +311,12 @@ pub fn dispatch(action: &str, payload: &Value) -> Result<Value, String> {
             }
             let parent = path.parent().ok_or("Missing download folder")?;
             let temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-            run(payload, &url, &[], Some(temp.path()))?;
+            run(payload, &url, &[], Some(temp.path()), cancelled)?;
             temp.persist_noclobber(path).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
         "ftp_upload" => {
-            let url = endpoint(payload, true)?;
+            let mut url = endpoint(payload, true)?;
             if payload["confirmed"] != true {
                 return Err("Confirm the destination before uploading".into());
             }
@@ -219,7 +327,29 @@ pub fn dispatch(action: &str, payload: &Value) -> Result<Value, String> {
             }
             // curl's upload arguments are literal; absolute paths cannot be option names.
             let path = path.to_str().ok_or("Unsupported local file path")?;
-            run(payload, &url, &["--upload-file", path], None)?;
+            // Only replace the requested file after curl finishes the entire
+            // upload. On disconnect an incomplete staging file may remain.
+            let staging = format!(".vexssh-{}.part", uuid::Uuid::new_v4());
+            let destination = required(payload, "remotePath")?;
+            let (parent, _) = destination.rsplit_once('/').ok_or("Invalid file name")?;
+            url.path_segments_mut()
+                .map_err(|_| "Invalid FTP path")?
+                .pop()
+                .push(&staging);
+            run(
+                payload,
+                &url,
+                &[
+                    "--upload-file",
+                    path,
+                    "--quote",
+                    &format!("-RNFR {parent}/{staging}"),
+                    "--quote",
+                    &format!("-RNTO {destination}"),
+                ],
+                None,
+                cancelled,
+            )?;
             Ok(Value::Null)
         }
         _ => Err("Unknown FTP operation".into()),
@@ -229,6 +359,30 @@ pub fn dispatch(action: &str, payload: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_records_never_include_credentials_and_cancel_before_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target.txt");
+        let payload = json!({"host":"example.invalid", "port":21, "username":"fixture-user",
+            "password":"only-in-memory", "protocol":"explicit", "remotePath":"/folder/sample.txt",
+            "localPath":target, "caPath":"fixture-private-root","workspace":"fixture-workspace"});
+        let job = Job::prepare(payload.clone(), false).unwrap();
+        assert_eq!(job.workspace().unwrap(), "fixture-workspace");
+        let record = job.record();
+        assert_eq!(record["sourceHostName"], "example.invalid:21");
+        assert_eq!(record["source"], "/folder/sample.txt");
+        assert_eq!(record["protocol"], "ftps");
+        assert_eq!(record["destination"], json!(target));
+        for key in ["only-in-memory", "fixture-user", "fixture-private-root"] {
+            assert!(!record.to_string().contains(key));
+        }
+        assert!(job.execute(&AtomicBool::new(true)).is_err());
+        assert!(!target.exists());
+        fs::write(&target, b"original").unwrap();
+        assert!(Job::prepare(payload.clone(), false).is_err());
+        assert!(Job::prepare(payload, true).is_err());
+    }
 
     #[test]
     fn validates_path_and_credential_boundaries() {
@@ -241,6 +395,10 @@ mod tests {
             auth_config(&p).unwrap(),
             "user = \"test:a\\\"b\\\\c\"\nssl-reqd\n"
         );
+        p["host"] = json!("example.org:2121");
+        assert!(endpoint(&p, true).is_err());
+        p["host"] = json!("[::1]");
+        assert!(endpoint(&p, true).is_ok());
         p["remotePath"] = json!("/folder/../test");
         assert!(endpoint(&p, true).is_err());
         p["protocol"] = json!("ftp");
@@ -249,6 +407,45 @@ mod tests {
         assert!(auth_config(&p).is_ok());
         p["password"] = json!("bad\nconfig");
         assert!(auth_config(&p).is_err());
+    }
+
+    #[test]
+    fn running_download_can_be_cancelled_before_the_ftp_greeting() {
+        if std::env::var_os("VEXSSH_TEST_FTP_PORT").is_none() {
+            return;
+        }
+        // Keep the server silent after TCP accept. Only cancellation can stop
+        // the client before curl's connection timeout.
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("cancelled.txt");
+        let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        server.set_nonblocking(true).unwrap();
+        let payload = json!({"protocol":"ftp", "host":"127.0.0.1", "port":server.local_addr().unwrap().port(),
+            "allowPlaintext":true, "username":"fixture", "password":"fixture-only",
+            "remotePath":"/cancelled.txt", "localPath":target});
+        let job = Job::prepare(payload, false).unwrap();
+        let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancelled.clone();
+        let run = std::thread::spawn(move || job.execute(&flag));
+        let start = std::time::Instant::now();
+        let socket = loop {
+            match server.accept() {
+                Ok((socket, _)) => break Some(socket),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && !run.is_finished()
+                        && start.elapsed() < Duration::from_secs(8) =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => break None,
+            }
+        };
+        cancelled.store(true, Ordering::Release);
+        let result = run.join().unwrap();
+        assert!(socket.is_some(), "FTP client failed to connect: {result:?}");
+        assert_eq!(result.unwrap_err(), "FTP transfer interrupted");
+        assert!(fs::read_dir(directory.path()).unwrap().next().is_none());
     }
 
     // Optional real FTP/FTPS integration using a disposable localhost fixture.
@@ -278,9 +475,16 @@ mod tests {
             }
             payload["remotePath"] = json!(format!("/round-trip-{protocol}.txt"));
             payload["localPath"] = json!(source);
-            dispatch("ftp_upload", &payload).unwrap();
+            let job = Job::prepare(payload.clone(), true).unwrap();
+            assert_eq!(
+                job.execute(&AtomicBool::new(false)).unwrap(),
+                fs::metadata(&source).unwrap().len()
+            );
             payload["localPath"] = json!(target);
-            dispatch("ftp_download", &payload).unwrap();
+            Job::prepare(payload.clone(), false)
+                .unwrap()
+                .execute(&AtomicBool::new(false))
+                .unwrap();
             assert_eq!(fs::read(&target).unwrap(), b"VEXSSH FTP round trip");
             assert!(dispatch("ftp_download", &payload).is_err());
             fs::remove_file(&target).unwrap();

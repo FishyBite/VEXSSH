@@ -1,0 +1,17 @@
+.file-text-diff { min-height: 0; display: flex; flex-direction: column; }
+.diff-targets, .diff-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diff-targets > div { padding: 12px 16px; min-width: 0; overflow-wrap: anywhere; }
+.diff-targets code { display: block; color: var(--muted); font: 12px var(--ui-mono); user-select: text; }
+.diff-controls, .diff-controls > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.diff-controls, .file-text-diff > p { padding: 10px 16px; font-size: 12px; }
+.diff-controls { background: var(--sidebar); }
+.diff-controls > div { margin-left: auto; }
+.diff-lines { max-height: 50vh; overflow: auto; user-select: text; }
+.diff-cell { display: flex; font: 12px/20px var(--ui-mono); min-width: 0; padding: 2px 8px 2px 0; }
+.diff-cell:first-child, .diff-targets > div:first-child { border-right: 1px solid var(--border); }
+.diff-cell > span { flex: 0 0 7ch; text-align: right; color: var(--muted); user-select: none; margin-right: 10px; }
+.diff-cell code { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.diff-cell small { margin-left: 6px; color: var(--muted); user-select: none; }
+.diff-row[data-changed="true"] > :first-child:not(:empty) { background: color-mix(in srgb, var(--error) 13%, transparent); }
+.diff-row[data-changed="true"] > :last-child:not(:empty) { background: color-mix(in srgb, var(--success) 13%, transparent); }
+.diff-row > .diff-cell:empty { background: var(--sidebar); }

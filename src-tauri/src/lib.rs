@@ -62,7 +62,8 @@ pub fn dispatch(
             network_tools::dispatch(action, &payload)
         }
         action if action.starts_with("ops_") => operations::dispatch(state, action, &payload),
-        action if action.starts_with("ftp_") => ftp::dispatch(action, &payload),
+        "ftp_download" | "ftp_upload" => transfers::dispatch(state, app, action, payload),
+        "ftp_list" => ftp::dispatch(action, &payload),
         action if action.starts_with("rdp_") => rdp::dispatch(app, action, payload),
         action if action.starts_with("serial_") => serial::dispatch(app, action, payload),
         "clipboard_read_text" => clipboard::read_text().map(Value::String),

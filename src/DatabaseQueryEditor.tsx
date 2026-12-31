@@ -21,13 +21,15 @@ function draft(name: string, text: string, savedId?: string): Draft {
 }
 
 interface Props {
+  production?:boolean;
   workspace: string; profileId: string; nativeId: string; engine: Engine; target: string;
   objects: DbObject[]; columns: KnownColumns;
   enabled: boolean; shown: boolean; file?: DatabaseFileRequest; onFileConsumed?: (id: string) => void;
   onRunning: (busy: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
 }
-export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, target, objects, columns, enabled, shown, file, onFileConsumed, onRunning, onDirtyChange }: Props) {
+export function DatabaseQueryEditor({ workspace, production, profileId, nativeId, engine, target, objects, columns, enabled, shown, file, onFileConsumed, onRunning, onDirtyChange }: Props) {
+  const [review,setReview] = useState<{id:string; tab:string; query:string; explain:boolean}>();
   const json = engine === "mongodb" || engine === "redis";
   const [tabs, setTabs] = useState(() => [draft("Query 1", initialQuery(engine))]);
   const [selected, select] = useState(tabs[0].id);
@@ -91,12 +93,15 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
     if (id === selected) select(remaining[remaining.length-1].id);
     setClosingTab(null);
   }
-  async function execute(explain = false) {
+  async function execute(explain = false, reviewed?:typeof review) {
     if (!enabled || running.current || !nativeId || !input.current) return;
     const selection = input.current.state.selection.main;
     const text = input.current.state.doc.toString();
     const query = json ? text.trim() : executionText(text, selection.from, selection.to);
     if (!query) return;
+    if (production && !reviewed) { setReview({id:nativeId,tab:tab.id,query,explain}); return; }
+    if (reviewed && (reviewed.id!==nativeId || reviewed.tab!==tab.id || reviewed.query!==query || !shown))
+      throw new Error("The query or connection changed. Review the query again.");
     const op = { native: nativeId, token: uid(), tab: tab.id };
     running.current = op;
     setOperation(op); setCancelling(false); onRunning(true);
@@ -176,6 +181,9 @@ export function DatabaseQueryEditor({ workspace, profileId, nativeId, engine, ta
       {operation && <Button disabled={cancelling} onClick={() => void cancel()} title={"Cancel " + (tabs.find(t => t.id === operation.tab)?.name || "query")}><Square size={12}/> {cancelling ? "Cancelling…" : "Cancel query"}</Button>}
       {!json && <Button disabled={!enabled || !!operation || !tab.text.trim()} title="Show the estimated query plan" onClick={() => void execute(true)}>Explain</Button>}
       <Button variant="primary" disabled={!enabled || !!operation || !tab.text.trim()} onClick={() => void execute()} title="Run selection or query (Ctrl+Enter)"><Play size={14}/> Run</Button>
+      <Confirm open={!!review} danger title="Run on production?" description={target + "\n\n" + (review?.query.slice(0,500) || "") + ((review?.query.length || 0)>500 ? "…" : "")}
+        confirmLabel="Run on production" onClose={()=>setReview(undefined)}
+        onConfirm={()=>{if (review) {const approved=review;setReview(undefined);void execute(approved.explain,approved).catch(e=>change(approved.tab,{error:message(e)}));}}}/>
     </div></div>
     {json && <span className="db-editor-hint">{engine === "mongodb" ? "Enter a MongoDB command as a JSON object." : "Enter a Redis command as a JSON array of strings."}</span>}
     <ErrorBox error={historyError}/>

@@ -17,3 +17,20 @@
 .monitor-mount-list td:nth-last-child(-n+2) { white-space: nowrap; }
 .monitor-mount-list meter { width: 5em; vertical-align: middle; }
 .metric-bars:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.monitor-fleet { margin-bottom: 18px; }
+.monitor-fleet header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.monitor-fleet select { max-width: min(260px, 45vw); }
+.monitor-fleet [aria-pressed=true] { border-color: var(--accent); background: var(--selection); }
+.monitor-summaries {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(264px, 100%), 1fr));
+  gap: 10px; margin-top: 14px;
+}
+.monitor-summaries button {
+  display: grid; gap: 9px; padding: 12px 14px; text-align: left; border: 1px solid var(--border);
+  border-radius: var(--radius-md); background: var(--card); color: var(--text); overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums; font-size: 13px; cursor: pointer;
+}
+.monitor-summaries button:hover { border-color: var(--accent); }
+.monitor-summaries button > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; font-size: 11px; }
+.monitor-summaries button small { color: var(--muted); }
+.monitor-summaries progress { display: block; margin-top: 5px; width: 100%; height: 4px; accent-color: var(--accent); }
